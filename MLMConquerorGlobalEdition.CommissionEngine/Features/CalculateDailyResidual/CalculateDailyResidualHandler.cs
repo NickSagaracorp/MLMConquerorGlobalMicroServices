@@ -7,6 +7,7 @@ using MLMConquerorGlobalEdition.Repository.Context;
 using MLMConquerorGlobalEdition.CommissionEngine.DTOs;
 using MLMConquerorGlobalEdition.CommissionEngine.Services;
 using MLMConquerorGlobalEdition.SharedKernel;
+using MLMConquerorGlobalEdition.Repository.Services.Ranks;
 using MLMConquerorGlobalEdition.Repository.Services.Teams;
 
 namespace MLMConquerorGlobalEdition.CommissionEngine.Features.CalculateDailyResidual;
@@ -24,12 +25,15 @@ public class CalculateDailyResidualHandler
     private readonly AppDbContext _db;
     private readonly IDateTimeProvider _dateTime;
     private readonly ICurrentUserService _currentUser;
+    private readonly IRankQualificationService _qualification;
 
-    public CalculateDailyResidualHandler(AppDbContext db, IDateTimeProvider dateTime, ICurrentUserService currentUser)
+    public CalculateDailyResidualHandler(
+        AppDbContext db, IDateTimeProvider dateTime, ICurrentUserService currentUser, IRankQualificationService qualification)
     {
         _db = db;
         _dateTime = dateTime;
         _currentUser = currentUser;
+        _qualification = qualification;
     }
 
     public async Task<Result<CalculationResultResponse>> Handle(
@@ -89,48 +93,46 @@ public class CalculateDailyResidualHandler
                 SkippedReasons = new() { "No active ambassadors with qualifying points found." }
             });
 
-        // Load each qualifying member's current rank in one bulk query.
-        // "Current rank" = the highest-SortOrder MemberRankHistory entry for the member.
-        // We join to RankDefinition to get the RankDefinitionId (which is the FK used as CurrentRankId).
+        // Plan de compensacion, p. 9 y 16: el residual de cada dia se calcula por el RANGO ACTUAL que el
+        // ambassador califica ese dia. Antes se comparaban DualTeamPoints / EnrollmentPoints en bruto contra
+        // TeamPoints: sin topes por pierna, sin la puerta universal y sin el Enrollment Team que piden los rangos
+        // desde Titanium; y la foto guardaba como rango el de por vida. Ahora el rango sale de la misma
+        // calificacion que usa el motor de rangos, con las fotos cargadas en bloque.
         var memberIds = stats.Select(s => s.MemberId).ToList();
 
-        // Subquery: for each memberId, get the RankDefinitionId of the row with the highest SortOrder.
-        // In SQL terms: GROUP BY MemberId, pick MAX(SortOrder), join back to get the Id.
-        // We do this in two steps to avoid EF translation issues with group-max patterns.
-        var rankHistories = await _db.MemberRankHistories
-            .AsNoTracking()
-            .Include(h => h.RankDefinition)
-            .Where(h => memberIds.Contains(h.MemberId) && !h.IsDeleted && h.RankDefinition != null)
-            .ToListAsync(ct);
+        var ranks = (await _db.RankDefinitions.AsNoTracking()
+                .Where(r => r.Status == RankDefinitionStatus.Active && r.SortOrder > 0)
+                .Select(r => new { r.Id, r.SortOrder, Req = r.Requirements.OrderBy(q => q.LevelNo).FirstOrDefault() })
+                .ToListAsync(ct))
+            .Where(r => r.Req is not null)
+            .OrderByDescending(r => r.SortOrder)
+            .ToList();
 
-        // Build a dictionary: memberId → highest-SortOrder RankDefinitionId (nullable)
-        var memberCurrentRankId = rankHistories
-            .GroupBy(h => h.MemberId)
-            .ToDictionary(
-                g => g.Key,
-                g => (int?)g.OrderByDescending(h => h.RankDefinition!.SortOrder).First().RankDefinitionId);
+        // Un tipo de residual por rango (CommissionType.CurrentRank = SortOrder del rango).
+        var typeByRank = residualTypes
+            .Where(t => t.CurrentRank > 0)
+            .GroupBy(t => t.CurrentRank)
+            .ToDictionary(g => g.Key, g => g.First());
 
-        // For each ambassador: find the HIGHEST qualifying DTR tier and pay that fixed daily amount.
-        // An ambassador qualifies at exactly one tier per day (the best one), not all thresholds at once.
-        // ET-based ranks (IsEnrollmentBased=true): Silver/Gold/Platinum — compare against EnrollmentPoints.
-        // DT-based ranks (IsEnrollmentBased=false): Titanium+ — compare against DualTeamPoints.
-        // Types sorted by Amount descending so FirstOrDefault always picks the highest paying tier.
-        var residualTypesSorted = residualTypes.OrderByDescending(t => t.ActiveAmount ?? 0).ToList();
+        var inputs = await _qualification.GetQualificationInputsForManyAsync(memberIds, ct);
         var userId = _currentUser.UserId;
+        var earnings = new List<DailyResidualEarning>();
 
-        // Build DailyResidualEarning rows (new table — replaces direct CommissionEarning writes).
-        // Four new snapshot fields are populated from the in-memory data already loaded.
-        var earnings = (
-            from s in stats
-            let qualifyingType = residualTypesSorted
-                .FirstOrDefault(ct2 => ct2.IsEnrollmentBased
-                    ? s.EnrollmentPoints >= ct2.TeamPoints
-                    : s.DualTeamPoints >= ct2.TeamPoints)
-            where qualifyingType != null
-            let amount = qualifyingType.ActiveAmount
-                         ?? Math.Round((decimal)s.DualTeamPoints * qualifyingType.Percentage / 100, 2)
-            where amount > 0
-            select new DailyResidualEarning
+        foreach (var s in stats)
+        {
+            if (!inputs.TryGetValue(s.MemberId, out var foto)) continue;
+
+            // El rango actual: el mas alto que califica hoy.
+            var current = ranks
+                .Select(r => new { Rank = r, Result = RankQualificationService.Evaluate(foto, r.Req!) })
+                .FirstOrDefault(x => x.Result.Qualifies);
+            if (current is null) continue;
+            if (!typeByRank.TryGetValue(current.Rank.SortOrder, out var type)) continue;
+
+            var amount = type.ActiveAmount ?? 0m;
+            if (amount <= 0) continue;
+
+            earnings.Add(new DailyResidualEarning
             {
                 BeneficiaryMemberId          = s.MemberId,
                 Amount                       = amount,
@@ -140,17 +142,13 @@ public class CalculateDailyResidualHandler
                 CreatedBy                    = userId,
                 CreationDate                 = now,
 
-                // ── Snapshot fields ──────────────────────────────────────────────────
-                CurrentRankId                = memberCurrentRankId.GetValueOrDefault(s.MemberId),
-
-                // For ET-based tier winners, EligibleDualTeamPoints = 0 (DT wasn't the qualifying axis).
-                // For DT-based tier winners, EligibleEnrollmentTeamPoints = 0 (ET wasn't the qualifying axis).
-                EligibleDualTeamPoints       = qualifyingType.IsEnrollmentBased ? 0 : s.DualTeamPoints,
-                EligibleEnrollmentTeamPoints = qualifyingType.IsEnrollmentBased ? s.EnrollmentPoints : 0,
-
+                // Foto del dia: el rango actual por el que se pago y los puntos que contaron (con topes).
+                CurrentRankId                = current.Rank.Id,
+                EligibleDualTeamPoints       = current.Result.EligibleDualTeamPoints,
+                EligibleEnrollmentTeamPoints = current.Result.EligibleEnrollmentTeamPoints,
                 PersonalPoints               = s.PersonalPoints
-            }
-        ).ToList();
+            });
+        }
 
         if (earnings.Count > 0)
         {

@@ -35,6 +35,7 @@ public class CalculatePresidentialBonusHandlerTests
         Name             = $"Presidential-{id}",
         IsActive         = true,
         IsPaidOnSignup   = false,
+        CommissionCategoryId = 4,   // Leadership Bonuses: el Presidential se elige por categoria y porcentaje
         LifeTimeRank     = lifeTimeRank,
         Percentage       = percentage,
         PaymentDelayDays = 0,

@@ -1,4 +1,5 @@
-using Microsoft.EntityFrameworkCore;
+﻿using Microsoft.EntityFrameworkCore;
+using MLMConquerorGlobalEdition.Domain.Entities.Membership;
 using MLMConquerorGlobalEdition.Domain.Entities.Orders;
 using MLMConquerorGlobalEdition.Domain.Entities.Rank;
 using MLMConquerorGlobalEdition.Domain.Enums;
@@ -30,8 +31,11 @@ public sealed class RankQualificationService : IRankQualificationService
         string memberId, RankRequirement requirement, CancellationToken ct = default)
     {
         var snapshot = await LoadMemberSnapshotAsync(memberId, ct);
-        return EvaluateAgainstSnapshot(snapshot, requirement);
+        return Evaluate(snapshot, requirement);
     }
+
+    public Task<RankQualificationInputs> GetQualificationInputsAsync(string memberId, CancellationToken ct = default)
+        => LoadMemberSnapshotAsync(memberId, ct);
 
     public async Task<IReadOnlyList<(RankRequirement Requirement, RankQualificationResult Result)>>
         QualifiesForAllRanksAsync(
@@ -50,29 +54,115 @@ public sealed class RankQualificationService : IRankQualificationService
 
         var results = new (RankRequirement, RankQualificationResult)[requirements.Count];
         for (var i = 0; i < requirements.Count; i++)
-            results[i] = (requirements[i], EvaluateAgainstSnapshot(snapshot, requirements[i]));
+            results[i] = (requirements[i], Evaluate(snapshot, requirements[i]));
 
         return results;
     }
 
-    /// <summary>
-    /// All per-member inputs that any RankRequirement evaluation can read. Loaded once
-    /// per call so a batched evaluation across N requirements does not re-query the DB.
-    /// EligibleDualTeam and EligibleEnrollmentTeam are derived per requirement because
-    /// each rank's caps differ; the underlying leg / branch numbers are constant.
-    /// </summary>
-    private sealed record MemberSnapshot(
-        bool MeetsGate,
-        int PersonalCustomerPoints,
-        int SponsoredMembersCount,
-        int LeftLegPoints,
-        int RightLegPoints,
-        IReadOnlyList<EnrollmentBranchPoints> EnrollmentBranches,
-        int PersonalPoints,
-        int ExternalMembersCount,
-        decimal SalesVolume);
+    /// <summary>Miembros por consulta en la carga en bloque: acota los parametros y la memoria de cada viaje.</summary>
+    private const int BulkChunkSize = 2_000;
 
-    private async Task<MemberSnapshot> LoadMemberSnapshotAsync(string memberId, CancellationToken ct)
+    public async Task<IReadOnlyDictionary<string, RankQualificationInputs>> GetQualificationInputsForManyAsync(
+        IReadOnlyCollection<string> memberIds, CancellationToken ct = default)
+    {
+        var result = new Dictionary<string, RankQualificationInputs>(StringComparer.Ordinal);
+        var ids = memberIds.Where(id => !string.IsNullOrEmpty(id)).Distinct(StringComparer.Ordinal).ToList();
+        if (ids.Count == 0) return result;
+
+        var (minSponsored, minPpWith, minPpWithout) = await ReadGateConfigAsync(ct);
+
+        foreach (var chunk in ids.Chunk(BulkChunkSize))
+        {
+            // Patrocinados directos: cuenta (puerta), externos (eje ExternalMembers) y los ids para la PCP.
+            var sponsored = await _db.MemberProfiles.AsNoTracking()
+                .Where(m => m.SponsorMemberId != null && chunk.Contains(m.SponsorMemberId))
+                .Select(m => new { Sponsor = m.SponsorMemberId!, m.MemberId, m.MemberType })
+                .ToListAsync(ct);
+            var sponsoredBy = sponsored.ToLookup(x => x.Sponsor, StringComparer.Ordinal);
+
+            // PCP = puntos de la membresia activa propia + la de cada patrocinado directo. Mismo calculo que
+            // PersonalCustomerPointsService: pedidos distintos de las suscripciones Active, sumando QualificationPoins.
+            var pcpMembers = chunk.Concat(sponsored.Select(x => x.MemberId)).Distinct(StringComparer.Ordinal).ToList();
+            var activeOrders = new List<(string MemberId, string OrderId)>();
+            foreach (var part in pcpMembers.Chunk(BulkChunkSize))
+                activeOrders.AddRange((await _db.MembershipSubscriptions.AsNoTracking()
+                        .Where(s => part.Contains(s.MemberId) && s.SubscriptionStatus == MembershipStatus.Active && s.LastOrderId != null)
+                        .Select(s => new { s.MemberId, OrderId = s.LastOrderId! })
+                        .ToListAsync(ct))
+                    .Select(x => (x.MemberId, x.OrderId)));
+            var orderPoints = new Dictionary<string, int>(StringComparer.Ordinal);
+            foreach (var part in activeOrders.Select(o => o.OrderId).Distinct(StringComparer.Ordinal).Chunk(BulkChunkSize))
+                foreach (var row in await (
+                        from od in _db.OrderDetails.AsNoTracking()
+                        join p in _db.Products.AsNoTracking() on od.ProductId equals p.Id
+                        where part.Contains(od.OrderId)
+                        group p.QualificationPoins by od.OrderId into g
+                        select new { OrderId = g.Key, Points = g.Sum() }).ToListAsync(ct))
+                    orderPoints[row.OrderId] = row.Points;
+            var ordersByMember = activeOrders.ToLookup(o => o.MemberId, o => o.OrderId, StringComparer.Ordinal);
+
+            var duals = (await _db.DualTeamTree.AsNoTracking()
+                    .Where(d => chunk.Contains(d.MemberId))
+                    .Select(d => new { d.MemberId, d.LeftLegPoints, d.RightLegPoints })
+                    .ToListAsync(ct))
+                .GroupBy(d => d.MemberId, StringComparer.Ordinal)
+                .ToDictionary(g => g.Key, g => g.First(), StringComparer.Ordinal);
+
+            // Ramas del Enrollment Team: cada hijo directo en GenealogyTree con sus EnrollmentPoints (0 sin
+            // estadistica), como EnrollmentTeamPointsService.GetEnrollmentBranchPointsAsync.
+            var children = await _db.GenealogyTree.AsNoTracking()
+                .Where(g => g.ParentMemberId != null && chunk.Contains(g.ParentMemberId))
+                .Select(g => new { Parent = g.ParentMemberId!, g.MemberId })
+                .ToListAsync(ct);
+            var statIds = chunk.Concat(children.Select(c => c.MemberId)).Distinct(StringComparer.Ordinal).ToList();
+            var stats = new Dictionary<string, (int EnrollmentPoints, int PersonalPoints)>(StringComparer.Ordinal);
+            foreach (var part in statIds.Chunk(BulkChunkSize))
+                foreach (var st in await _db.MemberStatistics.AsNoTracking()
+                        .Where(s => part.Contains(s.MemberId))
+                        .Select(s => new { s.MemberId, s.EnrollmentPoints, s.PersonalPoints })
+                        .ToListAsync(ct))
+                    stats.TryAdd(st.MemberId, (st.EnrollmentPoints, st.PersonalPoints));
+            var branchesByParent = children.ToLookup(c => c.Parent, StringComparer.Ordinal);
+
+            var sales = await _db.Orders.AsNoTracking()
+                .Where(o => chunk.Contains(o.MemberId) && o.Status == OrderStatus.Completed)
+                .GroupBy(o => o.MemberId)
+                .Select(g => new { MemberId = g.Key, Total = g.Sum(o => o.TotalAmount) })
+                .ToDictionaryAsync(x => x.MemberId, x => x.Total, ct);
+
+            foreach (var memberId in chunk)
+            {
+                var own = sponsoredBy[memberId].ToList();
+                var pcp = ordersByMember[memberId]
+                    .Concat(own.SelectMany(x => ordersByMember[x.MemberId]))
+                    .Distinct(StringComparer.Ordinal)
+                    .Sum(o => orderPoints.GetValueOrDefault(o));
+                var sponsoredCount = own.Count;
+                var meetsGate = (sponsoredCount >= minSponsored && pcp >= minPpWith) || pcp >= minPpWithout;
+                duals.TryGetValue(memberId, out var dual);
+
+                result[memberId] = new RankQualificationInputs(
+                    meetsGate,
+                    pcp,
+                    sponsoredCount,
+                    minSponsored,
+                    minPpWith,
+                    minPpWithout,
+                    (int)(dual?.LeftLegPoints ?? 0),
+                    (int)(dual?.RightLegPoints ?? 0),
+                    branchesByParent[memberId]
+                        .Select(c => new EnrollmentBranchPoints(c.MemberId, stats.TryGetValue(c.MemberId, out var cs) ? cs.EnrollmentPoints : 0))
+                        .ToList(),
+                    stats.TryGetValue(memberId, out var ms) ? ms.PersonalPoints : 0,
+                    own.Count(x => x.MemberType == MemberType.ExternalMember),
+                    sales.GetValueOrDefault(memberId));
+            }
+        }
+
+        return result;
+    }
+
+    private async Task<RankQualificationInputs> LoadMemberSnapshotAsync(string memberId, CancellationToken ct)
     {
         var gate = await EvaluateGateAsync(memberId, ct);
 
@@ -94,10 +184,13 @@ public sealed class RankQualificationService : IRankQualificationService
             .Where(o => o.MemberId == memberId && o.Status == OrderStatus.Completed)
             .SumAsync(o => (decimal?)o.TotalAmount ?? 0, ct);
 
-        return new MemberSnapshot(
+        return new RankQualificationInputs(
             gate.MeetsGate,
             gate.PersonalCustomerPoints,
             gate.SponsoredMembersCount,
+            gate.MinSponsored,
+            gate.MinPpWith,
+            gate.MinPpWithout,
             leftLeg,
             rightLeg,
             enrollmentBranches,
@@ -106,11 +199,14 @@ public sealed class RankQualificationService : IRankQualificationService
             salesVolume);
     }
 
-    private static RankQualificationResult EvaluateAgainstSnapshot(
-        MemberSnapshot s, RankRequirement requirement)
+    /// <summary>
+    /// La evaluacion de un requisito sobre una foto ya cargada. Publica para quien carga las fotos
+    /// en bloque (<see cref="GetQualificationInputsForManyAsync"/>) y evalua sin volver a la base.
+    /// </summary>
+    public static RankQualificationResult Evaluate(RankQualificationInputs s, RankRequirement requirement)
     {
-        var eligibleDt = EligibleDualTeam(requirement, s.LeftLegPoints, s.RightLegPoints);
-        var eligibleEt = EligibleEnrollmentTeam(requirement, s.EnrollmentBranches);
+        var eligibleDt = RankCaps.EligibleDualTeam(requirement, s.LeftLegPoints, s.RightLegPoints);
+        var eligibleEt = RankCaps.EligibleEnrollmentTeam(requirement, s.EnrollmentBranches);
 
         // Threshold <= 0 opts that axis OUT.
         // SponsoredMembers is NOT a per-rank axis — it is governed solely by the universal gate.
@@ -140,7 +236,9 @@ public sealed class RankQualificationService : IRankQualificationService
         };
     }
 
-    private sealed record GateInputs(bool MeetsGate, int PersonalCustomerPoints, int SponsoredMembersCount);
+    private sealed record GateInputs(
+        bool MeetsGate, int PersonalCustomerPoints, int SponsoredMembersCount,
+        int MinSponsored, int MinPpWith, int MinPpWithout);
 
     private async Task<GateInputs> EvaluateGateAsync(string memberId, CancellationToken ct)
     {
@@ -149,46 +247,7 @@ public sealed class RankQualificationService : IRankQualificationService
         var sponsored = await _db.MemberProfiles.AsNoTracking()
             .CountAsync(m => m.SponsorMemberId == memberId, ct);
         var meetsGate = (sponsored >= minSponsored && pcp >= minPpWith) || pcp >= minPpWithout;
-        return new GateInputs(meetsGate, pcp, sponsored);
-    }
-
-    /// <summary>Per-leg cap (MaxTeamPointsPerBranch × TeamPoints) then cap at the threshold.</summary>
-    private static int EligibleDualTeam(RankRequirement req, int leftLeg, int rightLeg)
-    {
-        if (req.TeamPoints <= 0)
-            return 0;
-
-        var perLegCap = req.MaxTeamPointsPerBranch > 0
-            ? (int)Math.Round(req.MaxTeamPointsPerBranch * req.TeamPoints)
-            : 0;
-
-        var summed = perLegCap > 0
-            ? Math.Min(leftLeg, perLegCap) + Math.Min(rightLeg, perLegCap)
-            : leftLeg + rightLeg;
-
-        return Math.Min(summed, req.TeamPoints);
-    }
-
-    /// <summary>
-    /// Mirrors <see cref="EnrollmentTeamPointsService.GetEligibleEnrollmentTeamPointsAsync"/>
-    /// but operates on a pre-loaded branch list so the batched evaluator does not re-query
-    /// the database for every requirement.
-    /// </summary>
-    private static int EligibleEnrollmentTeam(
-        RankRequirement requirement, IReadOnlyList<EnrollmentBranchPoints> branches)
-    {
-        if (requirement.EnrollmentTeam <= 0)
-            return 0;
-
-        var perBranchCap = requirement.MaxEnrollmentTeamPointsPerBranch > 0
-            ? (int)Math.Round(requirement.MaxEnrollmentTeamPointsPerBranch * requirement.EnrollmentTeam)
-            : 0;
-
-        var summed = perBranchCap > 0
-            ? branches.Sum(b => Math.Min(b.BranchPoints, perBranchCap))
-            : branches.Sum(b => b.BranchPoints);
-
-        return Math.Min(summed, requirement.EnrollmentTeam);
+        return new GateInputs(meetsGate, pcp, sponsored, minSponsored, minPpWith, minPpWithout);
     }
 
     private async Task<(int MinSponsored, int MinPpWith, int MinPpWithout)> ReadGateConfigAsync(CancellationToken ct)

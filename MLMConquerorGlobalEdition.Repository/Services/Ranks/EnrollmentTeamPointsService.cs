@@ -48,16 +48,7 @@ public sealed class EnrollmentTeamPointsService : IEnrollmentTeamPointsService
             return 0;
 
         var branches = await GetEnrollmentBranchPointsAsync(memberId, ct);
-
-        var perBranchCap = requirement.MaxEnrollmentTeamPointsPerBranch > 0
-            ? (int)Math.Round(requirement.MaxEnrollmentTeamPointsPerBranch * requirement.EnrollmentTeam)
-            : 0;
-
-        var summed = perBranchCap > 0
-            ? branches.Sum(b => Math.Min(b.BranchPoints, perBranchCap))
-            : branches.Sum(b => b.BranchPoints);
-
-        return Math.Min(summed, requirement.EnrollmentTeam);
+        return RankCaps.EligibleEnrollmentTeam(requirement, branches);
     }
 
     public async Task<int?> RecomputeEnrollmentPointsAsync(string memberId, CancellationToken ct = default)

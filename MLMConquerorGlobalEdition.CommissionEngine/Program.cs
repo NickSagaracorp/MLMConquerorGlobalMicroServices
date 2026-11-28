@@ -58,6 +58,9 @@ builder.Services.AddSingleton<ICacheService, CacheService>();
 
 builder.Services.AddSingleton<IPushNotificationService, FirebasePushNotificationService>();
 
+// El residual diario paga por el rango actual calificado: la calificacion de rango (con la carga en bloque).
+MLMConquerorGlobalEdition.Repository.Services.Ranks.RankServicesRegistration.AddRankServices(builder.Services);
+
 // HangFire job classes (scoped so they can inject DbContext / IMediator)
 builder.Services.AddScoped<DailyResidualJob>();
 builder.Services.AddScoped<DailyResidualConsolidationJob>();

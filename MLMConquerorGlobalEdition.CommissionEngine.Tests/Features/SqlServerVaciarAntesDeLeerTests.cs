@@ -1,4 +1,4 @@
-using Microsoft.EntityFrameworkCore;
+﻿using Microsoft.EntityFrameworkCore;
 using MLMConquerorGlobalEdition.BizCenter.Tests.Reportes;
 using MLMConquerorGlobalEdition.CommissionEngine.Features.CalculateDailyResidual;
 using MLMConquerorGlobalEdition.CommissionEngine.Services;
@@ -48,7 +48,10 @@ public class SqlServerVaciarAntesDeLeerTests
         // Dentro de la transaccion, que se deshace: sin tipos activos el manejador termina justo despues de vaciar.
         await db.Database.ExecuteSqlRawAsync("UPDATE CommissionTypes SET IsActive = 0 WHERE IsActive = 1");
 
-        var r = await new CalculateDailyResidualHandler(db, new Reloj(), new SinUsuario())
+        var r = await new CalculateDailyResidualHandler(db, new Reloj(), new SinUsuario(),
+                new MLMConquerorGlobalEdition.Repository.Services.Ranks.RankQualificationService(db,
+                    new MLMConquerorGlobalEdition.Repository.Services.Ranks.EnrollmentTeamPointsService(db),
+                    new MLMConquerorGlobalEdition.Repository.Services.Ranks.PersonalCustomerPointsService(db)))
             .Handle(new CalculateDailyResidualCommand(new DateTime(2000, 1, 1)), CancellationToken.None);
 
         r.ErrorCode.Should().Be("NO_RESIDUAL_TYPES");

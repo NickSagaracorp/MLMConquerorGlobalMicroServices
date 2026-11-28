@@ -1,4 +1,4 @@
-using MLMConquerorGlobalEdition.Domain.Entities.Rank;
+﻿using MLMConquerorGlobalEdition.Domain.Entities.Rank;
 
 namespace MLMConquerorGlobalEdition.Repository.Services.Ranks;
 
@@ -28,4 +28,18 @@ public interface IRankQualificationService
             string memberId,
             IReadOnlyList<RankRequirement> requirements,
             CancellationToken ct = default);
+
+    /// <summary>
+    /// The member's qualification inputs, loaded once: the same snapshot the evaluation uses.
+    /// For callers that explain a rank (what is missing, per leg) rather than evaluate it.
+    /// </summary>
+    Task<RankQualificationInputs> GetQualificationInputsAsync(string memberId, CancellationToken ct = default);
+
+    /// <summary>
+    /// The same inputs for many members at once, with set-based queries (in chunks). For daily jobs
+    /// that evaluate every ambassador (Dual Team Residuals): a few queries per chunk instead of ~6 per
+    /// member. Members missing from the tree or statistics get the same zeros the single-member load gives.
+    /// </summary>
+    Task<IReadOnlyDictionary<string, RankQualificationInputs>> GetQualificationInputsForManyAsync(
+        IReadOnlyCollection<string> memberIds, CancellationToken ct = default);
 }

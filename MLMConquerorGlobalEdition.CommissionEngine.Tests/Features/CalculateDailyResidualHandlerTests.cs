@@ -1,368 +1,219 @@
-using MLMConquerorGlobalEdition.CommissionEngine.Features.CalculateDailyResidual;
+﻿using MLMConquerorGlobalEdition.CommissionEngine.Features.CalculateDailyResidual;
 using MLMConquerorGlobalEdition.CommissionEngine.Services;
 using MLMConquerorGlobalEdition.CommissionEngine.Tests.Helpers;
 using MLMConquerorGlobalEdition.Domain.Entities.Commission;
 using MLMConquerorGlobalEdition.Domain.Entities.Member;
+using MLMConquerorGlobalEdition.Domain.Entities.Membership;
+using MLMConquerorGlobalEdition.Domain.Entities.Orders;
 using MLMConquerorGlobalEdition.Domain.Entities.Rank;
+using MLMConquerorGlobalEdition.Domain.Entities.Tree;
 using MLMConquerorGlobalEdition.Domain.Enums;
+using MLMConquerorGlobalEdition.Repository.Context;
+using MLMConquerorGlobalEdition.Repository.Services.Ranks;
 
 namespace MLMConquerorGlobalEdition.CommissionEngine.Tests.Features;
 
+/// <summary>
+/// Plan de compensacion, p. 9 y 16: el Dual Team Residual de cada dia se paga por el rango ACTUAL que
+/// el ambassador califica ese dia, con los topes por pierna, la puerta universal y todos los ejes del
+/// rango (desde Titanium, Dual Team y Enrollment Team). La calificacion es la del motor de rangos.
+/// </summary>
 public class CalculateDailyResidualHandlerTests
 {
-    private static readonly DateTime FixedNow = new(2026, 3, 20, 12, 0, 0, DateTimeKind.Utc);
+    private static readonly DateTime Ahora = new(2026, 11, 27, 12, 0, 0);
 
-    private static Mock<IDateTimeProvider> BuildClock(DateTime? at = null)
+    private static Mock<IDateTimeProvider> Reloj()
     {
         var m = new Mock<IDateTimeProvider>();
-        m.Setup(d => d.Now).Returns(at ?? FixedNow);
+        m.Setup(d => d.Now).Returns(Ahora);
         return m;
     }
 
-    private static Mock<ICurrentUserService> BuildUser()
+    private static Mock<ICurrentUserService> Usuario()
     {
         var m = new Mock<ICurrentUserService>();
         m.Setup(u => u.UserId).Returns("system");
         return m;
     }
 
-    private static MemberProfile BuildAmbassador(string memberId) => new()
+    private static CalculateDailyResidualHandler Manejador(AppDbContext db) => new(
+        db, Reloj().Object, Usuario().Object,
+        new RankQualificationService(db, new EnrollmentTeamPointsService(db), new PersonalCustomerPointsService(db)));
+
+    /// <summary>Silver (ET 18, 66 %), Gold (ET 72, 50 %) y Titanium (DT 350 y ET 175, 50 %), con su residual.</summary>
+    private static void Rangos(AppDbContext db)
     {
-        MemberId       = memberId,
-        FirstName      = "Test",
-        LastName       = "Member",
-        MemberType     = MemberType.Ambassador,
-        Status         = MemberAccountStatus.Active,
-        EnrollDate     = FixedNow.AddMonths(-3),
-        Country        = "US",
-        CreatedBy      = "seed",
-        LastUpdateDate = FixedNow
-    };
+        void Rango(int id, string nombre, int orden, int dt, int et, double tope, decimal residual)
+        {
+            db.RankDefinitions.Add(new RankDefinition { Id = id, Name = nombre, SortOrder = orden, Status = RankDefinitionStatus.Active, CreatedBy = "t" });
+            db.RankRequirements.Add(new RankRequirement
+            {
+                RankDefinitionId = id, LevelNo = 1, PersonalPoints = 1, ExternalMembers = 0, SalesVolume = 0,
+                TeamPoints = dt, MaxTeamPointsPerBranch = dt > 0 ? tope : 0,
+                EnrollmentTeam = et, MaxEnrollmentTeamPointsPerBranch = tope,
+                RankDescription = nombre, CurrentRankDescription = nombre, CreatedBy = "t",
+            });
+            db.CommissionTypes.Add(new CommissionType
+            {
+                Id = 100 + id, Name = $"DTR – {nombre}", CommissionCategoryId = 3, IsActive = true, ResidualBased = true,
+                CurrentRank = orden, Amount = residual, TeamPoints = dt > 0 ? dt : et, IsEnrollmentBased = dt == 0,
+                CreatedBy = "t",
+            });
+        }
+        Rango(1, "Silver", 1, 0, 18, 0.66, 4m);
+        Rango(2, "Gold", 2, 0, 72, 0.5, 10m);
+        Rango(4, "Titanium", 4, 350, 175, 0.5, 25m);
+        db.Products.Add(new Product { Id = "elite", Name = "Elite", Description = "E", ImageUrl = "", MonthlyFee = 99m, SetupFee = 0m, QualificationPoins = 6, IsActive = true, CreatedBy = "t" });
+    }
 
-    private static MemberStatisticEntity BuildStats(string memberId, int dualTeamPoints = 0,
-        int enrollmentPoints = 0, int personalPoints = 0) => new()
+    /// <summary>Un miembro con perfil y, si se pide, membresia Elite activa (6 puntos).</summary>
+    private static void Miembro(AppDbContext db, string id, string? patrocinador = null, bool eliteActiva = true,
+        MemberType tipo = MemberType.Ambassador)
     {
-        MemberId         = memberId,
-        DualTeamPoints   = dualTeamPoints,
-        EnrollmentPoints = enrollmentPoints,
-        PersonalPoints   = personalPoints,
-        CreatedBy        = "seed",
-        CreationDate     = FixedNow
-    };
+        db.MemberProfiles.Add(new MemberProfile
+        {
+            UserId = Guid.NewGuid(), MemberId = id, FirstName = id, LastName = "T", Country = "US",
+            SponsorMemberId = patrocinador, MemberType = tipo, Status = MemberAccountStatus.Active,
+            EnrollDate = Ahora.AddMonths(-3), CreatedBy = "t",
+        });
+        if (!eliteActiva) return;
+        db.Orders.Add(new Orders { Id = $"o-{id}", MemberId = id, TotalAmount = 99m, Status = OrderStatus.Completed, OrderDate = Ahora, CreatedBy = "t" });
+        db.OrderDetails.Add(new OrderDetail { OrderId = $"o-{id}", ProductId = "elite", Quantity = 1, UnitPrice = 99m, CreatedBy = "t" });
+        db.MembershipSubscriptions.Add(new MembershipSubscription
+        {
+            MemberId = id, MembershipLevelId = 3, SubscriptionStatus = MembershipStatus.Active, StartDate = Ahora,
+            LastOrderId = $"o-{id}", CreatedBy = "t",
+        });
+    }
 
-    private static CommissionType BuildResidualType(int id, int teamPoints = 100,
-        decimal? Amount = 50, bool isEnrollmentBased = false) => new()
+    /// <summary>
+    /// A con dos inscritos directos B y C (los tres con Elite activa: puntos personales de clientes 18,
+    /// cumple la puerta) y las ramas y piernas que pida la prueba.
+    /// </summary>
+    private static async Task<AppDbContext> EscenarioAsync(
+        int ramaB, int ramaC, int izquierda = 0, int derecha = 0, bool conPuerta = true, MemberType tipoDeA = MemberType.Ambassador)
     {
-        Id               = id,
-        Name             = $"DTR-{teamPoints}",
-        IsActive         = true,
-        ResidualBased    = true,
-        IsPaidOnSignup   = false,
-        TeamPoints       = teamPoints,
-        Amount      = Amount,
-        Percentage       = 0,
-        IsEnrollmentBased = isEnrollmentBased,
-        PaymentDelayDays  = 0,
-        CreatedBy         = "seed",
-        CreationDate      = FixedNow
-    };
+        var db = InMemoryDbHelper.Create();
+        Rangos(db);
+        Miembro(db, "A", tipo: tipoDeA, eliteActiva: conPuerta);
+        Miembro(db, "B", "A", eliteActiva: conPuerta);
+        Miembro(db, "C", "A", eliteActiva: conPuerta);
+        db.GenealogyTree.AddRange(
+            new GenealogyEntity { MemberId = "B", ParentMemberId = "A", HierarchyPath = "/A/B/", Level = 1, CreatedBy = "t" },
+            new GenealogyEntity { MemberId = "C", ParentMemberId = "A", HierarchyPath = "/A/C/", Level = 1, CreatedBy = "t" });
+        db.MemberStatistics.AddRange(
+            new MemberStatisticEntity { MemberId = "A", PersonalPoints = 6, EnrollmentPoints = ramaB + ramaC + 6, DualTeamPoints = izquierda + derecha },
+            new MemberStatisticEntity { MemberId = "B", PersonalPoints = 6, EnrollmentPoints = ramaB },
+            new MemberStatisticEntity { MemberId = "C", PersonalPoints = 6, EnrollmentPoints = ramaC });
+        db.DualTeamTree.Add(new DualTeamEntity { MemberId = "A", LeftLegPoints = izquierda, RightLegPoints = derecha, CreatedBy = "t" });
+        await db.SaveChangesAsync();
+        // Las altas de membresia de arriba pasan por los deltas de puntos (QualifiedTeamCountsInterceptor),
+        // que reescriben PersonalPoints al guardar; se fijan despues, como los dejaria el job de estadisticas.
+        foreach (var st in db.MemberStatistics) st.PersonalPoints = 6;
+        await db.SaveChangesAsync();
+        return db;
+    }
 
-    private static RankDefinition BuildRank(int id, string name, int sortOrder) => new()
+    private static async Task<List<DailyResidualEarning>> CalcularAsync(AppDbContext db)
     {
-        Id           = id,
-        Name         = name,
-        SortOrder    = sortOrder,
-        Status       = RankDefinitionStatus.Active,
-        CreatedBy    = "seed",
-        CreationDate = FixedNow
-    };
-
-    private static MemberRankHistory BuildRankHistory(string memberId, int rankId, int sortOrder) => new()
-    {
-        MemberId        = memberId,
-        RankDefinitionId = rankId,
-        AchievedAt      = FixedNow.AddDays(-10),
-        IsDeleted       = false,
-        CreatedBy       = "seed",
-        CreationDate    = FixedNow,
-        LastUpdateDate  = FixedNow,
-        RankDefinition  = BuildRank(rankId, $"Rank-{sortOrder}", sortOrder)
-    };
-
-    [Fact]
-    public async Task Handle_WhenNoResidualTypes_ReturnsFailure()
-    {
-        await using var db = InMemoryDbHelper.Create();
-        var handler = new CalculateDailyResidualHandler(db, BuildClock().Object, BuildUser().Object);
-
-        var result = await handler.Handle(
-            new CalculateDailyResidualCommand(null), CancellationToken.None);
-
-        result.IsSuccess.Should().BeFalse();
-        result.ErrorCode.Should().Be("NO_RESIDUAL_TYPES");
+        var r = await Manejador(db).Handle(new CalculateDailyResidualCommand(Ahora.Date), CancellationToken.None);
+        r.IsSuccess.Should().BeTrue(r.ErrorCode);
+        return db.DailyResidualEarnings.Where(e => e.BeneficiaryMemberId == "A").ToList();
     }
 
     [Fact]
-    public async Task Handle_WhenAlreadyRanForPeriod_ReturnsFailure()
+    public async Task Sin_tipos_de_residual_falla()
     {
-        // Guard now checks DailyResidualEarning (new table) — seed a row there, not CommissionEarning.
         await using var db = InMemoryDbHelper.Create();
-        var residualType = BuildResidualType(id: 1);
-        await db.CommissionTypes.AddAsync(residualType);
 
-        var periodDate = FixedNow.Date;
-        await db.DailyResidualEarnings.AddAsync(new Domain.Entities.Commission.DailyResidualEarning
+        var r = await Manejador(db).Handle(new CalculateDailyResidualCommand(null), CancellationToken.None);
+
+        r.IsSuccess.Should().BeFalse();
+        r.ErrorCode.Should().Be("NO_RESIDUAL_TYPES");
+    }
+
+    [Fact]
+    public async Task No_se_calcula_dos_veces_el_mismo_dia()
+    {
+        await using var db = await EscenarioAsync(12, 6);
+        db.DailyResidualEarnings.Add(new DailyResidualEarning
         {
-            BeneficiaryMemberId = "AMB-001",
-            Amount              = 50,
-            EarnedDate          = periodDate,
-            Status              = CommissionEarningStatus.Pending,
-            CreatedBy           = "seed",
-            CreationDate        = periodDate
+            BeneficiaryMemberId = "X", Amount = 4m, EarnedDate = Ahora.Date, Status = CommissionEarningStatus.Pending, CreatedBy = "t",
         });
         await db.SaveChangesAsync();
 
-        var handler = new CalculateDailyResidualHandler(db, BuildClock().Object, BuildUser().Object);
+        var r = await Manejador(db).Handle(new CalculateDailyResidualCommand(Ahora.Date), CancellationToken.None);
 
-        var result = await handler.Handle(
-            new CalculateDailyResidualCommand(periodDate), CancellationToken.None);
-
-        result.IsSuccess.Should().BeFalse();
-        result.ErrorCode.Should().Be("ALREADY_CALCULATED");
+        r.ErrorCode.Should().Be("ALREADY_CALCULATED");
     }
 
     [Fact]
-    public async Task Handle_WhenAmbassadorMeetsThreshold_CreatesEarning()
+    public async Task Paga_Silver_cuando_califica_Silver_y_guarda_la_foto_del_rango_actual()
     {
-        await using var db = InMemoryDbHelper.Create();
-        await db.CommissionTypes.AddAsync(BuildResidualType(id: 1, teamPoints: 100, Amount: 50));
-        await db.MemberProfiles.AddAsync(BuildAmbassador("AMB-001"));
-        await db.MemberStatistics.AddAsync(BuildStats("AMB-001", dualTeamPoints: 200));
-        await db.SaveChangesAsync();
+        // Ramas 12 y 6, con tope de 12 por rama: 18 elegibles = Silver.
+        await using var db = await EscenarioAsync(ramaB: 12, ramaC: 6);
 
-        var handler = new CalculateDailyResidualHandler(db, BuildClock().Object, BuildUser().Object);
+        var e = (await CalcularAsync(db)).Single();
 
-        var result = await handler.Handle(
-            new CalculateDailyResidualCommand(FixedNow.Date), CancellationToken.None);
-
-        result.IsSuccess.Should().BeTrue();
-        result.Value!.RecordsCreated.Should().Be(1);
-        result.Value.TotalAmountCalculated.Should().Be(50);
+        e.Amount.Should().Be(4m);
+        e.CurrentRankId.Should().Be(1);
+        e.EligibleEnrollmentTeamPoints.Should().Be(18);
+        e.EligibleDualTeamPoints.Should().Be(0);
+        e.PersonalPoints.Should().Be(6);
     }
 
     [Fact]
-    public async Task Handle_WhenAmbassadorBelowThreshold_SkipsEarning()
+    public async Task Los_puntos_por_encima_del_tope_de_una_rama_no_cuentan()
     {
-        await using var db = InMemoryDbHelper.Create();
-        await db.CommissionTypes.AddAsync(BuildResidualType(id: 1, teamPoints: 500, Amount: 50));
-        await db.MemberProfiles.AddAsync(BuildAmbassador("AMB-001"));
-        await db.MemberStatistics.AddAsync(BuildStats("AMB-001", dualTeamPoints: 100));
-        await db.SaveChangesAsync();
+        // 100 puntos de Enrollment Team en bruto (antes pagaba Gold), pero 94 en una sola rama:
+        // Silver cuenta 12 de esa rama + 6 = 18 y Gold 36 + 6 = 42 < 72. Califica Silver, no Gold.
+        await using var db = await EscenarioAsync(ramaB: 94, ramaC: 6);
 
-        var handler = new CalculateDailyResidualHandler(db, BuildClock().Object, BuildUser().Object);
+        var e = (await CalcularAsync(db)).Single();
 
-        var result = await handler.Handle(
-            new CalculateDailyResidualCommand(FixedNow.Date), CancellationToken.None);
-
-        result.IsSuccess.Should().BeTrue();
-        result.Value!.RecordsCreated.Should().Be(0);
+        e.Amount.Should().Be(4m);
+        e.CurrentRankId.Should().Be(1);
     }
 
     [Fact]
-    public async Task Handle_WhenTiered_PaysBestQualifyingTierOnly()
+    public async Task Titanium_pide_tambien_Enrollment_Team()
     {
-        await using var db = InMemoryDbHelper.Create();
-        // Two tiers: Silver=100pts/$30, Gold=300pts/$60. Ambassador has 350 points → pays Gold.
-        await db.CommissionTypes.AddRangeAsync(
-            BuildResidualType(id: 1, teamPoints: 100, Amount: 30),
-            BuildResidualType(id: 2, teamPoints: 300, Amount: 60));
-        await db.MemberProfiles.AddAsync(BuildAmbassador("AMB-001"));
-        await db.MemberStatistics.AddAsync(BuildStats("AMB-001", dualTeamPoints: 350));
-        await db.SaveChangesAsync();
+        // 350 de Dual Team bien repartidos (antes pagaba Titanium), pero solo 18 de Enrollment Team.
+        await using var db = await EscenarioAsync(ramaB: 12, ramaC: 6, izquierda: 175, derecha: 175);
 
-        var handler = new CalculateDailyResidualHandler(db, BuildClock().Object, BuildUser().Object);
+        var e = (await CalcularAsync(db)).Single();
 
-        var result = await handler.Handle(
-            new CalculateDailyResidualCommand(FixedNow.Date), CancellationToken.None);
-
-        result.IsSuccess.Should().BeTrue();
-        result.Value!.RecordsCreated.Should().Be(1);
-        // Should receive Gold ($60), not Silver ($30) — handler picks highest qualifying tier
-        result.Value.TotalAmountCalculated.Should().Be(60);
+        e.Amount.Should().Be(4m, "sin los 175 de Enrollment Team no es Titanium: su rango actual es Silver");
+        e.CurrentRankId.Should().Be(1);
     }
 
     [Fact]
-    public async Task Handle_ExcludesNonAmbassadorMembers()
+    public async Task Paga_solo_el_rango_mas_alto_que_califica()
     {
-        await using var db = InMemoryDbHelper.Create();
-        await db.CommissionTypes.AddAsync(BuildResidualType(id: 1, teamPoints: 100, Amount: 50));
-        var externalMember = BuildAmbassador("EXT-001");
-        externalMember.MemberType = MemberType.ExternalMember;
-        await db.MemberProfiles.AddAsync(externalMember);
-        await db.MemberStatistics.AddAsync(BuildStats("EXT-001", dualTeamPoints: 500));
-        await db.SaveChangesAsync();
+        await using var db = await EscenarioAsync(ramaB: 88, ramaC: 88, izquierda: 200, derecha: 175);
 
-        var handler = new CalculateDailyResidualHandler(db, BuildClock().Object, BuildUser().Object);
+        var e = (await CalcularAsync(db)).Single();
 
-        var result = await handler.Handle(
-            new CalculateDailyResidualCommand(FixedNow.Date), CancellationToken.None);
-
-        result.IsSuccess.Should().BeTrue();
-        result.Value!.RecordsCreated.Should().Be(0);
-    }
-
-    // ── Snapshot field tests ──────────────────────────────────────────────────────
-
-    [Fact]
-    public async Task Handle_WhenMemberHasNoRank_SnapshotCurrentRankIdIsNull()
-    {
-        await using var db = InMemoryDbHelper.Create();
-        await db.CommissionTypes.AddAsync(BuildResidualType(id: 1, teamPoints: 100, Amount: 50));
-        await db.MemberProfiles.AddAsync(BuildAmbassador("AMB-001"));
-        await db.MemberStatistics.AddAsync(BuildStats("AMB-001", dualTeamPoints: 200, personalPoints: 10));
-        // No MemberRankHistory rows for AMB-001
-        await db.SaveChangesAsync();
-
-        var handler = new CalculateDailyResidualHandler(db, BuildClock().Object, BuildUser().Object);
-        await handler.Handle(new CalculateDailyResidualCommand(FixedNow.Date), CancellationToken.None);
-
-        var earned = db.DailyResidualEarnings.Single();
-        earned.CurrentRankId.Should().BeNull();
+        e.Amount.Should().Be(25m);
+        e.CurrentRankId.Should().Be(4);
+        e.EligibleDualTeamPoints.Should().Be(350);
+        e.EligibleEnrollmentTeamPoints.Should().Be(175);
     }
 
     [Fact]
-    public async Task Handle_WhenMemberHasRank_SnapshotCurrentRankIdMatchesHighestSortOrderRank()
+    public async Task Sin_la_puerta_universal_no_hay_rango_ni_residual()
     {
-        await using var db = InMemoryDbHelper.Create();
-        await db.CommissionTypes.AddAsync(BuildResidualType(id: 1, teamPoints: 100, Amount: 50));
-        await db.MemberProfiles.AddAsync(BuildAmbassador("AMB-001"));
-        await db.MemberStatistics.AddAsync(BuildStats("AMB-001", dualTeamPoints: 200));
+        // Mismos puntos de equipo, pero nadie tiene membresia activa: puntos personales de clientes 0.
+        await using var db = await EscenarioAsync(ramaB: 12, ramaC: 6, conPuerta: false);
 
-        // Two rank histories — the one with higher SortOrder (rank Id=2, SortOrder=20) should be picked
-        await db.MemberRankHistories.AddRangeAsync(
-            BuildRankHistory("AMB-001", rankId: 1, sortOrder: 10),
-            BuildRankHistory("AMB-001", rankId: 2, sortOrder: 20));
-        await db.SaveChangesAsync();
-
-        var handler = new CalculateDailyResidualHandler(db, BuildClock().Object, BuildUser().Object);
-        await handler.Handle(new CalculateDailyResidualCommand(FixedNow.Date), CancellationToken.None);
-
-        var earned = db.DailyResidualEarnings.Single();
-        earned.CurrentRankId.Should().Be(2);
+        (await CalcularAsync(db)).Should().BeEmpty();
     }
 
     [Fact]
-    public async Task Handle_WhenDualTeamTier_SnapshotEligibleDualTeamPointsSetAndEnrollmentPointsZero()
+    public async Task Los_clientes_externos_no_cobran_residual()
     {
-        await using var db = InMemoryDbHelper.Create();
-        // DT-based type (IsEnrollmentBased = false)
-        await db.CommissionTypes.AddAsync(BuildResidualType(id: 1, teamPoints: 100, Amount: 50, isEnrollmentBased: false));
-        await db.MemberProfiles.AddAsync(BuildAmbassador("AMB-001"));
-        await db.MemberStatistics.AddAsync(BuildStats("AMB-001", dualTeamPoints: 300, enrollmentPoints: 50, personalPoints: 5));
-        await db.SaveChangesAsync();
+        await using var db = await EscenarioAsync(ramaB: 12, ramaC: 6, tipoDeA: MemberType.ExternalMember);
 
-        var handler = new CalculateDailyResidualHandler(db, BuildClock().Object, BuildUser().Object);
-        await handler.Handle(new CalculateDailyResidualCommand(FixedNow.Date), CancellationToken.None);
-
-        var earned = db.DailyResidualEarnings.Single();
-        // DT axis was used: EligibleDualTeamPoints = 300, EligibleEnrollmentTeamPoints = 0
-        earned.EligibleDualTeamPoints.Should().Be(300);
-        earned.EligibleEnrollmentTeamPoints.Should().Be(0);
-        earned.PersonalPoints.Should().Be(5);
-    }
-
-    [Fact]
-    public async Task Handle_WhenEnrollmentTeamTier_SnapshotEligibleEnrollmentPointsSetAndDualTeamPointsZero()
-    {
-        await using var db = InMemoryDbHelper.Create();
-        // ET-based type (IsEnrollmentBased = true)
-        await db.CommissionTypes.AddAsync(BuildResidualType(id: 1, teamPoints: 50, Amount: 40, isEnrollmentBased: true));
-        await db.MemberProfiles.AddAsync(BuildAmbassador("AMB-001"));
-        await db.MemberStatistics.AddAsync(BuildStats("AMB-001", dualTeamPoints: 100, enrollmentPoints: 200, personalPoints: 7));
-        await db.SaveChangesAsync();
-
-        var handler = new CalculateDailyResidualHandler(db, BuildClock().Object, BuildUser().Object);
-        await handler.Handle(new CalculateDailyResidualCommand(FixedNow.Date), CancellationToken.None);
-
-        var earned = db.DailyResidualEarnings.Single();
-        // ET axis was used: EligibleEnrollmentTeamPoints = 200, EligibleDualTeamPoints = 0
-        earned.EligibleEnrollmentTeamPoints.Should().Be(200);
-        earned.EligibleDualTeamPoints.Should().Be(0);
-        earned.PersonalPoints.Should().Be(7);
-    }
-
-    [Fact]
-    public async Task Handle_PersonalPoints_SnapshotMatchesMemberStatisticsValue()
-    {
-        await using var db = InMemoryDbHelper.Create();
-        await db.CommissionTypes.AddAsync(BuildResidualType(id: 1, teamPoints: 100, Amount: 50));
-        await db.MemberProfiles.AddAsync(BuildAmbassador("AMB-001"));
-        // personalPoints = 42 — verify it is captured exactly
-        await db.MemberStatistics.AddAsync(BuildStats("AMB-001", dualTeamPoints: 200, personalPoints: 42));
-        await db.SaveChangesAsync();
-
-        var handler = new CalculateDailyResidualHandler(db, BuildClock().Object, BuildUser().Object);
-        await handler.Handle(new CalculateDailyResidualCommand(FixedNow.Date), CancellationToken.None);
-
-        var earned = db.DailyResidualEarnings.Single();
-        earned.PersonalPoints.Should().Be(42);
-    }
-
-    [Fact]
-    public async Task Handle_WhenMultipleMembers_EachEarningCarriesCorrectSnapshots()
-    {
-        await using var db = InMemoryDbHelper.Create();
-        // DT-based type
-        await db.CommissionTypes.AddAsync(BuildResidualType(id: 1, teamPoints: 100, Amount: 50, isEnrollmentBased: false));
-
-        await db.MemberProfiles.AddRangeAsync(
-            BuildAmbassador("AMB-001"),
-            BuildAmbassador("AMB-002"));
-
-        await db.MemberStatistics.AddRangeAsync(
-            BuildStats("AMB-001", dualTeamPoints: 200, personalPoints: 10),
-            BuildStats("AMB-002", dualTeamPoints: 300, personalPoints: 20));
-
-        // AMB-001 has rank 5; AMB-002 has no rank
-        await db.MemberRankHistories.AddAsync(BuildRankHistory("AMB-001", rankId: 5, sortOrder: 50));
-        await db.SaveChangesAsync();
-
-        var handler = new CalculateDailyResidualHandler(db, BuildClock().Object, BuildUser().Object);
-        await handler.Handle(new CalculateDailyResidualCommand(FixedNow.Date), CancellationToken.None);
-
-        var earnings = db.DailyResidualEarnings.OrderBy(e => e.BeneficiaryMemberId).ToList();
-        earnings.Should().HaveCount(2);
-
-        var amb001 = earnings.First(e => e.BeneficiaryMemberId == "AMB-001");
-        amb001.CurrentRankId.Should().Be(5);
-        amb001.EligibleDualTeamPoints.Should().Be(200);
-        amb001.PersonalPoints.Should().Be(10);
-
-        var amb002 = earnings.First(e => e.BeneficiaryMemberId == "AMB-002");
-        amb002.CurrentRankId.Should().BeNull();
-        amb002.EligibleDualTeamPoints.Should().Be(300);
-        amb002.PersonalPoints.Should().Be(20);
-    }
-
-    [Fact]
-    public async Task Handle_WhenSoftDeletedRankHistory_NotIncludedInCurrentRank()
-    {
-        await using var db = InMemoryDbHelper.Create();
-        await db.CommissionTypes.AddAsync(BuildResidualType(id: 1, teamPoints: 100, Amount: 50));
-        await db.MemberProfiles.AddAsync(BuildAmbassador("AMB-001"));
-        await db.MemberStatistics.AddAsync(BuildStats("AMB-001", dualTeamPoints: 200));
-
-        // Only soft-deleted rank history — should be excluded, CurrentRankId = null
-        var deletedHistory = BuildRankHistory("AMB-001", rankId: 3, sortOrder: 30);
-        deletedHistory.IsDeleted = true;
-        await db.MemberRankHistories.AddAsync(deletedHistory);
-        await db.SaveChangesAsync();
-
-        var handler = new CalculateDailyResidualHandler(db, BuildClock().Object, BuildUser().Object);
-        await handler.Handle(new CalculateDailyResidualCommand(FixedNow.Date), CancellationToken.None);
-
-        var earned = db.DailyResidualEarnings.Single();
-        // The soft-deleted rank history is filtered out — no current rank
-        earned.CurrentRankId.Should().BeNull();
+        (await CalcularAsync(db)).Should().BeEmpty();
     }
 }
