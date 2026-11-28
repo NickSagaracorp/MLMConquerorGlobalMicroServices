@@ -1,4 +1,4 @@
-using Hangfire;
+﻿using Hangfire;
 using Microsoft.EntityFrameworkCore;
 using MLMConquerorGlobalEdition.Domain.Entities.Events;
 using MLMConquerorGlobalEdition.Domain.Entities.Orders;
@@ -23,6 +23,7 @@ namespace MLMConquerorGlobalEdition.SignupAPI.Jobs;
 /// matching how <c>BuilderBonusSweepJob</c> resolves its level.
 /// </summary>
 [Queue("signups")]
+[DisableConcurrentExecution(timeoutInSeconds: 600)]
 public class ContestPointsSweepJob
 {
     private const int LookbackDays = 7;
@@ -71,14 +72,18 @@ public class ContestPointsSweepJob
 
         if (contests.Count == 0) return;
 
-        // Per-order membership level — same shared query BuilderBonusSweep uses.
-        var orderLevels = await _db.GetHighestMembershipLevelIdsByOrderAsync(
-            ContestPointsByLevel.Keys.ToArray(), ct);
-
-        if (orderLevels.Count == 0) return;
-
         var earliestStart = contests.Min(c => c.StartDate);
         var since2        = since < earliestStart ? earliestStart : since;
+
+        // Per-order membership level — same shared query BuilderBonusSweep uses, solo para los pedidos
+        // de la ventana (antes agrupaba todas las lineas de pedido de la base).
+        var windowOrderIds = _db.Orders.AsNoTracking()
+            .Where(o => o.Status == OrderStatus.Completed && o.CreationDate >= since2)
+            .Select(o => o.Id);
+        var orderLevels = await _db.GetHighestMembershipLevelIdsAsync(
+            windowOrderIds, ContestPointsByLevel.Keys.ToArray(), ct);
+
+        if (orderLevels.Count == 0) return;
 
         var candidates = await (
             from o  in _db.Orders.AsNoTracking()
@@ -86,7 +91,6 @@ public class ContestPointsSweepJob
             where o.Status == OrderStatus.Completed
                && o.CreationDate >= since2
                && mp.SponsorMemberId != null
-               && orderLevels.Keys.Contains(o.Id)
             select new
             {
                 OrderId           = o.Id,
@@ -95,6 +99,7 @@ public class ContestPointsSweepJob
                 OrderCreationDate = o.CreationDate
             }
         ).ToListAsync(ct);
+        candidates = candidates.Where(c => orderLevels.ContainsKey(c.OrderId)).ToList();
 
         if (candidates.Count == 0) return;
 

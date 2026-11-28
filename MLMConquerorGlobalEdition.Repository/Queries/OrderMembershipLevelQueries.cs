@@ -1,4 +1,4 @@
-using Microsoft.EntityFrameworkCore;
+﻿using Microsoft.EntityFrameworkCore;
 using MLMConquerorGlobalEdition.Domain.Entities.Membership;
 using MLMConquerorGlobalEdition.Repository.Context;
 
@@ -77,12 +77,22 @@ public static class OrderMembershipLevelQueries
     /// </summary>
     public static Task<Dictionary<string, int>> GetHighestMembershipLevelIdsAsync(
         this AppDbContext db, IQueryable<string> orderIds, CancellationToken ct = default)
+        => db.GetHighestMembershipLevelIdsAsync(orderIds, null, ct);
+
+    /// <summary>
+    /// Igual, pero solo con los niveles de <paramref name="eligibleLevelIds"/> (si no es null): el mas alto
+    /// de los elegibles, como <see cref="GetHighestMembershipLevelIdsByOrderAsync"/>. Lo usan los barridos
+    /// con la consulta de sus pedidos de la ventana, sin agrupar todas las lineas de pedido de la base.
+    /// </summary>
+    public static Task<Dictionary<string, int>> GetHighestMembershipLevelIdsAsync(
+        this AppDbContext db, IQueryable<string> orderIds, int[]? eligibleLevelIds, CancellationToken ct = default)
     {
         var query =
             from od in db.OrderDetails.AsNoTracking()
             join id in orderIds on od.OrderId equals id
             join p in db.Products.AsNoTracking() on od.ProductId equals p.Id
             where p.MembershipLevelId.HasValue
+               && (eligibleLevelIds == null || eligibleLevelIds.Contains(p.MembershipLevelId!.Value))
             group p.MembershipLevelId!.Value by od.OrderId into g
             select new { OrderId = g.Key, LevelId = g.Max() };
 

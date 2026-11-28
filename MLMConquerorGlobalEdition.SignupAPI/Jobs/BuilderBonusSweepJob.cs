@@ -21,6 +21,7 @@ namespace MLMConquerorGlobalEdition.SignupAPI.Jobs;
 ///                receive nothing.
 /// </summary>
 [Queue("signups")]
+[DisableConcurrentExecution(timeoutInSeconds: 600)]
 public class BuilderBonusSweepJob
 {
     private const int LookbackDays = 7;
@@ -79,8 +80,12 @@ public class BuilderBonusSweepJob
             })
             .ToListAsync(ct);
 
-        // ── Step 1: Membership level per order ───────────────────────────────
-        var orderLevels = await _db.GetHighestMembershipLevelIdsByOrderAsync(EligibleLevelIds, ct);
+        // ── Step 1: Membership level per order, solo los pedidos de la ventana ──
+        // (antes agrupaba todas las lineas de pedido de la base y mandaba ~1M ids a un IN).
+        var windowOrderIds = _db.Orders.AsNoTracking()
+            .Where(o => o.Status == OrderStatus.Completed && o.CreationDate >= since)
+            .Select(o => o.Id);
+        var orderLevels = await _db.GetHighestMembershipLevelIdsAsync(windowOrderIds, EligibleLevelIds, ct);
 
         if (orderLevels.Count == 0) return;
 
@@ -91,7 +96,6 @@ public class BuilderBonusSweepJob
             where o.Status == OrderStatus.Completed
                && o.CreationDate >= since
                && mp.SponsorMemberId != null
-               && orderLevels.Keys.Contains(o.Id)
             select new
             {
                 OrderId           = o.Id,
@@ -102,6 +106,7 @@ public class BuilderBonusSweepJob
                 OrderCreationDate = o.CreationDate
             }
         ).ToListAsync(ct);
+        candidates = candidates.Where(c => orderLevels.ContainsKey(c.OrderId)).ToList();
 
         if (candidates.Count == 0) return;
 
@@ -161,10 +166,10 @@ public class BuilderBonusSweepJob
         var sponsorTypeIds = allTypes.Select(t => t.Id).ToList();
 
         var existingEarnings = await _db.CommissionEarnings.AsNoTracking()
+            // Por pedido y tipo basta (indice unico SourceOrderId+CommissionTypeId); sin el IN de toda la cadena.
             .Where(e => e.BeneficiaryMemberId != null
                      && orderIds.Contains(e.SourceOrderId!)
-                     && sponsorTypeIds.Contains(e.CommissionTypeId)
-                     && allChainMemberIdsList.Contains(e.BeneficiaryMemberId!))
+                     && sponsorTypeIds.Contains(e.CommissionTypeId))
             .Select(e => new { e.SourceOrderId, e.CommissionTypeId, e.BeneficiaryMemberId })
             .ToListAsync(ct);
 

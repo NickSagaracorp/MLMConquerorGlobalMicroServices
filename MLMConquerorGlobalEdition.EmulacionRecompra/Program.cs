@@ -262,10 +262,25 @@ if (o.Medir)
         .Handle(new CalculateDailyResidualCommand(ahora.Date), CancellationToken.None)));
     await Medir("Rank Achievement (cierre)", async () => R(await new EvaluateRankAchievementsHandler(db, relojM, new Usuario(), calif)
         .Handle(new EvaluateRankAchievementsCommand(ahora.Date), CancellationToken.None)));
-    await Medir("Consolidacion semanal residual", async () =>
+    // Peor caso: minimo en 0 (dentro de la transaccion) para que se consolide cada miembro con residual.
+    var minimo = await db.GlobalParameters.FirstOrDefaultAsync(g => g.Key == "DailyResidualConsolidationMinimum");
+    if (minimo is not null) { minimo.Value = "0"; await db.SaveChangesAsync(); }
+    await Medir("Consolidacion semanal (minimo 0)", async () =>
     {
         await new DailyResidualConsolidationJob(db, relojM, NullLogger<DailyResidualConsolidationJob>.Instance).ExecuteAsync();
-        return $"{await db.CommissionEarnings.CountAsync(e => e.CreatedBy == "daily-residual-consolidation" && e.EarnedDate == ahora),9:N0}";
+        return "";
+    });
+    await Medir("  (verificacion, no es del job)", async () =>
+    {
+        var creditos = db.CommissionEarnings.Where(e => e.CreatedBy == "weekly-consolidation" && e.EarnedDate == ahora);
+        var n = await creditos.CountAsync();
+        var monto = n == 0 ? 0m : await creditos.SumAsync(e => e.Amount);
+        // Verificacion: cada fila pagada apunta a un credito del mismo miembro y los montos cuadran.
+        var pagadas = db.DailyResidualEarnings.Where(d => d.CommentedBy == "weekly-consolidation" && d.PaymentDate == ahora);
+        var malLigadas = await pagadas.CountAsync(d => !creditos.Any(c => c.Id == d.ConsolidatedIntoCommissionEarningId && c.BeneficiaryMemberId == d.BeneficiaryMemberId));
+        var sumaFilas = await pagadas.SumAsync(d => (decimal?)d.Amount) ?? 0m;
+        var pendientes = await db.DailyResidualEarnings.CountAsync(d => d.Status == CommissionEarningStatus.Pending);
+        return $"{n,9:N0}  {monto:C} · filas {sumaFilas:C} · mal ligadas {malLigadas} · pendientes {pendientes}";
     });
     await Medir($"Boost semana {lunes:dd-MMM}", async () => R(await new CalculateBoostBonusHandler(db, relojM, new Usuario())
         .Handle(new CalculateBoostBonusCommand(lunes), CancellationToken.None)));
@@ -273,6 +288,27 @@ if (o.Medir)
         .Handle(new CalculatePresidentialBonusCommand(ahora.Date.AddMonths(1)), CancellationToken.None)));
     await Medir("Car Bonus (mes)", async () => R(await new CalculateCarBonusHandler(db, relojM, new Usuario())
         .Handle(new CalculateCarBonusCommand(ahora.Date.AddMonths(1)), CancellationToken.None)));
+    // Lecturas del barrido del Builder (cada 10 min), sin escribir: como era y como queda.
+    var desdeB = (await db.Orders.AsNoTracking().MaxAsync(x => (DateTime?)x.CreationDate) ?? ahora).AddDays(-7);
+    int[] elegibles = [2, 3, 4];
+    await Medir("Builder: lecturas antes", async () =>
+    {
+        var niveles = await MLMConquerorGlobalEdition.Repository.Queries.OrderMembershipLevelQueries
+            .GetHighestMembershipLevelIdsByOrderAsync(db, elegibles);
+        var n = await db.Orders.AsNoTracking()
+            .Where(x => x.Status == OrderStatus.Completed && x.CreationDate >= desdeB && niveles.Keys.Contains(x.Id))
+            .CountAsync();
+        return $"{n,9:N0}  ({niveles.Count:N0} niveles en memoria)";
+    });
+    await Medir("Builder: lecturas despues", async () =>
+    {
+        var ventana = db.Orders.AsNoTracking()
+            .Where(x => x.Status == OrderStatus.Completed && x.CreationDate >= desdeB).Select(x => x.Id);
+        var niveles = await MLMConquerorGlobalEdition.Repository.Queries.OrderMembershipLevelQueries
+            .GetHighestMembershipLevelIdsAsync(db, ventana, elegibles);
+        var ids = await ventana.ToListAsync();
+        return $"{ids.Count(niveles.ContainsKey),9:N0}  ({niveles.Count:N0} niveles en memoria)";
+    });
     await Medir("Barrido de mitades retenidas", async () =>
     {
         var r = await new RebillHoldResolver(db).ResolveAsync(ahora);
@@ -321,7 +357,14 @@ foreach (var semana in o.BoostSemanas)
 }
 
 if (o.Guardar) { await tx.CommitAsync(); Console.WriteLine("\nCambios guardados en la base local."); }
-else { await tx.RollbackAsync(); Console.WriteLine("\nTransaccion deshecha: la base quedo como estaba."); }
+else
+{
+    // Deshacer cientos de miles de filas tarda mas que el limite de SqlTransaction.Rollback: se manda el
+    // ROLLBACK como comando sin limite de tiempo y se espera a que termine.
+    db.Database.SetCommandTimeout(0);
+    await db.Database.ExecuteSqlRawAsync("IF @@TRANCOUNT > 0 ROLLBACK TRANSACTION;");
+    Console.WriteLine("\nTransaccion deshecha: la base quedo como estaba.");
+}
 return errores.Count == 0 ? 0 : 1;
 
 static CommissionEarning Primera(string beneficiario, CommissionType tipo, decimal monto, DateTime ahora) => new()
