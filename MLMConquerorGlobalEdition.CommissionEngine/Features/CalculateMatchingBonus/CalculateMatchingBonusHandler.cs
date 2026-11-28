@@ -12,28 +12,24 @@ namespace MLMConquerorGlobalEdition.CommissionEngine.Features.CalculateMatchingB
 /// <summary>
 /// Matching Bonus: al patrocinador directo le paga un porcentaje de lo que ganaron sus inscritos en el
 /// periodo sobre la comision base (<see cref="CommissionType.ResidualOverCommissionType"/>).
-/// No es parte del plan actual: esta programado pero apagado. Solo corre con
-/// <c>Commissions:MatchingBonus:Enabled = true</c>; si no, termina sin hacer nada (ni el job ni el endpoint).
+/// Se enciende y se apaga como las demas: con <c>IsActive</c> del tipo de comision (base de datos / admin).
+/// Sin tipos activos termina sin hacer nada, y no es un error.
 /// Si la comision base es un residual diario, lo lee de <c>DailyResidualEarnings</c> (donde escribe el
 /// residual hoy); cualquier otra base, de <c>CommissionEarnings</c> por PeriodDate.
 /// </summary>
 public class CalculateMatchingBonusHandler
     : IRequestHandler<CalculateMatchingBonusCommand, Result<CalculationResultResponse>>
 {
-    public const string EnabledKey = "Commissions:MatchingBonus:Enabled";
-
     private readonly AppDbContext _db;
     private readonly IDateTimeProvider _dateTime;
     private readonly ICurrentUserService _currentUser;
-    private readonly IConfiguration _config;
 
     public CalculateMatchingBonusHandler(
-        AppDbContext db, IDateTimeProvider dateTime, ICurrentUserService currentUser, IConfiguration config)
+        AppDbContext db, IDateTimeProvider dateTime, ICurrentUserService currentUser)
     {
         _db = db;
         _dateTime = dateTime;
         _currentUser = currentUser;
-        _config = config;
     }
 
     public async Task<Result<CalculationResultResponse>> Handle(
@@ -43,23 +39,20 @@ public class CalculateMatchingBonusHandler
         var periodDate = (command.PeriodDate ?? now).Date;
         var dayEnd = periodDate.AddDays(1);
 
-        if (!_config.GetValue(EnabledKey, false))
-            return Result<CalculationResultResponse>.Success(new CalculationResultResponse
-            {
-                CommissionType = "MatchingBonus",
-                PeriodDate = periodDate,
-                SkippedReasons = [$"Matching Bonus apagado ({EnabledKey} = false)."]
-            });
-
         // Matching bonus types: ResidualBased + ResidualOverCommissionType > 0
         var matchingTypes = await _db.CommissionTypes
             .AsNoTracking()
             .Where(t => t.IsActive && t.ResidualBased && t.ResidualOverCommissionType > 0)
             .ToListAsync(ct);
 
+        // Apagado: ningun tipo de Matching activo en la base. No hay nada que pagar y no es un error.
         if (matchingTypes.Count == 0)
-            return Result<CalculationResultResponse>.Failure(
-                "NO_MATCHING_TYPES", "No active Matching Bonus commission types configured.");
+            return Result<CalculationResultResponse>.Success(new CalculationResultResponse
+            {
+                CommissionType = "MatchingBonus",
+                PeriodDate = periodDate,
+                SkippedReasons = ["Matching Bonus apagado: no hay tipos de comision de Matching activos."]
+            });
 
         var matchingIds = matchingTypes.Select(t => t.Id).ToList();
         var alreadyRan = await _db.CommissionEarnings

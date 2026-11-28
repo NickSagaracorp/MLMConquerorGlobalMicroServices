@@ -9,7 +9,7 @@ namespace MLMConquerorGlobalEdition.CommissionEngine.Jobs;
 /// <summary>
 /// HangFire recurring job — runs nightly at 2:00 AM UTC.
 /// Calculates binary residual for all active ambassadors,
-/// then the matching bonus on the same period (apagado salvo Commissions:MatchingBonus:Enabled = true).
+/// then the matching bonus on the same period (solo si hay tipos de Matching activos).
 /// </summary>
 [Queue("commissions")]
 public class DailyResidualJob
