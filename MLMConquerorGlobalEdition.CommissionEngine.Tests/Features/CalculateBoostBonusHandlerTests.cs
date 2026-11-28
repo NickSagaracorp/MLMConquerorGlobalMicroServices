@@ -708,6 +708,6 @@ public class CalculateBoostBonusHandlerTests
 
         held.Should().HaveCount(6);
         held.Should().AllSatisfy(e =>
-            e.RebillDeadline.Should().Be(enroll[e.SourceMemberId!].AddMonths(1).AddDays(14)));
+            e.RebillDeadline.Should().Be(enroll[e.SourceMemberId!].Date.AddMonths(1).AddDays(15).AddSeconds(-1)));
     }
 }

@@ -1,4 +1,4 @@
-using MLMConquerorGlobalEdition.Domain.Entities.Commission;
+﻿using MLMConquerorGlobalEdition.Domain.Entities.Commission;
 using MLMConquerorGlobalEdition.Domain.Enums;
 
 namespace MLMConquerorGlobalEdition.Repository.Services.Commissions;
@@ -14,8 +14,12 @@ public static class RebillHolds
     /// <summary>Dias de gracia del plan para la recompra.</summary>
     public const int GraceDays = 14;
 
-    /// <summary>La recompra es la del mes siguiente al alta; la fecha limite suma la gracia.</summary>
-    public static DateTime DeadlineFor(DateTime enrollDate) => enrollDate.AddMonths(1).AddDays(GraceDays);
+    /// <summary>
+    /// La recompra es la del mes siguiente al alta; la fecha limite suma la gracia y cubre el dia 14 completo
+    /// (hasta las 23:59:59), sin importar la hora del alta.
+    /// </summary>
+    public static DateTime DeadlineFor(DateTime enrollDate) =>
+        enrollDate.Date.AddMonths(1).AddDays(GraceDays + 1).AddSeconds(-1);
 
     /// <summary>
     /// Reparte <paramref name="amount"/> entre los miembros, en centavos: el ultimo se queda con el resto

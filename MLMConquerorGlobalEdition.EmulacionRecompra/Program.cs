@@ -1,0 +1,263 @@
+﻿using System.Diagnostics;
+using Microsoft.EntityFrameworkCore;
+using MLMConquerorGlobalEdition.CommissionEngine.Features.EvaluateRankAchievements;
+using MLMConquerorGlobalEdition.CommissionEngine.Services;
+using MLMConquerorGlobalEdition.Domain.Entities.Commission;
+using MLMConquerorGlobalEdition.Domain.Entities.Membership;
+using MLMConquerorGlobalEdition.Domain.Entities.Orders;
+using MLMConquerorGlobalEdition.Domain.Enums;
+using MLMConquerorGlobalEdition.Repository.Context;
+using MLMConquerorGlobalEdition.Repository.Services.Commissions;
+using MLMConquerorGlobalEdition.Repository.Services.Ranks;
+
+// ─────────────────────────────────────────────────────────────────────────────────────────────────
+// Emulacion de recompras (plan p. 4 y 8) y del Rank Achievement Bonus (p. 6 y 12).
+//
+//   dotnet run --project MLMConquerorGlobalEdition.EmulacionRecompra -- [opciones]
+//     --fsb N        calificaciones de Fast Start a emular (300)
+//     --boost N      calificaciones de Boost Gold a emular (60)
+//     --exito P      probabilidad de que un miembro recompre (0.75)
+//     --tarde P      de los que recompran, cuantos llegan despues de la gracia (0.10)
+//     --semilla N    semilla del azar (42)
+//     --rangos N     cierres diarios del Rank Achievement Bonus a emular (0 = no)
+//     --sin-base     sin el punto de partida: muestra lo que pagaria si no se hubiera sembrado
+//     --escala       leer la base de escala (solo con la transaccion que se deshace)
+//     --guardar      dejar los cambios (solo en la base local)
+//
+// Usa el codigo real: RebillHolds.Hold retiene las mitades como lo hacen el alta y el Boost, el
+// disparador de la recompra y el barrido son RebillHoldResolver, y los rangos el manejador del cierre.
+// ─────────────────────────────────────────────────────────────────────────────────────────────────
+
+const string Local = "Server=localhost;Database=MLMConquerorGlobalEditionDb;Trusted_Connection=True;TrustServerCertificate=True;MultipleActiveResultSets=true";
+const string Escala = "Server=localhost;Database=MLMConquerorGlobalEditionDb_Escala;Trusted_Connection=True;TrustServerCertificate=True;MultipleActiveResultSets=true";
+const string Actor = "emulacion-recompra";
+
+var o = Opciones.Leer(args);
+if (o.Guardar && o.Escala)
+{
+    Console.Error.WriteLine("--guardar no se permite con --escala: la base de escala solo se lee.");
+    return 2;
+}
+
+await using var db = new AppDbContext(new DbContextOptionsBuilder<AppDbContext>()
+    .UseSqlServer(o.Escala ? Escala : Local, s => s.CommandTimeout(900)).Options);
+await using var tx = await db.Database.BeginTransactionAsync();
+
+var azar = new Random(o.Semilla);
+var hoy = DateTime.Now.Date;
+Console.WriteLine($"Base: {(o.Escala ? "ESCALA" : "local")} · semilla {o.Semilla} · exito {o.Exito:P0} · tarde {o.Tarde:P0} · {(o.Guardar ? "GUARDA" : "se deshace al final")}");
+Console.WriteLine();
+
+// ── 1. Calificaciones emuladas con miembros reales ──────────────────────────────────────────────
+var fsbType = await db.CommissionTypes.AsNoTracking()
+    .FirstAsync(t => t.IsActive && t.IsPaidOnSignup && !t.IsSponsorBonus && t.TriggerOrder == 1);
+var boostType = await db.CommissionTypes.AsNoTracking()
+    .Where(t => t.IsActive && t.CommissionCategoryId == 4 && t.TriggerOrder > 0)
+    .OrderBy(t => t.LifeTimeRank).FirstAsync();
+
+// Miembros con membresia Elite/Turbo activa: los que pueden recomprar.
+var activas = await db.MembershipSubscriptions.AsNoTracking()
+    .Where(s => s.SubscriptionStatus == MembershipStatus.Active && (s.MembershipLevelId == 3 || s.MembershipLevelId == 4))
+    .Join(db.MemberProfiles.AsNoTracking(), s => s.MemberId, m => m.MemberId, (s, m) => new { s.MemberId, s.Id, m.SponsorMemberId })
+    .ToListAsync();
+var suscripcion = activas.GroupBy(a => a.MemberId).ToDictionary(g => g.Key, g => g.First().Id);
+Console.WriteLine($"{activas.Count:N0} membresias Elite/Turbo activas en la base.");
+
+// Fast Start: patrocinadores con al menos dos inscritos Elite/Turbo activos.
+var patrocinios = activas.Where(a => a.SponsorMemberId != null)
+    .GroupBy(a => a.SponsorMemberId!)
+    .Where(g => g.Select(x => x.MemberId).Distinct().Count() >= 2)
+    .Select(g => (Sponsor: g.Key, Miembros: g.Select(x => x.MemberId).Distinct().Take(2).ToArray()))
+    .OrderBy(_ => azar.Next()).Take(o.Fsb).ToList();
+
+// Boost: uplines con rango de por vida Gold o mas y seis miembros al azar de los activos.
+var gold = await db.MemberRankHistories.AsNoTracking()
+    .Join(db.RankDefinitions.AsNoTracking(), h => h.RankDefinitionId, d => d.Id, (h, d) => new { h.MemberId, d.SortOrder })
+    .GroupBy(x => x.MemberId).Where(g => g.Max(x => x.SortOrder) >= 2).Select(g => g.Key).ToListAsync();
+var pool = activas.Select(a => a.MemberId).Distinct().ToArray();
+var boosts = gold.OrderBy(_ => azar.Next()).Take(o.Boost)
+    .Select(u => (Upline: u, Miembros: Enumerable.Range(0, 6).Select(_ => pool[azar.Next(pool.Length)]).Distinct().ToArray()))
+    .ToList();
+
+// Cada miembro se dio de alta en algun dia de las dos semanas previas a la calificacion.
+var calificacion = hoy;
+var alta = new Dictionary<string, DateTime>();
+DateTime AltaDe(string m) => alta.TryGetValue(m, out var d) ? d : alta[m] = calificacion.AddDays(-azar.Next(0, 14)).AddHours(9);
+
+var retenidas = new List<CommissionEarning>();
+var primeras = new List<CommissionEarning>();
+foreach (var (sponsor, miembros) in patrocinios)
+{
+    var mitad = (fsbType.ActiveAmount ?? 0m) / 2m;
+    primeras.Add(Primera(sponsor, fsbType, mitad, calificacion));
+    retenidas.AddRange(RebillHolds.Hold(sponsor, fsbType.Id, (fsbType.ActiveAmount ?? 0m) - mitad,
+        miembros.Select(m => (m, AltaDe(m))).ToList(), calificacion, calificacion, Actor));
+}
+foreach (var (upline, miembros) in boosts)
+{
+    var total = boostType.ActiveAmount ?? 0m;
+    var mitad = Math.Round(total / 2, 2);
+    primeras.Add(Primera(upline, boostType, mitad, calificacion));
+    retenidas.AddRange(RebillHolds.Hold(upline, boostType.Id, total - mitad,
+        miembros.Select(m => (m, AltaDe(m))).ToList(), calificacion, calificacion, Actor));
+}
+db.CommissionEarnings.AddRange(primeras);
+db.CommissionEarnings.AddRange(retenidas);
+await db.SaveChangesAsync();
+Console.WriteLine($"Calificaciones: {patrocinios.Count} Fast Start ({fsbType.Name}) y {boosts.Count} Boost ({boostType.Name}).");
+Console.WriteLine($"Segundas mitades retenidas: {retenidas.Count} partes por {retenidas.Sum(e => e.Amount):C}, de {alta.Count} miembros.");
+Console.WriteLine();
+
+// ── 2. El resultado de la recompra de cada miembro, al azar ─────────────────────────────────────
+var destino = new Dictionary<string, (string Caso, DateTime? Fecha)>();
+foreach (var (m, a) in alta)
+{
+    var vence = RebillHolds.DeadlineFor(a);
+    var mes = a.AddMonths(1);
+    if (azar.NextDouble() >= o.Exito) destino[m] = ("sin recompra", null);
+    else if (azar.NextDouble() < o.Tarde) destino[m] = ("tarde", vence.AddDays(azar.Next(1, 11)));
+    else destino[m] = ("a tiempo", mes.AddDays(azar.Next(0, RebillHolds.GraceDays + 1)).AddHours(azar.Next(0, 9)));
+}
+
+// ── 3. La linea de tiempo, dia por dia: disparador de cada recompra y barrido al cierre ────────
+var resolver = new RebillHoldResolver(db);
+var fin = retenidas.Count == 0 ? calificacion.AddDays(-1) : retenidas.Max(e => e.RebillDeadline!.Value).Date.AddDays(12);
+int porDisparador = 0, porBarrido = 0, vencidas = 0;
+var reloj = Stopwatch.StartNew();
+for (var dia = calificacion; dia <= fin; dia = dia.AddDays(1))
+{
+    foreach (var (m, d) in destino.Where(x => x.Value.Fecha?.Date == dia).OrderBy(x => x.Value.Fecha))
+    {
+        db.Orders.Add(new Orders
+        {
+            Id = $"EMU-{Guid.NewGuid():N}", MemberId = m, MembershipSubscriptionId = suscripcion.GetValueOrDefault(m),
+            TotalAmount = 99m, Status = OrderStatus.Completed, OrderDate = d.Fecha!.Value,
+            Notes = "Emulacion de recompra", CreatedBy = Actor, CreationDate = d.Fecha.Value,
+        });
+        await db.SaveChangesAsync();
+        // Lo que haria CommissionTriggerDispatcher al entrar la recompra.
+        porDisparador += (await resolver.ResolveAsync(d.Fecha.Value.AddMinutes(5), m, Actor)).Released;
+    }
+    // Lo que haria RebillHoldSweepJob al final del dia.
+    var barrido = await resolver.ResolveAsync(dia.AddHours(23).AddMinutes(15), actor: Actor);
+    porBarrido += barrido.Released;
+    vencidas += barrido.Expired;
+}
+reloj.Stop();
+
+// ── 4. Resultado y verificacion contra lo esperado ─────────────────────────────────────────────
+var ids = retenidas.Select(e => e.Id).ToHashSet();
+var final = await db.CommissionEarnings.AsNoTracking().Where(e => ids.Contains(e.Id)).ToListAsync();
+var errores = final.Where(e =>
+{
+    var (caso, _) = destino[e.SourceMemberId!];
+    var esperado = caso == "a tiempo" ? CommissionEarningStatus.Pending : CommissionEarningStatus.Cancelled;
+    return e.Status != esperado;
+}).ToList();
+
+Console.WriteLine($"Miembros: {destino.Count(d => d.Value.Caso == "a tiempo")} recompran a tiempo, " +
+                  $"{destino.Count(d => d.Value.Caso == "tarde")} tarde, {destino.Count(d => d.Value.Caso == "sin recompra")} sin recompra.");
+Console.WriteLine($"Linea de tiempo: {calificacion:dd-MMM} a {fin:dd-MMM-yyyy}, {reloj.Elapsed.TotalSeconds:N1} s.");
+Console.WriteLine();
+Console.WriteLine($"{"Bono",-12}{"Partes",8}{"Liberadas",11}{"Monto",13}{"Perdidas",10}{"Monto",13}{"1a mitad",13}{"Total pagado",14}");
+foreach (var (nombre, tipo) in new[] { ("Fast Start", fsbType.Id), ("Boost", boostType.Id) })
+{
+    var p = final.Where(e => e.CommissionTypeId == tipo).ToList();
+    var lib = p.Where(e => e.Status == CommissionEarningStatus.Pending).ToList();
+    var per = p.Where(e => e.Status == CommissionEarningStatus.Cancelled).ToList();
+    var prim = primeras.Where(e => e.CommissionTypeId == tipo).Sum(e => e.Amount);
+    Console.WriteLine($"{nombre,-12}{p.Count,8}{lib.Count,11}{lib.Sum(e => e.Amount),13:C}{per.Count,10}{per.Sum(e => e.Amount),13:C}{prim,13:C}{prim + lib.Sum(e => e.Amount),14:C}");
+}
+Console.WriteLine();
+Console.WriteLine($"Liberadas por el disparador de la recompra: {porDisparador} · por el barrido: {porBarrido} · vencidas por el barrido: {vencidas}");
+Console.WriteLine($"Siguen retenidas al final: {final.Count(e => e.Status == CommissionEarningStatus.OnHold)}");
+Console.WriteLine(errores.Count == 0
+    ? "Verificacion: todas las partes quedaron como corresponde (a tiempo = liberada; tarde o sin recompra = perdida)."
+    : $"Verificacion: {errores.Count} partes NO quedaron como corresponde.");
+foreach (var e in final.Where(e => e.CommissionTypeId == fsbType.Id).Take(4))
+    Console.WriteLine($"  {e.BeneficiaryMemberId} ← {e.SourceMemberId}: {e.Amount:C} {e.Status} · {destino[e.SourceMemberId!].Caso} · {e.Notes}");
+
+// ── 5. Rank Achievement Bonus: cierres diarios ─────────────────────────────────────────────────
+if (o.Rangos > 0)
+{
+    Console.WriteLine();
+    Console.WriteLine($"Rank Achievement Bonus: {o.Rangos} cierres diarios desde hoy con la red como esta.");
+    var calificacionDeRangos = new RankQualificationService(db, new EnrollmentTeamPointsService(db), new PersonalCustomerPointsService(db));
+
+    // Cuantos califican hoy cada rango (antes de mirar lo ya logrado), para leer el resultado.
+    var rangosHoy = (await db.RankDefinitions.AsNoTracking().Where(r => r.SortOrder > 0)
+            .Select(r => new { r.Name, r.SortOrder, Req = r.Requirements.OrderBy(q => q.LevelNo).FirstOrDefault() }).ToListAsync())
+        .Where(r => r.Req != null).OrderBy(r => r.SortOrder).ToList();
+    var idsHoy = await (from s in db.MemberStatistics.AsNoTracking()
+                        join m in db.MemberProfiles.AsNoTracking() on s.MemberId equals m.MemberId
+                        where m.MemberType == MemberType.Ambassador && m.Status == MLMConquerorGlobalEdition.Domain.Entities.Member.MemberAccountStatus.Active
+                           && (s.DualTeamPoints > 0 || s.EnrollmentPoints > 0)
+                        select s.MemberId).ToListAsync();
+    var fotos = await calificacionDeRangos.GetQualificationInputsForManyAsync(idsHoy);
+    Console.WriteLine($"  Pasan la puerta universal: {fotos.Values.Count(f => f.MeetsGate):N0} de {fotos.Count:N0}.");
+    foreach (var r in rangosHoy.Take(8))
+        Console.WriteLine($"  Califican hoy {r.Name}: {fotos.Values.Count(f => RankQualificationService.Evaluate(f, r.Req!).Qualifies):N0}");
+    var logrado = await db.MemberRankAchievementStates.AsNoTracking().GroupBy(s => s.HighestAwardedSortOrder)
+        .Select(g => new { g.Key, N = g.Count() }).OrderBy(g => g.Key).ToListAsync();
+    Console.WriteLine($"  Punto de partida (rango ya logrado): {string.Join(", ", logrado.Select(x => $"{x.Key}={x.N}"))}");
+    if (o.SinBase)
+    {
+        var borrados = await db.MemberRankAchievementStates.ExecuteDeleteAsync();
+        Console.WriteLine($"  --sin-base: {borrados:N0} puntos de partida quitados (dentro de la transaccion).");
+    }
+    for (var d = 0; d < o.Rangos; d++)
+    {
+        var dia = hoy.AddDays(d);
+        var manejador = new EvaluateRankAchievementsHandler(db, new Reloj(dia.AddHours(2)), new Usuario(), calificacionDeRangos);
+        var r2 = Stopwatch.StartNew();
+        var res = await manejador.Handle(new EvaluateRankAchievementsCommand(dia), CancellationToken.None);
+        db.ChangeTracker.Clear();
+        var porRango = await db.CommissionEarnings.AsNoTracking()
+            .Where(e => e.PeriodDate == dia && e.CommissionType!.CommissionCategoryId == 10)
+            .GroupBy(e => e.CommissionType!.Name)
+            .Select(g => new { g.Key, N = g.Select(x => x.BeneficiaryMemberId).Distinct().Count(), Monto = g.Sum(x => x.Amount) })
+            .ToListAsync();
+        var rachas = await db.MemberRankStreaks.CountAsync();
+        Console.WriteLine($"  {dia:dd-MMM}: {res.Value?.SkippedReasons.FirstOrDefault()} {res.Value?.TotalAmountCalculated:C} · {rachas:N0} rachas abiertas · {r2.Elapsed.TotalSeconds:N1} s");
+        foreach (var x in porRango.OrderBy(x => x.Key))
+            Console.WriteLine($"      {x.Key}: {x.N:N0} ambassadors, {x.Monto:C}");
+    }
+}
+
+if (o.Guardar) { await tx.CommitAsync(); Console.WriteLine("\nCambios guardados en la base local."); }
+else { await tx.RollbackAsync(); Console.WriteLine("\nTransaccion deshecha: la base quedo como estaba."); }
+return errores.Count == 0 ? 0 : 1;
+
+static CommissionEarning Primera(string beneficiario, CommissionType tipo, decimal monto, DateTime ahora) => new()
+{
+    BeneficiaryMemberId = beneficiario, CommissionTypeId = tipo.Id, Amount = monto, Status = CommissionEarningStatus.Pending,
+    EarnedDate = ahora, PaymentDate = ahora, PeriodDate = ahora, Notes = "emulacion: primera mitad",
+    CreatedBy = Actor, CreationDate = ahora, LastUpdateDate = ahora,
+};
+
+sealed record Opciones(int Fsb, int Boost, double Exito, double Tarde, int Semilla, int Rangos, bool Escala, bool Guardar, bool SinBase)
+{
+    public static Opciones Leer(string[] a)
+    {
+        string? V(string n) { var i = Array.IndexOf(a, n); return i >= 0 && i + 1 < a.Length ? a[i + 1] : null; }
+        var ci = System.Globalization.CultureInfo.InvariantCulture;
+        return new(int.Parse(V("--fsb") ?? "300"), int.Parse(V("--boost") ?? "60"),
+            double.Parse(V("--exito") ?? "0.75", ci), double.Parse(V("--tarde") ?? "0.10", ci),
+            int.Parse(V("--semilla") ?? "42"), int.Parse(V("--rangos") ?? "0"),
+            a.Contains("--escala"), a.Contains("--guardar"), a.Contains("--sin-base"));
+    }
+}
+
+sealed class Reloj(DateTime ahora) : IDateTimeProvider
+{
+    public DateTime Now => ahora;
+    public DateTime UtcNow => ahora;
+    public DateTime Today => ahora.Date;
+}
+
+sealed class Usuario : ICurrentUserService
+{
+    public string UserId => "emulacion-recompra";
+    public string MemberId => string.Empty;
+    public bool IsAdmin => false;
+}

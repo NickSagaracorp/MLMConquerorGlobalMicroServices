@@ -17686,3 +17686,291 @@ END;
 COMMIT;
 GO
 
+BEGIN TRANSACTION;
+IF NOT EXISTS (
+    SELECT * FROM [__EFMigrationsHistory]
+    WHERE [MigrationId] = N'20261128140448_RecompraYLogroDeRango'
+)
+BEGIN
+    ALTER TABLE [CommissionEarnings] ADD [RebillDeadline] datetime2 NULL;
+END;
+
+IF NOT EXISTS (
+    SELECT * FROM [__EFMigrationsHistory]
+    WHERE [MigrationId] = N'20261128140448_RecompraYLogroDeRango'
+)
+BEGIN
+    CREATE TABLE [MemberRankAchievementStates] (
+        [Id] bigint NOT NULL IDENTITY,
+        [MemberId] nvarchar(450) NOT NULL,
+        [HighestAwardedSortOrder] int NOT NULL,
+        [IsBaseline] bit NOT NULL,
+        [LastUpdateDate] datetime2 NOT NULL,
+        [CreationDate] datetime2 NOT NULL,
+        [CreatedBy] nvarchar(100) NOT NULL,
+        CONSTRAINT [PK_MemberRankAchievementStates] PRIMARY KEY ([Id])
+    );
+END;
+
+IF NOT EXISTS (
+    SELECT * FROM [__EFMigrationsHistory]
+    WHERE [MigrationId] = N'20261128140448_RecompraYLogroDeRango'
+)
+BEGIN
+    CREATE TABLE [MemberRankStreaks] (
+        [Id] bigint NOT NULL IDENTITY,
+        [MemberId] nvarchar(450) NOT NULL,
+        [RankDefinitionId] int NOT NULL,
+        [StreakStart] datetime2 NOT NULL,
+        [LastQualifiedDate] datetime2 NOT NULL,
+        [CreationDate] datetime2 NOT NULL,
+        [CreatedBy] nvarchar(100) NOT NULL,
+        CONSTRAINT [PK_MemberRankStreaks] PRIMARY KEY ([Id])
+    );
+END;
+
+IF NOT EXISTS (
+    SELECT * FROM [__EFMigrationsHistory]
+    WHERE [MigrationId] = N'20261128140448_RecompraYLogroDeRango'
+)
+BEGIN
+    IF EXISTS (SELECT * FROM [sys].[identity_columns] WHERE [name] IN (N'Id', N'CreatedBy', N'CreationDate', N'Description', N'IsActive', N'LastUpdateBy', N'LastUpdateDate', N'Name') AND [object_id] = OBJECT_ID(N'[CommissionCategories]'))
+        SET IDENTITY_INSERT [CommissionCategories] ON;
+    EXEC(N'INSERT INTO [CommissionCategories] ([Id], [CreatedBy], [CreationDate], [Description], [IsActive], [LastUpdateBy], [LastUpdateDate], [Name])
+    VALUES (10, N''seed'', ''2026-03-16T00:00:00.0000000Z'', N''One-time bonus per rank once its qualification period of consecutive days is met (comp plan p. 12, 14, 16).'', CAST(1 AS bit), NULL, NULL, N''Rank Achievement Bonus'')');
+    IF EXISTS (SELECT * FROM [sys].[identity_columns] WHERE [name] IN (N'Id', N'CreatedBy', N'CreationDate', N'Description', N'IsActive', N'LastUpdateBy', N'LastUpdateDate', N'Name') AND [object_id] = OBJECT_ID(N'[CommissionCategories]'))
+        SET IDENTITY_INSERT [CommissionCategories] OFF;
+END;
+
+IF NOT EXISTS (
+    SELECT * FROM [__EFMigrationsHistory]
+    WHERE [MigrationId] = N'20261128140448_RecompraYLogroDeRango'
+)
+BEGIN
+    EXEC(N'UPDATE [RankRequirements] SET [LifetimeHoldingDuration] = 7
+    WHERE [Id] = 5;
+    SELECT @@ROWCOUNT');
+END;
+
+IF NOT EXISTS (
+    SELECT * FROM [__EFMigrationsHistory]
+    WHERE [MigrationId] = N'20261128140448_RecompraYLogroDeRango'
+)
+BEGIN
+    EXEC(N'UPDATE [RankRequirements] SET [LifetimeHoldingDuration] = 14
+    WHERE [Id] = 6;
+    SELECT @@ROWCOUNT');
+END;
+
+IF NOT EXISTS (
+    SELECT * FROM [__EFMigrationsHistory]
+    WHERE [MigrationId] = N'20261128140448_RecompraYLogroDeRango'
+)
+BEGIN
+    EXEC(N'UPDATE [RankRequirements] SET [LifetimeHoldingDuration] = 14
+    WHERE [Id] = 7;
+    SELECT @@ROWCOUNT');
+END;
+
+IF NOT EXISTS (
+    SELECT * FROM [__EFMigrationsHistory]
+    WHERE [MigrationId] = N'20261128140448_RecompraYLogroDeRango'
+)
+BEGIN
+    EXEC(N'UPDATE [RankRequirements] SET [LifetimeHoldingDuration] = 14
+    WHERE [Id] = 8;
+    SELECT @@ROWCOUNT');
+END;
+
+IF NOT EXISTS (
+    SELECT * FROM [__EFMigrationsHistory]
+    WHERE [MigrationId] = N'20261128140448_RecompraYLogroDeRango'
+)
+BEGIN
+    EXEC(N'UPDATE [RankRequirements] SET [LifetimeHoldingDuration] = 14
+    WHERE [Id] = 9;
+    SELECT @@ROWCOUNT');
+END;
+
+IF NOT EXISTS (
+    SELECT * FROM [__EFMigrationsHistory]
+    WHERE [MigrationId] = N'20261128140448_RecompraYLogroDeRango'
+)
+BEGIN
+    EXEC(N'UPDATE [RankRequirements] SET [LifetimeHoldingDuration] = 21
+    WHERE [Id] = 10;
+    SELECT @@ROWCOUNT');
+END;
+
+IF NOT EXISTS (
+    SELECT * FROM [__EFMigrationsHistory]
+    WHERE [MigrationId] = N'20261128140448_RecompraYLogroDeRango'
+)
+BEGIN
+    EXEC(N'UPDATE [RankRequirements] SET [LifetimeHoldingDuration] = 28
+    WHERE [Id] = 11;
+    SELECT @@ROWCOUNT');
+END;
+
+IF NOT EXISTS (
+    SELECT * FROM [__EFMigrationsHistory]
+    WHERE [MigrationId] = N'20261128140448_RecompraYLogroDeRango'
+)
+BEGIN
+    EXEC(N'UPDATE [RankRequirements] SET [LifetimeHoldingDuration] = 35
+    WHERE [Id] = 12;
+    SELECT @@ROWCOUNT');
+END;
+
+IF NOT EXISTS (
+    SELECT * FROM [__EFMigrationsHistory]
+    WHERE [MigrationId] = N'20261128140448_RecompraYLogroDeRango'
+)
+BEGIN
+    EXEC(N'UPDATE [RankRequirements] SET [LifetimeHoldingDuration] = 42
+    WHERE [Id] = 13;
+    SELECT @@ROWCOUNT');
+END;
+
+IF NOT EXISTS (
+    SELECT * FROM [__EFMigrationsHistory]
+    WHERE [MigrationId] = N'20261128140448_RecompraYLogroDeRango'
+)
+BEGIN
+    EXEC(N'UPDATE [RankRequirements] SET [LifetimeHoldingDuration] = 42
+    WHERE [Id] = 14;
+    SELECT @@ROWCOUNT');
+END;
+
+IF NOT EXISTS (
+    SELECT * FROM [__EFMigrationsHistory]
+    WHERE [MigrationId] = N'20261128140448_RecompraYLogroDeRango'
+)
+BEGIN
+    EXEC(N'UPDATE [RankRequirements] SET [LifetimeHoldingDuration] = 56
+    WHERE [Id] = 15;
+    SELECT @@ROWCOUNT');
+END;
+
+IF NOT EXISTS (
+    SELECT * FROM [__EFMigrationsHistory]
+    WHERE [MigrationId] = N'20261128140448_RecompraYLogroDeRango'
+)
+BEGIN
+    EXEC(N'UPDATE [RankRequirements] SET [LifetimeHoldingDuration] = 63
+    WHERE [Id] = 16;
+    SELECT @@ROWCOUNT');
+END;
+
+IF NOT EXISTS (
+    SELECT * FROM [__EFMigrationsHistory]
+    WHERE [MigrationId] = N'20261128140448_RecompraYLogroDeRango'
+)
+BEGIN
+    EXEC(N'UPDATE [RankRequirements] SET [LifetimeHoldingDuration] = 70
+    WHERE [Id] = 17;
+    SELECT @@ROWCOUNT');
+END;
+
+IF NOT EXISTS (
+    SELECT * FROM [__EFMigrationsHistory]
+    WHERE [MigrationId] = N'20261128140448_RecompraYLogroDeRango'
+)
+BEGIN
+    EXEC(N'UPDATE [RankRequirements] SET [LifetimeHoldingDuration] = 84
+    WHERE [Id] = 18;
+    SELECT @@ROWCOUNT');
+END;
+
+IF NOT EXISTS (
+    SELECT * FROM [__EFMigrationsHistory]
+    WHERE [MigrationId] = N'20261128140448_RecompraYLogroDeRango'
+)
+BEGIN
+    EXEC(N'UPDATE [RankRequirements] SET [LifetimeHoldingDuration] = 84
+    WHERE [Id] = 19;
+    SELECT @@ROWCOUNT');
+END;
+
+IF NOT EXISTS (
+    SELECT * FROM [__EFMigrationsHistory]
+    WHERE [MigrationId] = N'20261128140448_RecompraYLogroDeRango'
+)
+BEGIN
+    IF EXISTS (SELECT * FROM [sys].[identity_columns] WHERE [name] IN (N'Id', N'Amount', N'AmountPromo', N'CommissionCategoryId', N'CreatedBy', N'CreationDate', N'Cummulative', N'CurrentRank', N'DaysAfterJoining', N'Description', N'EnrollmentTeam', N'ExternalMembers', N'IsActive', N'IsEnrollmentBased', N'IsPaidOnRenewal', N'IsPaidOnSignup', N'IsRealTime', N'IsSponsorBonus', N'LastUpdateBy', N'LastUpdateDate', N'LevelNo', N'LifeTimeRank', N'MaxEnrollmentTeamPointsPerBranch', N'MaxTeamPointsPerBranch', N'MembersRebill', N'Name', N'NewMembers', N'PaymentDelayDays', N'Percentage', N'PersonalPoints', N'ResidualBased', N'ResidualOverCommissionType', N'ResidualPercentage', N'ReverseId', N'SponsoredMembers', N'TeamPoints', N'TriggerOrder') AND [object_id] = OBJECT_ID(N'[CommissionTypes]'))
+        SET IDENTITY_INSERT [CommissionTypes] ON;
+    EXEC(N'INSERT INTO [CommissionTypes] ([Id], [Amount], [AmountPromo], [CommissionCategoryId], [CreatedBy], [CreationDate], [Cummulative], [CurrentRank], [DaysAfterJoining], [Description], [EnrollmentTeam], [ExternalMembers], [IsActive], [IsEnrollmentBased], [IsPaidOnRenewal], [IsPaidOnSignup], [IsRealTime], [IsSponsorBonus], [LastUpdateBy], [LastUpdateDate], [LevelNo], [LifeTimeRank], [MaxEnrollmentTeamPointsPerBranch], [MaxTeamPointsPerBranch], [MembersRebill], [Name], [NewMembers], [PaymentDelayDays], [Percentage], [PersonalPoints], [ResidualBased], [ResidualOverCommissionType], [ResidualPercentage], [ReverseId], [SponsoredMembers], [TeamPoints], [TriggerOrder])
+    VALUES (105, 0.0, NULL, 10, N''seed'', ''2026-03-16T00:00:00.0000000Z'', CAST(0 AS bit), 0, 0, N''One-time bonus when Silver (rank 1) is achieved: qualified the consecutive days of its qualification period. Amount from RankRequirement.RankBonus.'', 0, 0, CAST(1 AS bit), CAST(0 AS bit), CAST(0 AS bit), CAST(0 AS bit), CAST(0 AS bit), CAST(0 AS bit), NULL, NULL, 0, 1, 0.5E0, 0.5E0, 0, N''Rank Achievement Bonus – Silver'', 0, 0, 0.0, 0, CAST(0 AS bit), 0, 0.0E0, 0, 0, 0, 0),
+    (106, 0.0, NULL, 10, N''seed'', ''2026-03-16T00:00:00.0000000Z'', CAST(0 AS bit), 0, 0, N''One-time bonus when Gold (rank 2) is achieved: qualified the consecutive days of its qualification period. Amount from RankRequirement.RankBonus.'', 0, 0, CAST(1 AS bit), CAST(0 AS bit), CAST(0 AS bit), CAST(0 AS bit), CAST(0 AS bit), CAST(0 AS bit), NULL, NULL, 0, 2, 0.5E0, 0.5E0, 0, N''Rank Achievement Bonus – Gold'', 0, 0, 0.0, 0, CAST(0 AS bit), 0, 0.0E0, 0, 0, 0, 0),
+    (107, 0.0, NULL, 10, N''seed'', ''2026-03-16T00:00:00.0000000Z'', CAST(0 AS bit), 0, 0, N''One-time bonus when Platinum (rank 3) is achieved: qualified the consecutive days of its qualification period. Amount from RankRequirement.RankBonus.'', 0, 0, CAST(1 AS bit), CAST(0 AS bit), CAST(0 AS bit), CAST(0 AS bit), CAST(0 AS bit), CAST(0 AS bit), NULL, NULL, 0, 3, 0.5E0, 0.5E0, 0, N''Rank Achievement Bonus – Platinum'', 0, 0, 0.0, 0, CAST(0 AS bit), 0, 0.0E0, 0, 0, 0, 0),
+    (108, 0.0, NULL, 10, N''seed'', ''2026-03-16T00:00:00.0000000Z'', CAST(0 AS bit), 0, 0, N''One-time bonus when Titanium (rank 4) is achieved: qualified the consecutive days of its qualification period. Amount from RankRequirement.RankBonus.'', 0, 0, CAST(1 AS bit), CAST(0 AS bit), CAST(0 AS bit), CAST(0 AS bit), CAST(0 AS bit), CAST(0 AS bit), NULL, NULL, 0, 4, 0.5E0, 0.5E0, 0, N''Rank Achievement Bonus – Titanium'', 0, 0, 0.0, 0, CAST(0 AS bit), 0, 0.0E0, 0, 0, 0, 0),
+    (109, 0.0, NULL, 10, N''seed'', ''2026-03-16T00:00:00.0000000Z'', CAST(0 AS bit), 0, 0, N''One-time bonus when Jade (rank 5) is achieved: qualified the consecutive days of its qualification period. Amount from RankRequirement.RankBonus.'', 0, 0, CAST(1 AS bit), CAST(0 AS bit), CAST(0 AS bit), CAST(0 AS bit), CAST(0 AS bit), CAST(0 AS bit), NULL, NULL, 0, 5, 0.5E0, 0.5E0, 0, N''Rank Achievement Bonus – Jade'', 0, 0, 0.0, 0, CAST(0 AS bit), 0, 0.0E0, 0, 0, 0, 0),
+    (110, 0.0, NULL, 10, N''seed'', ''2026-03-16T00:00:00.0000000Z'', CAST(0 AS bit), 0, 0, N''One-time bonus when Pearl (rank 6) is achieved: qualified the consecutive days of its qualification period. Amount from RankRequirement.RankBonus.'', 0, 0, CAST(1 AS bit), CAST(0 AS bit), CAST(0 AS bit), CAST(0 AS bit), CAST(0 AS bit), CAST(0 AS bit), NULL, NULL, 0, 6, 0.5E0, 0.5E0, 0, N''Rank Achievement Bonus – Pearl'', 0, 0, 0.0, 0, CAST(0 AS bit), 0, 0.0E0, 0, 0, 0, 0),
+    (111, 0.0, NULL, 10, N''seed'', ''2026-03-16T00:00:00.0000000Z'', CAST(0 AS bit), 0, 0, N''One-time bonus when Emerald (rank 7) is achieved: qualified the consecutive days of its qualification period. Amount from RankRequirement.RankBonus.'', 0, 0, CAST(1 AS bit), CAST(0 AS bit), CAST(0 AS bit), CAST(0 AS bit), CAST(0 AS bit), CAST(0 AS bit), NULL, NULL, 0, 7, 0.5E0, 0.5E0, 0, N''Rank Achievement Bonus – Emerald'', 0, 0, 0.0, 0, CAST(0 AS bit), 0, 0.0E0, 0, 0, 0, 0),
+    (112, 0.0, NULL, 10, N''seed'', ''2026-03-16T00:00:00.0000000Z'', CAST(0 AS bit), 0, 0, N''One-time bonus when Ruby (rank 8) is achieved: qualified the consecutive days of its qualification period. Amount from RankRequirement.RankBonus.'', 0, 0, CAST(1 AS bit), CAST(0 AS bit), CAST(0 AS bit), CAST(0 AS bit), CAST(0 AS bit), CAST(0 AS bit), NULL, NULL, 0, 8, 0.5E0, 0.5E0, 0, N''Rank Achievement Bonus – Ruby'', 0, 0, 0.0, 0, CAST(0 AS bit), 0, 0.0E0, 0, 0, 0, 0),
+    (113, 0.0, NULL, 10, N''seed'', ''2026-03-16T00:00:00.0000000Z'', CAST(0 AS bit), 0, 0, N''One-time bonus when Sapphire (rank 9) is achieved: qualified the consecutive days of its qualification period. Amount from RankRequirement.RankBonus.'', 0, 0, CAST(1 AS bit), CAST(0 AS bit), CAST(0 AS bit), CAST(0 AS bit), CAST(0 AS bit), CAST(0 AS bit), NULL, NULL, 0, 9, 0.5E0, 0.5E0, 0, N''Rank Achievement Bonus – Sapphire'', 0, 0, 0.0, 0, CAST(0 AS bit), 0, 0.0E0, 0, 0, 0, 0),
+    (114, 0.0, NULL, 10, N''seed'', ''2026-03-16T00:00:00.0000000Z'', CAST(0 AS bit), 0, 0, N''One-time bonus when Diamond (rank 10) is achieved: qualified the consecutive days of its qualification period. Amount from RankRequirement.RankBonus.'', 0, 0, CAST(1 AS bit), CAST(0 AS bit), CAST(0 AS bit), CAST(0 AS bit), CAST(0 AS bit), CAST(0 AS bit), NULL, NULL, 0, 10, 0.5E0, 0.5E0, 0, N''Rank Achievement Bonus – Diamond'', 0, 0, 0.0, 0, CAST(0 AS bit), 0, 0.0E0, 0, 0, 0, 0),
+    (115, 0.0, NULL, 10, N''seed'', ''2026-03-16T00:00:00.0000000Z'', CAST(0 AS bit), 0, 0, N''One-time bonus when Double Diamond (rank 11) is achieved: qualified the consecutive days of its qualification period. Amount from RankRequirement.RankBonus.'', 0, 0, CAST(1 AS bit), CAST(0 AS bit), CAST(0 AS bit), CAST(0 AS bit), CAST(0 AS bit), CAST(0 AS bit), NULL, NULL, 0, 11, 0.5E0, 0.5E0, 0, N''Rank Achievement Bonus – Double Diamond'', 0, 0, 0.0, 0, CAST(0 AS bit), 0, 0.0E0, 0, 0, 0, 0),
+    (116, 0.0, NULL, 10, N''seed'', ''2026-03-16T00:00:00.0000000Z'', CAST(0 AS bit), 0, 0, N''One-time bonus when Triple Diamond (rank 12) is achieved: qualified the consecutive days of its qualification period. Amount from RankRequirement.RankBonus.'', 0, 0, CAST(1 AS bit), CAST(0 AS bit), CAST(0 AS bit), CAST(0 AS bit), CAST(0 AS bit), CAST(0 AS bit), NULL, NULL, 0, 12, 0.5E0, 0.5E0, 0, N''Rank Achievement Bonus – Triple Diamond'', 0, 0, 0.0, 0, CAST(0 AS bit), 0, 0.0E0, 0, 0, 0, 0),
+    (117, 0.0, NULL, 10, N''seed'', ''2026-03-16T00:00:00.0000000Z'', CAST(0 AS bit), 0, 0, N''One-time bonus when Blue Diamond (rank 13) is achieved: qualified the consecutive days of its qualification period. Amount from RankRequirement.RankBonus.'', 0, 0, CAST(1 AS bit), CAST(0 AS bit), CAST(0 AS bit), CAST(0 AS bit), CAST(0 AS bit), CAST(0 AS bit), NULL, NULL, 0, 13, 0.5E0, 0.5E0, 0, N''Rank Achievement Bonus – Blue Diamond'', 0, 0, 0.0, 0, CAST(0 AS bit), 0, 0.0E0, 0, 0, 0, 0),
+    (118, 0.0, NULL, 10, N''seed'', ''2026-03-16T00:00:00.0000000Z'', CAST(0 AS bit), 0, 0, N''One-time bonus when Black Diamond (rank 14) is achieved: qualified the consecutive days of its qualification period. Amount from RankRequirement.RankBonus.'', 0, 0, CAST(1 AS bit), CAST(0 AS bit), CAST(0 AS bit), CAST(0 AS bit), CAST(0 AS bit), CAST(0 AS bit), NULL, NULL, 0, 14, 0.5E0, 0.5E0, 0, N''Rank Achievement Bonus – Black Diamond'', 0, 0, 0.0, 0, CAST(0 AS bit), 0, 0.0E0, 0, 0, 0, 0),
+    (119, 0.0, NULL, 10, N''seed'', ''2026-03-16T00:00:00.0000000Z'', CAST(0 AS bit), 0, 0, N''One-time bonus when Royal (rank 15) is achieved: qualified the consecutive days of its qualification period. Amount from RankRequirement.RankBonus.'', 0, 0, CAST(1 AS bit), CAST(0 AS bit), CAST(0 AS bit), CAST(0 AS bit), CAST(0 AS bit), CAST(0 AS bit), NULL, NULL, 0, 15, 0.5E0, 0.5E0, 0, N''Rank Achievement Bonus – Royal'', 0, 0, 0.0, 0, CAST(0 AS bit), 0, 0.0E0, 0, 0, 0, 0),
+    (120, 0.0, NULL, 10, N''seed'', ''2026-03-16T00:00:00.0000000Z'', CAST(0 AS bit), 0, 0, N''One-time bonus when Double Royal (rank 16) is achieved: qualified the consecutive days of its qualification period. Amount from RankRequirement.RankBonus.'', 0, 0, CAST(1 AS bit), CAST(0 AS bit), CAST(0 AS bit), CAST(0 AS bit), CAST(0 AS bit), CAST(0 AS bit), NULL, NULL, 0, 16, 0.5E0, 0.5E0, 0, N''Rank Achievement Bonus – Double Royal'', 0, 0, 0.0, 0, CAST(0 AS bit), 0, 0.0E0, 0, 0, 0, 0),
+    (121, 0.0, NULL, 10, N''seed'', ''2026-03-16T00:00:00.0000000Z'', CAST(0 AS bit), 0, 0, N''One-time bonus when Triple Royal (rank 17) is achieved: qualified the consecutive days of its qualification period. Amount from RankRequirement.RankBonus.'', 0, 0, CAST(1 AS bit), CAST(0 AS bit), CAST(0 AS bit), CAST(0 AS bit), CAST(0 AS bit), CAST(0 AS bit), NULL, NULL, 0, 17, 0.5E0, 0.5E0, 0, N''Rank Achievement Bonus – Triple Royal'', 0, 0, 0.0, 0, CAST(0 AS bit), 0, 0.0E0, 0, 0, 0, 0),
+    (122, 0.0, NULL, 10, N''seed'', ''2026-03-16T00:00:00.0000000Z'', CAST(0 AS bit), 0, 0, N''One-time bonus when Blue Royal (rank 18) is achieved: qualified the consecutive days of its qualification period. Amount from RankRequirement.RankBonus.'', 0, 0, CAST(1 AS bit), CAST(0 AS bit), CAST(0 AS bit), CAST(0 AS bit), CAST(0 AS bit), CAST(0 AS bit), NULL, NULL, 0, 18, 0.5E0, 0.5E0, 0, N''Rank Achievement Bonus – Blue Royal'', 0, 0, 0.0, 0, CAST(0 AS bit), 0, 0.0E0, 0, 0, 0, 0),
+    (123, 0.0, NULL, 10, N''seed'', ''2026-03-16T00:00:00.0000000Z'', CAST(0 AS bit), 0, 0, N''One-time bonus when Black Royal (rank 19) is achieved: qualified the consecutive days of its qualification period. Amount from RankRequirement.RankBonus.'', 0, 0, CAST(1 AS bit), CAST(0 AS bit), CAST(0 AS bit), CAST(0 AS bit), CAST(0 AS bit), CAST(0 AS bit), NULL, NULL, 0, 19, 0.5E0, 0.5E0, 0, N''Rank Achievement Bonus – Black Royal'', 0, 0, 0.0, 0, CAST(0 AS bit), 0, 0.0E0, 0, 0, 0, 0)');
+    IF EXISTS (SELECT * FROM [sys].[identity_columns] WHERE [name] IN (N'Id', N'Amount', N'AmountPromo', N'CommissionCategoryId', N'CreatedBy', N'CreationDate', N'Cummulative', N'CurrentRank', N'DaysAfterJoining', N'Description', N'EnrollmentTeam', N'ExternalMembers', N'IsActive', N'IsEnrollmentBased', N'IsPaidOnRenewal', N'IsPaidOnSignup', N'IsRealTime', N'IsSponsorBonus', N'LastUpdateBy', N'LastUpdateDate', N'LevelNo', N'LifeTimeRank', N'MaxEnrollmentTeamPointsPerBranch', N'MaxTeamPointsPerBranch', N'MembersRebill', N'Name', N'NewMembers', N'PaymentDelayDays', N'Percentage', N'PersonalPoints', N'ResidualBased', N'ResidualOverCommissionType', N'ResidualPercentage', N'ReverseId', N'SponsoredMembers', N'TeamPoints', N'TriggerOrder') AND [object_id] = OBJECT_ID(N'[CommissionTypes]'))
+        SET IDENTITY_INSERT [CommissionTypes] OFF;
+END;
+
+IF NOT EXISTS (
+    SELECT * FROM [__EFMigrationsHistory]
+    WHERE [MigrationId] = N'20261128140448_RecompraYLogroDeRango'
+)
+BEGIN
+    EXEC(N'CREATE INDEX [IX_CommissionEarnings_OnHold_Deadline] ON [CommissionEarnings] ([RebillDeadline]) INCLUDE ([SourceMemberId], [EarnedDate]) WHERE [Status] = 4 AND [IsDeleted] = 0');
+END;
+
+IF NOT EXISTS (
+    SELECT * FROM [__EFMigrationsHistory]
+    WHERE [MigrationId] = N'20261128140448_RecompraYLogroDeRango'
+)
+BEGIN
+    CREATE UNIQUE INDEX [IX_MemberRankAchievementStates_MemberId] ON [MemberRankAchievementStates] ([MemberId]);
+END;
+
+IF NOT EXISTS (
+    SELECT * FROM [__EFMigrationsHistory]
+    WHERE [MigrationId] = N'20261128140448_RecompraYLogroDeRango'
+)
+BEGIN
+    CREATE UNIQUE INDEX [IX_MemberRankStreaks_MemberId_RankDefinitionId] ON [MemberRankStreaks] ([MemberId], [RankDefinitionId]);
+END;
+
+IF NOT EXISTS (
+    SELECT * FROM [__EFMigrationsHistory]
+    WHERE [MigrationId] = N'20261128140448_RecompraYLogroDeRango'
+)
+BEGIN
+    EXEC(N'
+    INSERT INTO MemberRankAchievementStates (MemberId, HighestAwardedSortOrder, IsBaseline, LastUpdateDate, CreationDate, CreatedBy)
+    SELECT h.MemberId, MAX(d.SortOrder), 1, GETDATE(), GETDATE(), ''baseline''
+    FROM MemberRankHistories h
+    JOIN RankDefinitions d ON d.Id = h.RankDefinitionId
+    WHERE h.IsDeleted = 0 AND d.SortOrder > 0
+      AND NOT EXISTS (SELECT 1 FROM MemberRankAchievementStates s WHERE s.MemberId = h.MemberId)
+    GROUP BY h.MemberId;');
+END;
+
+IF NOT EXISTS (
+    SELECT * FROM [__EFMigrationsHistory]
+    WHERE [MigrationId] = N'20261128140448_RecompraYLogroDeRango'
+)
+BEGIN
+    INSERT INTO [__EFMigrationsHistory] ([MigrationId], [ProductVersion])
+    VALUES (N'20261128140448_RecompraYLogroDeRango', N'10.0.11');
+END;
+
+COMMIT;
+GO
+

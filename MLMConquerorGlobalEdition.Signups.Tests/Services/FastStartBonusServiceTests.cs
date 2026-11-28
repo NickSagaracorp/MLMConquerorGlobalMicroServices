@@ -143,7 +143,7 @@ public class FastStartBonusServiceTests
             e.RebillDeadline.Should().NotBeNull();
         });
         held.Should().Contain(e => e.SourceMemberId == "AMB-NEW"
-                                && e.RebillDeadline == FixedNow.AddMonths(1).AddDays(14));
+                                && e.RebillDeadline == FixedNow.Date.AddMonths(1).AddDays(15).AddSeconds(-1)); // todo el dia 14 de gracia
     }
 
     // ── Regression: the new member's order can carry BOTH the default Lifestyle

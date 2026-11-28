@@ -31,3 +31,5 @@ UI-Templates/
 # Reportes del escaner de seguridad exportados por Nick.
 Aikido/
 Proceso ImportarData OldSystem/
+# Herramienta interna: emula recompras contra la base local (28-nov-2026).
+MLMConquerorGlobalEdition.EmulacionRecompra/

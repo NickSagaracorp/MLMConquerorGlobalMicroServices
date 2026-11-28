@@ -1,4 +1,4 @@
-using MLMConquerorGlobalEdition.CommissionEngine.Tests.Helpers;
+﻿using MLMConquerorGlobalEdition.CommissionEngine.Tests.Helpers;
 using MLMConquerorGlobalEdition.Domain.Entities.Commission;
 using MLMConquerorGlobalEdition.Domain.Entities.Orders;
 using MLMConquerorGlobalEdition.Domain.Enums;
@@ -15,7 +15,7 @@ public class RebillHoldResolverTests
 {
     private static readonly DateTime Alta = new(2026, 11, 2, 10, 0, 0);
     private static readonly DateTime Calificacion = new(2026, 11, 5, 10, 0, 0);
-    private static DateTime Limite => Alta.AddMonths(1).AddDays(14); // 16-dic
+    private static DateTime Limite => Alta.Date.AddMonths(1).AddDays(15).AddSeconds(-1); // 16-dic a las 23:59:59
 
     private const int FsbTypeId = 4;
     private const int BoostTypeId = 26;

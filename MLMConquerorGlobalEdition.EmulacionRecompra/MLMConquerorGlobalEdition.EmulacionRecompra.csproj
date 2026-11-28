@@ -1,0 +1,22 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- Herramienta interna: emula recompras con resultado al azar contra la base local para evaluar
+       la liberacion de las segundas mitades del Fast Start y del Boost y el Rank Achievement Bonus.
+       Por defecto todo va en una transaccion que se deshace al final. -->
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net10.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <FrameworkReference Include="Microsoft.AspNetCore.App" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\MLMConquerorGlobalEdition.Repository\MLMConquerorGlobalEdition.Repository.csproj" />
+    <ProjectReference Include="..\MLMConquerorGlobalEdition.CommissionEngine\MLMConquerorGlobalEdition.CommissionEngine.csproj" />
+  </ItemGroup>
+
+</Project>
