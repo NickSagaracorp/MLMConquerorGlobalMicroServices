@@ -46,4 +46,27 @@ public class DownstreamTriggersTests
                 .Select(q => q.EvaluateMemberId).ToListAsync())
             .Should().BeEquivalentTo(linea[^10..]);
     }
+
+    [Fact]
+    public async Task Los_dos_disparadores_de_una_renovacion_encolan_un_solo_trabajo_por_miembro()
+    {
+        using var db = TestDbContextFactory.Create();
+        foreach (var (miembro, tipo) in new[] { ("M1", "FastStartBonus"), ("M1", "BoostBonus"), ("M2", "FastStartBonus") })
+            db.CommissionTriggerQueues.Add(new CommissionTriggerQueue
+            {
+                BatchId = "LOTE-2", MemberId = miembro, OrderId = $"ORD-{miembro}", TriggerType = tipo,
+                CreatedBy = "test", CreationDate = Now
+            });
+        await db.SaveChangesAsync();
+        var reloj = new Mock<IDateTimeProvider>();
+        reloj.Setup(d => d.Now).Returns(Now);
+        var hangfire = new Mock<IBackgroundJobClient>();
+        var disparos = new DownstreamTriggers(db, reloj.Object, Mock.Of<IPushNotificationService>(),
+            hangfire.Object, Mock.Of<ILogger<DownstreamTriggers>>());
+
+        (await disparos.DispatchAsync("LOTE-2")).IsSuccess.Should().BeTrue();
+
+        hangfire.Verify(h => h.Create(It.IsAny<Hangfire.Common.Job>(), It.IsAny<Hangfire.States.IState>()), Times.Exactly(2));
+        (await db.CommissionTriggerQueues.CountAsync(t => t.IsProcessed)).Should().Be(3);
+    }
 }

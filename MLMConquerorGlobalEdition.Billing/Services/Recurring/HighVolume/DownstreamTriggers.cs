@@ -110,26 +110,35 @@ public class DownstreamTriggers : IDownstreamTriggers
             .Where(t => t.BatchId == batchId && !t.IsProcessed)
             .ToListAsync(ct);
 
-        foreach (var trigger in pendingTriggers)
+        // Un trabajo por miembro: los dos tipos de disparador de una renovacion ("FastStartBonus" y
+        // "BoostBonus") resuelven lo mismo, todo lo retenido de ese miembro. Antes eran dos trabajos que
+        // leian dos veces lo mismo.
+        foreach (var porMiembro in pendingTriggers.GroupBy(t => t.MemberId))
         {
+            var primero = porMiembro.First();
+            var tipos   = string.Join("+", porMiembro.Select(t => t.TriggerType).Distinct());
             try
             {
                 // Cola "billing": la atiende este mismo servicio, que tiene la implementacion. Sin cola
                 // explicita iba a "default", que ningun servidor escucha, y la recompra no liberaba nada.
+                var memberId = primero.MemberId;
+                var orderId  = primero.OrderId;
                 _hangfire.Enqueue<ICommissionTriggerDispatcher>("billing",
-                    d => d.DispatchAsync(trigger.MemberId, trigger.OrderId, trigger.TriggerType,
-                        CancellationToken.None));
+                    d => d.DispatchAsync(memberId, orderId, tipos, CancellationToken.None));
 
-                trigger.IsProcessed  = true;
-                trigger.ProcessedAt  = now;
-                commTriggers++;
+                foreach (var trigger in porMiembro)
+                {
+                    trigger.IsProcessed = true;
+                    trigger.ProcessedAt = now;
+                    commTriggers++;
+                }
             }
             catch (Exception ex)
             {
-                trigger.ErrorMessage = ex.Message;
+                foreach (var trigger in porMiembro) trigger.ErrorMessage = ex.Message;
                 _logger.LogError(ex,
                     "DownstreamTriggers: failed to enqueue commission trigger for member {MemberId} / type {Type}.",
-                    trigger.MemberId, trigger.TriggerType);
+                    primero.MemberId, tipos);
             }
         }
 
