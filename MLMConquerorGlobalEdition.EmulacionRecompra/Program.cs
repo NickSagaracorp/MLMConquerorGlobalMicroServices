@@ -31,6 +31,8 @@ using MLMConquerorGlobalEdition.Repository.Services.Ranks;
 //     --sin-base     sin el punto de partida: muestra lo que pagaria si no se hubiera sembrado
 //     --boost-semanas yyyy-MM-dd,...  corre el Boost real de esas semanas (lunes) y reparte por nivel
 //     --medir        corre los procesos de comisiones reales y mide tiempo y viajes a la base
+//     --medir-fsb    mide el barrido de Fast Start como era y como queda (cada uno se deshace)
+//     --fsb-solo-despues  con --medir-fsb, solo la version nueva (la vieja pasa de 2 h 20 min en escala)
 //     --escala       leer la base de escala (solo con la transaccion que se deshace)
 //     --guardar      dejar los cambios (solo en la base local)
 //
@@ -316,6 +318,42 @@ if (o.Medir)
     });
 }
 
+// ── 8. Barrido de Fast Start (cada 5 min): como era y como queda, cada uno deshecho a su punto ─────
+if (o.MedirFsb)
+{
+    Console.WriteLine();
+    var ahoraF = DateTime.Now;
+    var relojF = new Reloj(ahoraF);
+    async Task<string> Pagado()
+    {
+        var q = db.CommissionEarnings.AsNoTracking().Where(e => e.CreatedBy == "fsb-sweep" && e.EarnedDate == ahoraF);
+        var n = await q.CountAsync(e => e.Status == CommissionEarningStatus.Pending);
+        var monto = await q.SumAsync(e => (decimal?)e.Amount) ?? 0m;
+        var retenidas = await q.CountAsync(e => e.Status == CommissionEarningStatus.OnHold);
+        return $"{n:N0} pagos, {retenidas:N0} mitades retenidas, {monto:C}";
+    }
+    foreach (var (nombre, correr) in new (string, Func<Task>)[]
+    {
+        ("FSB barrido antes", () => new EmulacionRecompra.Antes.FastStartBonusSweepJobAntes(db, relojF,
+            NullLogger<EmulacionRecompra.Antes.FastStartBonusSweepJobAntes>.Instance).ExecuteAsync()),
+        ("FSB barrido despues", () => new MLMConquerorGlobalEdition.SignupAPI.Jobs.FastStartBonusSweepJob(db, relojF,
+            NullLogger<MLMConquerorGlobalEdition.SignupAPI.Jobs.FastStartBonusSweepJob>.Instance).ExecuteAsync()),
+    }.Where(x => !(args.Contains("--fsb-solo-despues") && x.Item1.EndsWith("antes"))))
+    {
+        await tx.CreateSavepointAsync("fsb");
+        db.ChangeTracker.Clear();
+        viajes.N = 0;
+        var w = Stopwatch.StartNew();
+        string detalle;
+        try { await correr(); detalle = await Pagado(); }
+        catch (Exception ex) { detalle = "ERROR " + ex.GetBaseException().Message; }
+        w.Stop();
+        Console.WriteLine($"{nombre,-34}{w.Elapsed.TotalSeconds,9:N1}s{viajes.N,10:N0}  {detalle}");
+        db.ChangeTracker.Clear();
+        await tx.RollbackToSavepointAsync("fsb");
+    }
+}
+
 // ── 6. Boost real por semana: quien cobra cada nivel ───────────────────────────────────────────
 foreach (var semana in o.BoostSemanas)
 {
@@ -374,7 +412,7 @@ static CommissionEarning Primera(string beneficiario, CommissionType tipo, decim
     CreatedBy = Actor, CreationDate = ahora, LastUpdateDate = ahora,
 };
 
-sealed record Opciones(int Fsb, int Boost, double Exito, double Tarde, int Semilla, int Rangos, bool Escala, bool Guardar, bool SinBase, DateTime[] BoostSemanas, bool Medir)
+sealed record Opciones(int Fsb, int Boost, double Exito, double Tarde, int Semilla, int Rangos, bool Escala, bool Guardar, bool SinBase, DateTime[] BoostSemanas, bool Medir, bool MedirFsb)
 {
     public static Opciones Leer(string[] a)
     {
@@ -384,7 +422,7 @@ sealed record Opciones(int Fsb, int Boost, double Exito, double Tarde, int Semil
             double.Parse(V("--exito") ?? "0.75", ci), double.Parse(V("--tarde") ?? "0.10", ci),
             int.Parse(V("--semilla") ?? "42"), int.Parse(V("--rangos") ?? "0"),
             a.Contains("--escala"), a.Contains("--guardar"), a.Contains("--sin-base"),
-            (V("--boost-semanas") ?? "").Split(',', StringSplitOptions.RemoveEmptyEntries).Select(x => DateTime.Parse(x, ci).Date).ToArray(), a.Contains("--medir"));
+            (V("--boost-semanas") ?? "").Split(',', StringSplitOptions.RemoveEmptyEntries).Select(x => DateTime.Parse(x, ci).Date).ToArray(), a.Contains("--medir"), a.Contains("--medir-fsb"));
     }
 }
 

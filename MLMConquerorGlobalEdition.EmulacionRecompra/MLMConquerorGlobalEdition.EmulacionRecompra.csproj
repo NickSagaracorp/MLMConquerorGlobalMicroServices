@@ -17,6 +17,7 @@
   <ItemGroup>
     <ProjectReference Include="..\MLMConquerorGlobalEdition.Repository\MLMConquerorGlobalEdition.Repository.csproj" />
     <ProjectReference Include="..\MLMConquerorGlobalEdition.CommissionEngine\MLMConquerorGlobalEdition.CommissionEngine.csproj" />
+    <ProjectReference Include="..\MLMConquerorGlobalEdition.SignupAPI\MLMConquerorGlobalEdition.SignupAPI.csproj" />
   </ItemGroup>
 
 </Project>
