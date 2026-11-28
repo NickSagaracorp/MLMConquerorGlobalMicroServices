@@ -138,6 +138,44 @@ public class BuilderBonusSoloCalificadosTests
         pagos["AMB-TOP"].Should().Be(20m);
     }
 
+    [Fact]
+    public async Task En_el_barrido_un_alta_Turbo_paga_solo_las_filas_de_Turbo()
+    {
+        // Turbo es su propio producto: no se paga ademas el Sponsor ni el Builder de Elite.
+        await using var db = await EscenarioAsync();
+        db.OrderDetails.RemoveRange(db.OrderDetails);
+        db.Products.Add(new Product
+        {
+            Id = "prod-turbo", Name = "Turbo", Description = "Turbo", ImageUrl = "", MonthlyFee = 99m, SetupFee = 0m,
+            MembershipLevelId = 4, QualificationPoins = 6, IsActive = true, CreatedBy = "t",
+        });
+        db.OrderDetails.Add(new OrderDetail { OrderId = "order-1", ProductId = "prod-turbo", Quantity = 1, UnitPrice = 99m, CreatedBy = "t" });
+        db.CommissionTypes.AddRange(
+            new CommissionType { Id = 2, Name = "Member Bonus - Elite", CommissionCategoryId = 1, IsActive = true, IsSponsorBonus = true, LevelNo = 3, Amount = 40m, PaymentDelayDays = 4, CreatedBy = "t" },
+            new CommissionType { Id = 3, Name = "Member Bonus - Turbo", CommissionCategoryId = 1, IsActive = true, IsSponsorBonus = true, LevelNo = 4, Amount = 45m, PaymentDelayDays = 4, CreatedBy = "t" },
+            new CommissionType { Id = 67, Name = "Builder Bonus Turbo – Gold", CommissionCategoryId = 7, IsActive = true, IsSponsorBonus = true, LevelNo = 4, LifeTimeRank = 2, Amount = 25m, PaymentDelayDays = 4, CreatedBy = "t" });
+        db.MemberProfiles.Add(new MLMConquerorGlobalEdition.Domain.Entities.Member.MemberProfile
+        {
+            UserId = Guid.NewGuid(), MemberId = "MBR-NEW", FirstName = "Nuevo", LastName = "Miembro",
+            Country = "US", SponsorMemberId = "AMB-SPONSOR", CreatedBy = "t",
+        });
+        db.Orders.Add(new Orders
+        {
+            Id = "order-1", MemberId = "MBR-NEW", OrderNo = "O-1", TotalAmount = 99m,
+            Status = OrderStatus.Completed,
+            OrderDate = Ahora, CreationDate = Ahora.AddHours(-1), CreatedBy = "t",
+        });
+        await db.SaveChangesAsync();
+
+        var barrido = new MLMConquerorGlobalEdition.SignupAPI.Jobs.BuilderBonusSweepJob(
+            db, new Reloj(), Microsoft.Extensions.Logging.Abstractions.NullLogger<MLMConquerorGlobalEdition.SignupAPI.Jobs.BuilderBonusSweepJob>.Instance,
+            new Calificacion());
+        await barrido.ExecuteAsync();
+
+        var tipos = db.CommissionEarnings.Select(e => e.CommissionTypeId).OrderBy(t => t).ToList();
+        tipos.Should().Equal(new[] { 3, 67 }, "solo el Sponsor Bonus de Turbo y el Builder Turbo del Gold; nada de Elite (2, 47-50)");
+    }
+
     private sealed class Reloj : MLMConquerorGlobalEdition.SharedKernel.Interfaces.IDateTimeProvider
     {
         public DateTime Now => Ahora;

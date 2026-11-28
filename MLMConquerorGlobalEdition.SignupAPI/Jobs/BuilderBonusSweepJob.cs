@@ -266,10 +266,8 @@ public class BuilderBonusSweepJob
         int added = 0;
 
         // ── Cat 1 — Member Bonus: direct sponsor only, one per builderLevel ────
-        // Turbo fires two: Cat1/Elite ($40) + Cat1/Turbo ($40) = $80 total.
-        var builderLevels = membershipLevelId == 4
-            ? new[] { 3, 4 }
-            : new[] { membershipLevelId };
+        // Turbo es su propio producto: paga solo las filas de Turbo (LevelNo=4), no tambien las de Elite.
+        var builderLevels = new[] { membershipLevelId };
 
         foreach (var lvl in builderLevels)
         {

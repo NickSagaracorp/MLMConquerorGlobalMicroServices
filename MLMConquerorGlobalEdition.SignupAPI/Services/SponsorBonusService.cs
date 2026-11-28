@@ -51,10 +51,8 @@ public class SponsorBonusService : ISponsorBonusService
             .Select(o => o.OrderNo ?? orderId)
             .FirstOrDefaultAsync(ct) ?? orderId;
 
-        // Turbo signup fires Builder Bonus for both Elite (LevelNo=3) and Turbo (LevelNo=4).
-        var builderLevels = membershipLevelId == 4
-            ? new[] { 3, 4 }
-            : new[] { membershipLevelId };
+        // Turbo es su propio producto: paga solo las filas de Turbo (LevelNo=4), no tambien las de Elite.
+        var builderLevels = new[] { membershipLevelId };
 
         var allTypes = await _db.CommissionTypes.AsNoTracking()
             .Where(t => t.IsActive && t.IsSponsorBonus && builderLevels.Contains(t.LevelNo))
@@ -66,8 +64,6 @@ public class SponsorBonusService : ISponsorBonusService
         bool promoForBuilderTurbo  = promoRule is { TriggerBuilderBonusTurbo: true };
 
         // ── Cat 1 — Member Bonus: direct sponsor only, one per builderLevel ────
-        // Turbo fires two: Cat1/Elite ($40) + Cat1/Turbo ($40) = $80 total.
-        // VIP and Elite fire one.
         foreach (var lvl in builderLevels)
         {
             var memberBonus = allTypes.FirstOrDefault(

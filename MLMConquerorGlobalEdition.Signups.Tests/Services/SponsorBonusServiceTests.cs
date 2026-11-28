@@ -148,6 +148,24 @@ public class SponsorBonusServiceTests
     }
 
     [Fact]
+    public async Task Un_alta_Turbo_paga_solo_el_Sponsor_Bonus_de_Turbo_y_no_tambien_el_de_Elite()
+    {
+        // Turbo es su propio producto: antes se pagaban las dos filas (Elite $40 + Turbo $40).
+        await using var db = InMemoryDbHelper.Create();
+        await SeedProductAndOrderDetail(db, "order-001", "prod-turbo", membershipLevelId: 4);
+        await SeedCommissionType(db, 2, levelNo: 3, Amount: 40m);
+        await SeedCommissionType(db, 3, levelNo: 4, Amount: 45m);
+
+        var service = new SponsorBonusService(db, new BuilderBonusSoloCalificadosTests.Calificacion());
+        await service.ComputeAsync("AMB-SPONSOR", "MBR-001", "order-001", 99m, "seed", FixedNow, CancellationToken.None);
+        await db.SaveChangesAsync();
+
+        var earning = db.CommissionEarnings.Single();
+        earning.CommissionTypeId.Should().Be(3);
+        earning.Amount.Should().Be(45m);
+    }
+
+    [Fact]
     public async Task ComputeAsync_WhenNoMatchingCommissionType_DoesNotCreateEarning()
     {
         await using var db = InMemoryDbHelper.Create();
