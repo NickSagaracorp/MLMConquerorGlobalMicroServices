@@ -62,6 +62,10 @@ public class CalculatePresidentialBonusHandler
                         && e.PeriodDate.Value.Year  == monthStart.Year
                         && e.PeriodDate.Value.Month == monthStart.Month, ct);
 
+        // Tambien cuenta como calculado un mes que ya corrio sin pagar a nadie (CommissionPeriodRun).
+        alreadyRan = alreadyRan || await _db.CommissionPeriodRuns
+            .AnyAsync(r => r.Bonus == CommissionPeriodRun.Presidential && r.PeriodStart == monthStart, ct);
+
         if (alreadyRan)
             return Result<CalculationResultResponse>.Failure(
                 "ALREADY_CALCULATED",
@@ -150,11 +154,20 @@ public class CalculatePresidentialBonusHandler
             }
         }
 
+        // La marca va en el mismo guardado que los pagos, y solo si el mes ya termino.
+        if (monthStart.AddMonths(1) <= now)
+            _db.CommissionPeriodRuns.Add(new CommissionPeriodRun
+            {
+                Bonus          = CommissionPeriodRun.Presidential,
+                PeriodStart    = monthStart,
+                RecordsCreated = earnings.Count,
+                TotalAmount    = earnings.Sum(e => e.Amount),
+                CreatedBy      = _currentUser.UserId ?? "system",
+                CreationDate   = now
+            });
         if (earnings.Count > 0)
-        {
             await _db.CommissionEarnings.AddRangeAsync(earnings, ct);
-            await _db.SaveChangesAsync(ct);
-        }
+        await _db.SaveChangesAsync(ct);
 
         return Result<CalculationResultResponse>.Success(new CalculationResultResponse
         {

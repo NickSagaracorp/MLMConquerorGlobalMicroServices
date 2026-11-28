@@ -4,6 +4,7 @@ using Microsoft.Extensions.Logging;
 using MLMConquerorGlobalEdition.CommissionEngine.DTOs;
 using MLMConquerorGlobalEdition.CommissionEngine.Features.CalculateBoostBonus;
 using MLMConquerorGlobalEdition.CommissionEngine.Features.CalculateCarBonus;
+using MLMConquerorGlobalEdition.CommissionEngine.Features.CalculatePresidentialBonus;
 using MLMConquerorGlobalEdition.CommissionEngine.Jobs;
 using MLMConquerorGlobalEdition.CommissionEngine.Services;
 using MLMConquerorGlobalEdition.CommissionEngine.Tests.Helpers;
@@ -136,5 +137,47 @@ public class PeriodoCalculadoTests
             .ExecuteAsync(CancellationToken.None);
 
         semana.Should().Be(LunesPasado, "la semana del 23 al 29 todavia no termina");
+    }
+
+    [Fact]
+    public async Task Presidential_un_mes_pasado_sin_pagos_queda_marcado_y_el_mes_en_curso_no()
+    {
+        await using var db = InMemoryDbHelper.Create();
+        db.CommissionTypes.Add(new CommissionType
+        {
+            Id = 30, CommissionCategoryId = 4, Name = "Presidential", IsActive = true,
+            LifeTimeRank = 5, Percentage = 20, CreatedBy = "seed", CreationDate = Ahora
+        });
+        await db.SaveChangesAsync();
+        var (reloj, usuario) = Contexto();
+        var handler = new CalculatePresidentialBonusHandler(db, reloj.Object, usuario.Object);
+        var febrero = new DateTime(2026, 2, 1);
+
+        var primera = await handler.Handle(new CalculatePresidentialBonusCommand(febrero), CancellationToken.None);
+        var segunda = await handler.Handle(new CalculatePresidentialBonusCommand(febrero), CancellationToken.None);
+        await handler.Handle(new CalculatePresidentialBonusCommand(new DateTime(2026, 3, 1)), CancellationToken.None);
+
+        primera.IsSuccess.Should().BeTrue();
+        segunda.ErrorCode.Should().Be("ALREADY_CALCULATED");
+        var marca = await db.CommissionPeriodRuns.SingleAsync();
+        marca.Bonus.Should().Be(CommissionPeriodRun.Presidential);
+        marca.PeriodStart.Should().Be(febrero);
+    }
+
+    [Fact]
+    public async Task El_job_del_Presidential_del_dia_1_calcula_el_mes_que_termino()
+    {
+        DateTime? mes = null;
+        var mediator = new Mock<IMediator>();
+        mediator.Setup(m => m.Send(It.IsAny<CalculatePresidentialBonusCommand>(), It.IsAny<CancellationToken>()))
+            .Callback<IRequest<Result<CalculationResultResponse>>, CancellationToken>(
+                (req, _) => mes = ((CalculatePresidentialBonusCommand)req).PeriodDate)
+            .ReturnsAsync(Result<CalculationResultResponse>.Success(new CalculationResultResponse()));
+        var (reloj, _) = Contexto(new DateTime(2026, 4, 1, 4, 0, 0));
+
+        await new PresidentialBonusJob(mediator.Object, Mock.Of<ILogger<PresidentialBonusJob>>(), reloj.Object)
+            .ExecuteAsync(CancellationToken.None);
+
+        new DateTime(mes!.Value.Year, mes.Value.Month, 1).Should().Be(new DateTime(2026, 3, 1));
     }
 }
