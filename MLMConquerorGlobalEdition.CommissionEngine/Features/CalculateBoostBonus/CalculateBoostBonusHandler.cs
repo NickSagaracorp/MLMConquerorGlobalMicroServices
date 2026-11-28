@@ -1,4 +1,4 @@
-using MediatR;
+﻿using MediatR;
 using Microsoft.EntityFrameworkCore;
 using MLMConquerorGlobalEdition.CommissionEngine.DTOs;
 using MLMConquerorGlobalEdition.CommissionEngine.Services;
@@ -6,6 +6,7 @@ using MLMConquerorGlobalEdition.Domain.Entities.Commission;
 using MLMConquerorGlobalEdition.Domain.Entities.Orders;
 using MLMConquerorGlobalEdition.Domain.Enums;
 using MLMConquerorGlobalEdition.Repository.Context;
+using MLMConquerorGlobalEdition.Repository.Services.Commissions;
 using MLMConquerorGlobalEdition.SharedKernel;
 
 namespace MLMConquerorGlobalEdition.CommissionEngine.Features.CalculateBoostBonus;
@@ -83,6 +84,12 @@ public class CalculateBoostBonusHandler
                 PeriodDate              = weekStart,
                 SkippedReasons          = ["No Elite/Turbo enrollments this week."]
             });
+
+        // Fecha de alta de cada miembro nuevo: de ella sale la fecha limite de su recompra.
+        var enrollDates = await _db.MemberProfiles.AsNoTracking()
+            .Where(m => eligibleNewMemberIds.Contains(m.MemberId))
+            .Select(m => new { m.MemberId, m.EnrollDate })
+            .ToDictionaryAsync(m => m.MemberId, m => m.EnrollDate, ct);
 
         // ── Step 2: Enrollment tree paths for new members ──────────────────────
         var newMemberPaths = await _db.GenealogyTree
@@ -199,7 +206,8 @@ public class CalculateBoostBonusHandler
 
             foreach (var (uplineId, credits) in creditMap)
             {
-                var capped = ApplyLegCap(credits, commType.NewMembers, commType.MaxEnrollmentTeamPointsPerBranch);
+                var counted = CountedMembers(credits, commType.NewMembers, commType.MaxEnrollmentTeamPointsPerBranch);
+                var capped  = counted.Count;
 
                 if (commType.NewMembers > 0 && capped < commType.NewMembers)
                 {
@@ -221,8 +229,14 @@ public class CalculateBoostBonusHandler
                 var half      = Math.Round(totalAmount / 2, 2);
                 var remainder = totalAmount - half;
 
-                earnings.Add(MakeEarning(uplineId, commType, half,      now, weekStart, BoostPortion.Qualification));
-                earnings.Add(MakeEarning(uplineId, commType, remainder, now, weekStart, BoostPortion.Rebill));
+                earnings.Add(MakeEarning(uplineId, commType, half, now, weekStart));
+
+                // La otra mitad, retenida y repartida entre los miembros que contaron: cada parte se libera
+                // con la recompra del mes siguiente de su miembro, con 14 dias de gracia (plan p. 8).
+                earnings.AddRange(RebillHolds.Hold(
+                    uplineId, commType.Id, remainder,
+                    counted.Select(id => (id, enrollDates.TryGetValue(id, out var d) ? d : weekStart)).ToList(),
+                    now, weekStart, _currentUser.UserId));
             }
         }
 
@@ -242,57 +256,41 @@ public class CalculateBoostBonusHandler
         });
     }
 
-    // Caps each enrollment-tree leg at floor(threshold * maxPerBranch) new members.
-    // Gold  (threshold=6,  cap=0.5) → max 3 per leg.
-    // Platinum (threshold=12, cap=0.5) → max 6 per leg.
-    private static int ApplyLegCap(
+    // Caps each enrollment-tree leg at floor(threshold * maxPerBranch) new members and returns the
+    // members that count. Gold (threshold=6, cap=0.5) → max 3 per leg. Platinum (12, 0.5) → max 6 per leg.
+    private static List<string> CountedMembers(
         List<(string NewMemberId, string LegId)> credits,
         int threshold,
         double maxPerBranch)
     {
-        if (threshold == 0) return credits.Count;
+        if (threshold == 0) return credits.Select(c => c.NewMemberId).Distinct().ToList();
         var capPerLeg = (int)Math.Floor(threshold * maxPerBranch);
         return credits
             .GroupBy(c => c.LegId)
-            .Sum(g => Math.Min(g.Count(), capPerLeg));
+            .SelectMany(g => g.Select(c => c.NewMemberId).Distinct().Take(capPerLeg))
+            .ToList();
     }
-
-    // Day 1–15  → 30th of the same month.
-    // Day 16–31 → 15th of the following month.
-    private static DateTime CalculatePaymentDate(DateTime earnedDate)
-        => earnedDate.Day <= 15
-            ? new DateTime(earnedDate.Year, earnedDate.Month, 30)
-            : new DateTime(earnedDate.AddMonths(1).Year, earnedDate.AddMonths(1).Month, 15);
 
     private CommissionEarning MakeEarning(
         string beneficiaryId,
         CommissionType commType,
         decimal amount,
         DateTime now,
-        DateTime periodDate,
-        BoostPortion portion)
-    {
-        var payDate = portion == BoostPortion.Qualification
-            ? CalculatePaymentDate(now)
-            : CalculatePaymentDate(now).AddMonths(1);
-
-        return new CommissionEarning
+        DateTime periodDate)
+        => new()
         {
             BeneficiaryMemberId = beneficiaryId,
             CommissionTypeId    = commType.Id,
             Amount              = amount,
             Status              = CommissionEarningStatus.Pending,
             EarnedDate          = now,
-            PaymentDate         = payDate,
+            // Del 1 al 15 se paga el 30 (el ultimo dia en febrero); del 16 al 31, el 15 del mes siguiente.
+            PaymentDate         = CommissionPaymentDates.Boost(now),
             PeriodDate          = periodDate,
-            Notes               = portion == BoostPortion.Qualification
-                                    ? "boost-qualification-50pct"
-                                    : "boost-rebill-50pct",
+            Notes               = "boost-qualification-50pct",
             CreatedBy           = _currentUser.UserId,
             CreationDate        = now,
             LastUpdateDate      = now
         };
-    }
-
-    private enum BoostPortion { Qualification, Rebill }
 }
+

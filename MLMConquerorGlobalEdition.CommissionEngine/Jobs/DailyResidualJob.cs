@@ -1,7 +1,8 @@
-using Hangfire;
+﻿using Hangfire;
 using MediatR;
 using MLMConquerorGlobalEdition.CommissionEngine.Features.CalculateDailyResidual;
 using MLMConquerorGlobalEdition.CommissionEngine.Features.CalculateMatchingBonus;
+using MLMConquerorGlobalEdition.CommissionEngine.Features.EvaluateRankAchievements;
 
 namespace MLMConquerorGlobalEdition.CommissionEngine.Jobs;
 
@@ -40,6 +41,15 @@ public class DailyResidualJob
                 matchingResult.Value!.RecordsCreated, matchingResult.Value.TotalAmountCalculated);
         else
             _logger.LogError("MatchingBonus failed: {Error}", matchingResult.Error);
+
+        // Rank Achievement Bonus: dias seguidos calificando cada rango, con la foto del mismo dia.
+        var achievementResult = await _mediator.Send(new EvaluateRankAchievementsCommand(), ct);
+        if (achievementResult.IsSuccess)
+            _logger.LogInformation("RankAchievement: {Count} records, ${Total:F2}. {Detail}",
+                achievementResult.Value!.RecordsCreated, achievementResult.Value.TotalAmountCalculated,
+                achievementResult.Value.SkippedReasons.FirstOrDefault());
+        else
+            _logger.LogError("RankAchievement failed: {Error}", achievementResult.Error);
 
         _logger.LogInformation("DailyResidualJob completed at {Time}", DateTime.Now);
     }

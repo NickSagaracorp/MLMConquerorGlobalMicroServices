@@ -1,16 +1,14 @@
-namespace MLMConquerorGlobalEdition.Billing.Services.Recurring.HighVolume;
+﻿namespace MLMConquerorGlobalEdition.Billing.Services.Recurring.HighVolume;
 
 /// <summary>
 /// Dispatch interface invoked by DownstreamTriggers (Stage 4) to enqueue commission
 /// calculation jobs into the "commissions" Hangfire queue.
 ///
-/// The Billing service only references this interface; the CommissionEngine provides
-/// the concrete implementation. Hangfire serializes the invocation and the
-/// CommissionEngine's worker picks it up from the "commissions" queue.
+/// Implementada en Billing (<see cref="CommissionTriggerDispatcher"/>) y encolada en "billing":
+/// la recompra libera las segundas mitades retenidas del miembro.
 ///
 /// Supported TriggerTypes:
-///   - "FastStartBonus": triggers FSB recalculation for the upline of the renewed member.
-///   - "BoostBonus": triggers Boost Bonus evaluation for the renewed member's sponsor.
+///   - "FastStartBonus" y "BoostBonus": liberan lo retenido que esperaba la recompra de ese miembro.
 /// </summary>
 public interface ICommissionTriggerDispatcher
 {

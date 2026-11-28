@@ -1,4 +1,4 @@
-using Microsoft.EntityFrameworkCore;
+﻿using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Metadata.Builders;
 using MLMConquerorGlobalEdition.Domain.Entities.Rank;
 
@@ -38,6 +38,8 @@ public class RankRequirementConfiguration : IEntityTypeConfiguration<RankRequire
         // DailyBonus  = DTR daily payout amount (corresponds to DTR CommissionType).
         // RankBonus   = one-time achievement bonus paid on first qualifying.
         // MonthlyBonus = monthly car/lifestyle bonus (0 until unlocked at Diamond+).
+        // LifetimeHoldingDuration = periodo de calificacion del plan (p. 6): dias seguidos calificando el
+        //               rango antes de lograrlo para el Rank Achievement Bonus. 0 = basta un dia.
         // ═══════════════════════════════════════════════════════════════════════
 
         builder.HasData(
@@ -105,7 +107,7 @@ public class RankRequirementConfiguration : IEntityTypeConfiguration<RankRequire
                 EnrollmentTeam = 350, MaxEnrollmentTeamPointsPerBranch = 0.5,
                 SponsoredMembers = 3, ExternalMembers = 0, PersonalPoints = 1,
                 DailyBonus = 40m, RankBonus = 2500m, MonthlyBonus = 0m,
-                LifetimeHoldingDuration = 0,
+                LifetimeHoldingDuration = 7,
                 RankDescription = "Qualify with 700 Dual Team and 350 Enrollment Team points (max 50% per leg). Presidential Bonus unlocked.",
                 CurrentRankDescription = "You are a Jade Ambassador. Earn $40/day in Dual Team Residuals.",
                 AchievementMessage = "Congratulations! You have reached Jade rank and unlocked the Presidential Bonus!",
@@ -119,7 +121,7 @@ public class RankRequirementConfiguration : IEntityTypeConfiguration<RankRequire
                 EnrollmentTeam = 750, MaxEnrollmentTeamPointsPerBranch = 0.5,
                 SponsoredMembers = 3, ExternalMembers = 0, PersonalPoints = 1,
                 DailyBonus = 80m, RankBonus = 5000m, MonthlyBonus = 0m,
-                LifetimeHoldingDuration = 0,
+                LifetimeHoldingDuration = 14,
                 RankDescription = "Qualify with 1,500 Dual Team and 750 Enrollment Team points (max 50% per leg).",
                 CurrentRankDescription = "You are a Pearl Ambassador. Earn $80/day in Dual Team Residuals.",
                 AchievementMessage = "Congratulations! You have reached Pearl rank!",
@@ -133,7 +135,7 @@ public class RankRequirementConfiguration : IEntityTypeConfiguration<RankRequire
                 EnrollmentTeam = 1500, MaxEnrollmentTeamPointsPerBranch = 0.5,
                 SponsoredMembers = 4, ExternalMembers = 0, PersonalPoints = 1,
                 DailyBonus = 150m, RankBonus = 10000m, MonthlyBonus = 0m,
-                LifetimeHoldingDuration = 0,
+                LifetimeHoldingDuration = 14,
                 RankDescription = "Qualify with 3,000 Dual Team and 1,500 Enrollment Team points (max 50% per leg).",
                 CurrentRankDescription = "You are an Emerald Ambassador. Earn $150/day in Dual Team Residuals.",
                 AchievementMessage = "Congratulations! You have reached Emerald rank!",
@@ -147,7 +149,7 @@ public class RankRequirementConfiguration : IEntityTypeConfiguration<RankRequire
                 EnrollmentTeam = 3000, MaxEnrollmentTeamPointsPerBranch = 0.5,
                 SponsoredMembers = 5, ExternalMembers = 0, PersonalPoints = 1,
                 DailyBonus = 300m, RankBonus = 25000m, MonthlyBonus = 0m,
-                LifetimeHoldingDuration = 0,
+                LifetimeHoldingDuration = 14,
                 RankDescription = "Qualify with 6,000 Dual Team and 3,000 Enrollment Team points (max 50% per leg).",
                 CurrentRankDescription = "You are a Ruby Ambassador. Earn $300/day in Dual Team Residuals.",
                 AchievementMessage = "Congratulations! You have reached Ruby rank!",
@@ -161,7 +163,7 @@ public class RankRequirementConfiguration : IEntityTypeConfiguration<RankRequire
                 EnrollmentTeam = 5000, MaxEnrollmentTeamPointsPerBranch = 0.5,
                 SponsoredMembers = 5, ExternalMembers = 0, PersonalPoints = 1,
                 DailyBonus = 500m, RankBonus = 50000m, MonthlyBonus = 0m,
-                LifetimeHoldingDuration = 0,
+                LifetimeHoldingDuration = 14,
                 RankDescription = "Qualify with 10,000 Dual Team and 5,000 Enrollment Team points (max 50% per leg).",
                 CurrentRankDescription = "You are a Sapphire Ambassador. Earn $500/day in Dual Team Residuals.",
                 AchievementMessage = "Congratulations! You have reached Sapphire rank!",
@@ -175,7 +177,7 @@ public class RankRequirementConfiguration : IEntityTypeConfiguration<RankRequire
                 EnrollmentTeam = 7500, MaxEnrollmentTeamPointsPerBranch = 0.5,
                 SponsoredMembers = 6, ExternalMembers = 0, PersonalPoints = 1,
                 DailyBonus = 750m, RankBonus = 100000m, MonthlyBonus = 500m,
-                LifetimeHoldingDuration = 0,
+                LifetimeHoldingDuration = 21,
                 RankDescription = "Qualify with 15,000 Dual Team and 7,500 Enrollment Team points (max 50% per leg). Car Bonus unlocked.",
                 CurrentRankDescription = "You are a Diamond Ambassador. Earn $750/day in Dual Team Residuals.",
                 AchievementMessage = "Congratulations! You have reached Diamond rank and unlocked the Car Bonus!",
@@ -189,7 +191,7 @@ public class RankRequirementConfiguration : IEntityTypeConfiguration<RankRequire
                 EnrollmentTeam = 10000, MaxEnrollmentTeamPointsPerBranch = 0.5,
                 SponsoredMembers = 6, ExternalMembers = 0, PersonalPoints = 1,
                 DailyBonus = 1000m, RankBonus = 150000m, MonthlyBonus = 750m,
-                LifetimeHoldingDuration = 0,
+                LifetimeHoldingDuration = 28,
                 RankDescription = "Qualify with 20,000 Dual Team and 10,000 Enrollment Team points (max 50% per leg).",
                 CurrentRankDescription = "You are a Double Diamond Ambassador. Earn $1,000/day in Dual Team Residuals.",
                 AchievementMessage = "Congratulations! You have reached Double Diamond rank!",
@@ -203,7 +205,7 @@ public class RankRequirementConfiguration : IEntityTypeConfiguration<RankRequire
                 EnrollmentTeam = 15000, MaxEnrollmentTeamPointsPerBranch = 0.5,
                 SponsoredMembers = 7, ExternalMembers = 0, PersonalPoints = 1,
                 DailyBonus = 1500m, RankBonus = 200000m, MonthlyBonus = 1000m,
-                LifetimeHoldingDuration = 0,
+                LifetimeHoldingDuration = 35,
                 RankDescription = "Qualify with 30,000 Dual Team and 15,000 Enrollment Team points (max 50% per leg).",
                 CurrentRankDescription = "You are a Triple Diamond Ambassador. Earn $1,500/day in Dual Team Residuals.",
                 AchievementMessage = "Congratulations! You have reached Triple Diamond rank!",
@@ -217,7 +219,7 @@ public class RankRequirementConfiguration : IEntityTypeConfiguration<RankRequire
                 EnrollmentTeam = 30000, MaxEnrollmentTeamPointsPerBranch = 0.5,
                 SponsoredMembers = 8, ExternalMembers = 0, PersonalPoints = 1,
                 DailyBonus = 2000m, RankBonus = 300000m, MonthlyBonus = 1500m,
-                LifetimeHoldingDuration = 0,
+                LifetimeHoldingDuration = 42,
                 RankDescription = "Qualify with 60,000 Dual Team and 30,000 Enrollment Team points (max 50% per leg).",
                 CurrentRankDescription = "You are a Blue Diamond Ambassador. Earn $2,000/day in Dual Team Residuals.",
                 AchievementMessage = "Congratulations! You have reached Blue Diamond rank!",
@@ -231,7 +233,7 @@ public class RankRequirementConfiguration : IEntityTypeConfiguration<RankRequire
                 EnrollmentTeam = 60000, MaxEnrollmentTeamPointsPerBranch = 0.5,
                 SponsoredMembers = 10, ExternalMembers = 0, PersonalPoints = 1,
                 DailyBonus = 3000m, RankBonus = 500000m, MonthlyBonus = 2500m,
-                LifetimeHoldingDuration = 0,
+                LifetimeHoldingDuration = 42,
                 RankDescription = "Qualify with 120,000 Dual Team and 60,000 Enrollment Team points (max 50% per leg).",
                 CurrentRankDescription = "You are a Black Diamond Ambassador. Earn $3,000/day in Dual Team Residuals.",
                 AchievementMessage = "Congratulations! You have reached Black Diamond rank!",
@@ -245,7 +247,7 @@ public class RankRequirementConfiguration : IEntityTypeConfiguration<RankRequire
                 EnrollmentTeam = 100000, MaxEnrollmentTeamPointsPerBranch = 0.5,
                 SponsoredMembers = 12, ExternalMembers = 0, PersonalPoints = 1,
                 DailyBonus = 4000m, RankBonus = 750000m, MonthlyBonus = 4000m,
-                LifetimeHoldingDuration = 0,
+                LifetimeHoldingDuration = 56,
                 RankDescription = "Qualify with 200,000 Dual Team and 100,000 Enrollment Team points (max 50% per leg).",
                 CurrentRankDescription = "You are a Royal Ambassador. Earn $4,000/day in Dual Team Residuals.",
                 AchievementMessage = "Congratulations! You have reached Royal rank!",
@@ -259,7 +261,7 @@ public class RankRequirementConfiguration : IEntityTypeConfiguration<RankRequire
                 EnrollmentTeam = 150000, MaxEnrollmentTeamPointsPerBranch = 0.5,
                 SponsoredMembers = 15, ExternalMembers = 0, PersonalPoints = 1,
                 DailyBonus = 5000m, RankBonus = 1000000m, MonthlyBonus = 5000m,
-                LifetimeHoldingDuration = 0,
+                LifetimeHoldingDuration = 63,
                 RankDescription = "Qualify with 300,000 Dual Team and 150,000 Enrollment Team points (max 50% per leg).",
                 CurrentRankDescription = "You are a Double Royal Ambassador. Earn $5,000/day in Dual Team Residuals.",
                 AchievementMessage = "Congratulations! You have reached Double Royal rank!",
@@ -273,7 +275,7 @@ public class RankRequirementConfiguration : IEntityTypeConfiguration<RankRequire
                 EnrollmentTeam = 200000, MaxEnrollmentTeamPointsPerBranch = 0.5,
                 SponsoredMembers = 20, ExternalMembers = 0, PersonalPoints = 1,
                 DailyBonus = 7500m, RankBonus = 1500000m, MonthlyBonus = 7500m,
-                LifetimeHoldingDuration = 0,
+                LifetimeHoldingDuration = 70,
                 RankDescription = "Qualify with 400,000 Dual Team and 200,000 Enrollment Team points (max 50% per leg).",
                 CurrentRankDescription = "You are a Triple Royal Ambassador. Earn $7,500/day in Dual Team Residuals.",
                 AchievementMessage = "Congratulations! You have reached Triple Royal rank!",
@@ -287,7 +289,7 @@ public class RankRequirementConfiguration : IEntityTypeConfiguration<RankRequire
                 EnrollmentTeam = 250000, MaxEnrollmentTeamPointsPerBranch = 0.5,
                 SponsoredMembers = 25, ExternalMembers = 0, PersonalPoints = 1,
                 DailyBonus = 10000m, RankBonus = 2000000m, MonthlyBonus = 10000m,
-                LifetimeHoldingDuration = 0,
+                LifetimeHoldingDuration = 84,
                 RankDescription = "Qualify with 500,000 Dual Team and 250,000 Enrollment Team points (max 50% per leg).",
                 CurrentRankDescription = "You are a Blue Royal Ambassador. Earn $10,000/day in Dual Team Residuals.",
                 AchievementMessage = "Congratulations! You have reached Blue Royal rank!",
@@ -301,7 +303,7 @@ public class RankRequirementConfiguration : IEntityTypeConfiguration<RankRequire
                 EnrollmentTeam = 350000, MaxEnrollmentTeamPointsPerBranch = 0.5,
                 SponsoredMembers = 30, ExternalMembers = 0, PersonalPoints = 1,
                 DailyBonus = 15000m, RankBonus = 3000000m, MonthlyBonus = 15000m,
-                LifetimeHoldingDuration = 0,
+                LifetimeHoldingDuration = 84,
                 RankDescription = "Qualify with 700,000 Dual Team and 350,000 Enrollment Team points (max 50% per leg). The pinnacle of the Ambassador journey.",
                 CurrentRankDescription = "You are a Black Royal Ambassador. Earn $15,000/day in Dual Team Residuals.",
                 AchievementMessage = "Congratulations! You have reached Black Royal — the highest rank in the company!",

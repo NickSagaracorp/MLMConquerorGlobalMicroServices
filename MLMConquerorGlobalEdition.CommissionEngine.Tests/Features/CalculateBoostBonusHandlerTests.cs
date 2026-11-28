@@ -1,4 +1,4 @@
-using Microsoft.EntityFrameworkCore;
+﻿using Microsoft.EntityFrameworkCore;
 using MLMConquerorGlobalEdition.CommissionEngine.Features.CalculateBoostBonus;
 using MLMConquerorGlobalEdition.CommissionEngine.Services;
 using MLMConquerorGlobalEdition.CommissionEngine.Tests.Helpers;
@@ -303,7 +303,7 @@ public class CalculateBoostBonusHandlerTests
         var result = await handler.Handle(new CalculateBoostBonusCommand(weekStart), CancellationToken.None);
 
         result.IsSuccess.Should().BeTrue();
-        result.Value!.RecordsCreated.Should().Be(2); // 50% + 50%
+        result.Value!.RecordsCreated.Should().Be(7); // 50% + la otra mitad retenida en 6 partes, una por miembro
         var earnings = await db.CommissionEarnings.ToListAsync();
         earnings.Should().AllSatisfy(e => e.BeneficiaryMemberId.Should().Be("AMB-GOLD"));
         earnings.Should().NotContain(e => e.BeneficiaryMemberId == "AMB-PLATINUM");
@@ -332,7 +332,7 @@ public class CalculateBoostBonusHandlerTests
         var result = await handler.Handle(new CalculateBoostBonusCommand(weekStart), CancellationToken.None);
 
         result.IsSuccess.Should().BeTrue();
-        result.Value!.RecordsCreated.Should().Be(2); // 50% + 50%
+        result.Value!.RecordsCreated.Should().Be(7); // 50% + 6 partes retenidas
         result.Value.TotalAmountCalculated.Should().Be(600);
     }
 
@@ -405,7 +405,7 @@ public class CalculateBoostBonusHandlerTests
         var result = await handler.Handle(new CalculateBoostBonusCommand(weekStart), CancellationToken.None);
 
         result.IsSuccess.Should().BeTrue();
-        result.Value!.RecordsCreated.Should().Be(2);
+        result.Value!.RecordsCreated.Should().Be(7); // 50% + 6 partes retenidas (3 por pierna)
         result.Value.TotalAmountCalculated.Should().Be(600);
     }
 
@@ -451,7 +451,7 @@ public class CalculateBoostBonusHandlerTests
         var result = await handler.Handle(new CalculateBoostBonusCommand(weekStart), CancellationToken.None);
 
         result.IsSuccess.Should().BeTrue();
-        result.Value!.RecordsCreated.Should().Be(2);           // Platinum only
+        result.Value!.RecordsCreated.Should().Be(13);          // Platinum only: 50% + 12 partes retenidas
         result.Value.TotalAmountCalculated.Should().Be(1200);
 
         var earnings = await db.CommissionEarnings.ToListAsync();
@@ -514,19 +514,19 @@ public class CalculateBoostBonusHandlerTests
         var result = await handler.Handle(new CalculateBoostBonusCommand(weekStart), CancellationToken.None);
 
         result.IsSuccess.Should().BeTrue();
-        result.Value!.RecordsCreated.Should().Be(6); // 2 AMB-GOLD-L + 2 AMB-GOLD-R + 2 AMB-PLATINUM
+        result.Value!.RecordsCreated.Should().Be(27); // 7 AMB-GOLD-L + 7 AMB-GOLD-R + 13 AMB-PLATINUM
         result.Value.TotalAmountCalculated.Should().Be(2400);
 
         var earnings = await db.CommissionEarnings.ToListAsync();
         var goldEarnings     = earnings.Where(e => e.CommissionTypeId == 1).ToList();
         var platinumEarnings = earnings.Where(e => e.CommissionTypeId == 2).ToList();
 
-        goldEarnings.Should().HaveCount(4);
-        goldEarnings.Count(e => e.BeneficiaryMemberId == "AMB-GOLD-L").Should().Be(2);
-        goldEarnings.Count(e => e.BeneficiaryMemberId == "AMB-GOLD-R").Should().Be(2);
+        goldEarnings.Should().HaveCount(14);
+        goldEarnings.Count(e => e.BeneficiaryMemberId == "AMB-GOLD-L").Should().Be(7);
+        goldEarnings.Count(e => e.BeneficiaryMemberId == "AMB-GOLD-R").Should().Be(7);
         goldEarnings.Sum(e => e.Amount).Should().Be(1200); // $600 + $600
 
-        platinumEarnings.Should().HaveCount(2);
+        platinumEarnings.Should().HaveCount(13);
         platinumEarnings.Should().AllSatisfy(e => e.BeneficiaryMemberId.Should().Be("AMB-PLATINUM"));
         platinumEarnings.Sum(e => e.Amount).Should().Be(1200);
     }
@@ -565,7 +565,7 @@ public class CalculateBoostBonusHandlerTests
         var result = await handler.Handle(new CalculateBoostBonusCommand(weekStart), CancellationToken.None);
 
         result.IsSuccess.Should().BeTrue();
-        result.Value!.RecordsCreated.Should().Be(2); // only Gold pays
+        result.Value!.RecordsCreated.Should().Be(7); // only Gold pays
         result.Value.TotalAmountCalculated.Should().Be(600);
 
         var earnings = await db.CommissionEarnings.ToListAsync();
@@ -576,7 +576,7 @@ public class CalculateBoostBonusHandlerTests
     // ── 50% split payout ─────────────────────────────────────────────────────
 
     [Fact]
-    public async Task Handle_CreatesTwo50PctEarningsPerQualification()
+    public async Task Handle_PaysHalfNowAndHoldsTheOtherHalfPerCountedMember()
     {
         await using var db = InMemoryDbHelper.Create();
         db.CommissionTypes.Add(BoostType(id: 1, newMembers: 6, amount: 600));
@@ -601,10 +601,16 @@ public class CalculateBoostBonusHandlerTests
             .Where(e => e.BeneficiaryMemberId == "AMB-GOLD")
             .ToListAsync();
 
-        earnings.Should().HaveCount(2);
+        // Plan p. 8: 50 % al calificar y 50 % con la recompra del mes siguiente de los miembros que contaron.
+        earnings.Should().HaveCount(7);
         earnings.Sum(e => e.Amount).Should().Be(600);
-        earnings.Should().Contain(e => e.Notes == "boost-qualification-50pct" && e.Amount == 300);
-        earnings.Should().Contain(e => e.Notes == "boost-rebill-50pct"        && e.Amount == 300);
+        earnings.Should().ContainSingle(e => e.Notes == "boost-qualification-50pct" && e.Amount == 300
+                                          && e.Status == CommissionEarningStatus.Pending);
+        var held = earnings.Where(e => e.Status == CommissionEarningStatus.OnHold).ToList();
+        held.Should().HaveCount(6);
+        held.Should().AllSatisfy(e => e.Amount.Should().Be(50));
+        held.Select(e => e.SourceMemberId).Should().BeEquivalentTo(Enumerable.Range(1, 6).Select(i => $"NEW-{i}"));
+        held.Should().AllSatisfy(e => e.RebillDeadline.Should().NotBeNull());
     }
 
     // ── Payment date rules ────────────────────────────────────────────────────
@@ -673,9 +679,9 @@ public class CalculateBoostBonusHandlerTests
     }
 
     [Fact]
-    public async Task Handle_RebillPayDateIsOneMonthAfterQualificationPayDate()
+    public async Task Handle_EachHeldPartWaitsForItsMemberRebillWithTheGrace()
     {
-        // Earned Jan 10 → qualification Jan 30, rebill Feb 28 (AddMonths(1))
+        // Cada parte espera la recompra de su miembro: un mes despues de su alta mas 14 dias de gracia.
         var earnedDate = new DateTime(2026, 1, 10, 12, 0, 0, DateTimeKind.Utc);
         var weekStart  = earnedDate.Date.AddDays(-(((int)earnedDate.DayOfWeek + 6) % 7));
 
@@ -697,9 +703,11 @@ public class CalculateBoostBonusHandlerTests
         var handler = new CalculateBoostBonusHandler(db, Clock(earnedDate).Object, User().Object);
         await handler.Handle(new CalculateBoostBonusCommand(weekStart), CancellationToken.None);
 
-        var qualEarning   = await db.CommissionEarnings.FirstAsync(e => e.Notes == "boost-qualification-50pct");
-        var rebillEarning = await db.CommissionEarnings.FirstAsync(e => e.Notes == "boost-rebill-50pct");
+        var held = await db.CommissionEarnings.Where(e => e.Status == CommissionEarningStatus.OnHold).ToListAsync();
+        var enroll = await db.MemberProfiles.ToDictionaryAsync(m => m.MemberId, m => m.EnrollDate);
 
-        rebillEarning.PaymentDate.Should().Be(qualEarning.PaymentDate.AddMonths(1));
+        held.Should().HaveCount(6);
+        held.Should().AllSatisfy(e =>
+            e.RebillDeadline.Should().Be(enroll[e.SourceMemberId!].AddMonths(1).AddDays(14)));
     }
 }

@@ -1,4 +1,4 @@
-using MLMConquerorGlobalEdition.Domain.Entities.Commission;
+﻿using MLMConquerorGlobalEdition.Domain.Entities.Commission;
 using MLMConquerorGlobalEdition.Domain.Entities.Member;
 using MLMConquerorGlobalEdition.Domain.Entities.Membership;
 using MLMConquerorGlobalEdition.Domain.Entities.Orders;
@@ -127,6 +127,25 @@ public class FastStartBonusServiceTests
         return sponsorUserId;
     }
 
+    /// <summary>
+    /// Plan p. 4: la otra mitad espera la recompra del mes siguiente de los dos miembros, en una parte cada uno.
+    /// </summary>
+    private static void AssertSecondHalfHeld(MLMConquerorGlobalEdition.Repository.Context.AppDbContext db)
+    {
+        var held = db.CommissionEarnings.Where(e => e.Status == CommissionEarningStatus.OnHold).ToList();
+        held.Should().HaveCount(2);
+        held.Sum(e => e.Amount).Should().Be(150m);
+        held.Should().AllSatisfy(e =>
+        {
+            e.BeneficiaryMemberId.Should().Be("AMB-SPONSOR");
+            e.CommissionTypeId.Should().Be(50);
+            e.SourceOrderId.Should().BeNull();
+            e.RebillDeadline.Should().NotBeNull();
+        });
+        held.Should().Contain(e => e.SourceMemberId == "AMB-NEW"
+                                && e.RebillDeadline == FixedNow.AddMonths(1).AddDays(14));
+    }
+
     // ── Regression: the new member's order can carry BOTH the default Lifestyle
     // Ambassador product (level 1, always present per the catalog design) AND an
     // upgraded membership product (Elite/Turbo). FSB eligibility must always be
@@ -150,10 +169,11 @@ public class FastStartBonusServiceTests
         await service.ComputeAsync("AMB-SPONSOR", "AMB-NEW", "ORD-NEW", FixedNow, "seed", CancellationToken.None);
         await db.SaveChangesAsync();
 
-        var earning = db.CommissionEarnings.Single();
+        var earning = db.CommissionEarnings.Single(e => e.Status == CommissionEarningStatus.Pending);
         earning.BeneficiaryMemberId.Should().Be("AMB-SPONSOR");
         earning.CommissionTypeId.Should().Be(50);
         earning.Amount.Should().Be(150m); // 300 / 2
+        AssertSecondHalfHeld(db);
     }
 
     [Fact]
@@ -173,10 +193,11 @@ public class FastStartBonusServiceTests
         await service.ComputeAsync("AMB-SPONSOR", "AMB-NEW", "ORD-NEW", FixedNow, "seed", CancellationToken.None);
         await db.SaveChangesAsync();
 
-        var earning = db.CommissionEarnings.Single();
+        var earning = db.CommissionEarnings.Single(e => e.Status == CommissionEarningStatus.Pending);
         earning.BeneficiaryMemberId.Should().Be("AMB-SPONSOR");
         earning.CommissionTypeId.Should().Be(50);
         earning.Amount.Should().Be(150m); // 300 / 2
+        AssertSecondHalfHeld(db);
     }
 
     [Fact]

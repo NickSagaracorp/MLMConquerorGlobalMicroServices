@@ -1,4 +1,4 @@
-using MLMConquerorGlobalEdition.SharedKernel.Server.Hosting;
+﻿using MLMConquerorGlobalEdition.SharedKernel.Server.Hosting;
 using MLMConquerorGlobalEdition.SharedKernel.Server.Middleware;
 using System.Text;
 using AspNetCoreRateLimit;
@@ -107,6 +107,8 @@ builder.Services.AddScoped<IRecurringBillingPlanner, RecurringBillingPlanner>();
 builder.Services.AddScoped<IRecurringChargeWorker, RecurringChargeWorker>();
 builder.Services.AddScoped<IUplineAggregator, UplineAggregator>();
 builder.Services.AddScoped<IDownstreamTriggers, DownstreamTriggers>();
+// La recompra libera las segundas mitades del Fast Start y del Boost (plan p. 4 y 8).
+builder.Services.AddScoped<ICommissionTriggerDispatcher, CommissionTriggerDispatcher>();
 
 // ── SharedKernel deps required by PayoutReceiptService ───────────────────
 // PayoutReceiptService (registered via AddPayoutServices) depends on
@@ -143,6 +145,7 @@ builder.Services.AddScoped<ChargeWorkerJob>();
 builder.Services.AddScoped<UplineAggregatorJob>();
 builder.Services.AddScoped<DownstreamTriggersJob>();
 builder.Services.AddScoped<ReceiptAnchorJob>();
+builder.Services.AddScoped<RebillHoldSweepJob>();
 builder.Services.AddScoped<PayoutReconciliationJob>();
 builder.Services.AddScoped<DeferredPayoutAccountJob>();
 
@@ -361,6 +364,13 @@ RecurringJob.AddOrUpdate<ReceiptAnchorJob>(
     "receipt-anchor",
     job => job.ExecuteAsync(CancellationToken.None),
     "0 5 * * *",                    // Daily 5:00 AM UTC
+    new RecurringJobOptions { TimeZone = TimeZoneInfo.Utc });
+
+// Segundas mitades retenidas: libera las recompras que entraron y vence las que pasaron la gracia.
+RecurringJob.AddOrUpdate<RebillHoldSweepJob>(
+    "rebill-hold-sweep",
+    job => job.ExecuteAsync(CancellationToken.None),
+    "15 * * * *",                   // Cada hora, al minuto 15
     new RecurringJobOptions { TimeZone = TimeZoneInfo.Utc });
 
 RecurringJob.AddOrUpdate<PayoutReconciliationJob>(

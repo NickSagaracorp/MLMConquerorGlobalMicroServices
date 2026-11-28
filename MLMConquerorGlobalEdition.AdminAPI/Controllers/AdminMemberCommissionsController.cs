@@ -1,4 +1,4 @@
-using Microsoft.AspNetCore.Authorization;
+﻿using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
 using MLMConquerorGlobalEdition.Domain.Entities.Commission;
@@ -531,6 +531,13 @@ public class AdminMemberCommissionsController : ControllerBase
             CreationDate        = now,
             LastUpdateDate      = now
         }, ct);
+
+        // La otra mitad, retenida hasta la recompra de cada miembro (plan p. 4).
+        await _db.CommissionEarnings.AddRangeAsync(
+            MLMConquerorGlobalEdition.Repository.Services.Commissions.RebillHolds.Hold(
+                memberId, commType.Id, (commType.ActiveAmount ?? 0m) - amount,
+                [(m1.MemberId, m1.EnrollDate), (m2.MemberId, m2.EnrollDate)],
+                now, now.Date, User.Identity?.Name ?? "admin-backfill", sourceOrderId), ct);
 
         // 7. Advance next window dates
         if (activeWindow == 1)

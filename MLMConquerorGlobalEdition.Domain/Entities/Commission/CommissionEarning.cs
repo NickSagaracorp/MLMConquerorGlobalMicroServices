@@ -21,6 +21,13 @@ public class CommissionEarning : AuditChangesStringKey
     public string? CsvImportBatchId { get; set; }
     public string? Notes { get; set; }
 
+    /// <summary>
+    /// Solo en las segundas mitades retenidas (<see cref="CommissionEarningStatus.OnHold"/>): fecha limite
+    /// para que el miembro de <see cref="SourceMemberId"/> haga su recompra (un mes despues de su alta
+    /// mas los 14 dias de gracia del plan).
+    /// </summary>
+    public DateTime? RebillDeadline { get; set; }
+
 
 
     public void Cancel(string reason)

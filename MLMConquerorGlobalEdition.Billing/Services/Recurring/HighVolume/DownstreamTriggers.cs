@@ -1,4 +1,4 @@
-using Hangfire;
+﻿using Hangfire;
 using Microsoft.EntityFrameworkCore;
 using MLMConquerorGlobalEdition.Billing.Services;
 using MLMConquerorGlobalEdition.Domain.Entities.Rank;
@@ -114,9 +114,9 @@ public class DownstreamTriggers : IDownstreamTriggers
         {
             try
             {
-                // Enqueue to the "commissions" queue (processed by CommissionEngine server).
-                // The job ID is structured so it can be de-duplicated at the Hangfire level.
-                _hangfire.Enqueue<ICommissionTriggerDispatcher>(
+                // Cola "billing": la atiende este mismo servicio, que tiene la implementacion. Sin cola
+                // explicita iba a "default", que ningun servidor escucha, y la recompra no liberaba nada.
+                _hangfire.Enqueue<ICommissionTriggerDispatcher>("billing",
                     d => d.DispatchAsync(trigger.MemberId, trigger.OrderId, trigger.TriggerType,
                         CancellationToken.None));
 

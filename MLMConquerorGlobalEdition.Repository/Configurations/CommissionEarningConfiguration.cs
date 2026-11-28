@@ -1,4 +1,4 @@
-using Microsoft.EntityFrameworkCore;
+﻿using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Metadata.Builders;
 using MLMConquerorGlobalEdition.Domain.Entities.Commission;
 
@@ -24,6 +24,13 @@ public class CommissionEarningConfiguration : IEntityTypeConfiguration<Commissio
                .HasDatabaseName("IX_CommissionEarnings_EarnedDate_Beneficiary")
                .IncludeProperties(x => new { x.Amount, x.Status })
                .HasFilter("[IsDeleted] = 0");
+        // Segundas mitades retenidas: el barrido las busca por estado y fecha limite, y la recompra de un
+        // miembro por su SourceMemberId. Filtrado a OnHold (4): son pocas frente al total.
+        // SourceMemberId es nvarchar(max): va incluido, no como clave, para no alterar la columna.
+        builder.HasIndex(x => x.RebillDeadline)
+               .HasDatabaseName("IX_CommissionEarnings_OnHold_Deadline")
+               .IncludeProperties(x => new { x.SourceMemberId, x.EarnedDate })
+               .HasFilter("[Status] = 4 AND [IsDeleted] = 0");
         builder.HasQueryFilter(x => !x.IsDeleted);
     }
 }

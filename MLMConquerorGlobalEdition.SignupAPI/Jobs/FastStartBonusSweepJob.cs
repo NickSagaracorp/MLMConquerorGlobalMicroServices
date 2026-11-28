@@ -6,6 +6,7 @@ using MLMConquerorGlobalEdition.Domain.Entities.Orders;
 using MLMConquerorGlobalEdition.Domain.Enums;
 using MLMConquerorGlobalEdition.Repository.Context;
 using MLMConquerorGlobalEdition.SignupAPI.Services;
+using MLMConquerorGlobalEdition.Repository.Services.Commissions;
 
 namespace MLMConquerorGlobalEdition.SignupAPI.Jobs;
 
@@ -218,6 +219,12 @@ public class FastStartBonusSweepJob
                 CreationDate        = now,
                 LastUpdateDate      = now
             }, ct);
+
+            // La otra mitad, retenida hasta la recompra de cada miembro (plan p. 4).
+            await _db.CommissionEarnings.AddRangeAsync(RebillHolds.Hold(
+                sponsorMemberId, commType.Id, (commType.ActiveAmount ?? 0m) - amount,
+                [(m1.MemberId, m1.EnrollDate), (m2.MemberId, m2.EnrollDate)],
+                now, now.Date, "fsb-sweep", sourceOrderId), ct);
 
             // Open the next window immediately so it can be evaluated in this same pass
             if (win.TriggerOrder == 1)

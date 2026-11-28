@@ -1532,6 +1532,15 @@ namespace MLMConquerorGlobalEdition.Repository.Migrations
                             Description = "Once-per-rank bonus for holding a rank ≥14 consecutive days.",
                             IsActive = true,
                             Name = "Rank Seniority Bonus"
+                        },
+                        new
+                        {
+                            Id = 10,
+                            CreatedBy = "seed",
+                            CreationDate = new DateTime(2026, 3, 16, 0, 0, 0, 0, DateTimeKind.Utc),
+                            Description = "One-time bonus per rank once its qualification period of consecutive days is met (comp plan p. 12, 14, 16).",
+                            IsActive = true,
+                            Name = "Rank Achievement Bonus"
                         });
                 });
 
@@ -1594,6 +1603,9 @@ namespace MLMConquerorGlobalEdition.Repository.Migrations
                     b.Property<DateTime?>("PeriodDate")
                         .HasColumnType("datetime2");
 
+                    b.Property<DateTime?>("RebillDeadline")
+                        .HasColumnType("datetime2");
+
                     b.Property<byte[]>("RowVersion")
                         .IsConcurrencyToken()
                         .ValueGeneratedOnAddOrUpdate()
@@ -1615,6 +1627,12 @@ namespace MLMConquerorGlobalEdition.Repository.Migrations
                     b.HasIndex("CommissionTypeId");
 
                     b.HasIndex("PeriodDate");
+
+                    b.HasIndex("RebillDeadline")
+                        .HasDatabaseName("IX_CommissionEarnings_OnHold_Deadline")
+                        .HasFilter("[Status] = 4 AND [IsDeleted] = 0");
+
+                    SqlServerIndexBuilderExtensions.IncludeProperties(b.HasIndex("RebillDeadline"), new[] { "SourceMemberId", "EarnedDate" });
 
                     b.HasIndex("BeneficiaryMemberId", "Status");
 
@@ -5675,6 +5693,709 @@ namespace MLMConquerorGlobalEdition.Repository.Migrations
                             MaxTeamPointsPerBranch = 0.5,
                             MembersRebill = 0,
                             Name = "Rank Seniority Bonus – Black Royal",
+                            NewMembers = 0,
+                            PaymentDelayDays = 0,
+                            Percentage = 0m,
+                            PersonalPoints = 0,
+                            ResidualBased = false,
+                            ResidualOverCommissionType = 0,
+                            ResidualPercentage = 0.0,
+                            ReverseId = 0,
+                            SponsoredMembers = 0,
+                            TeamPoints = 0,
+                            TriggerOrder = 0
+                        },
+                        new
+                        {
+                            Id = 105,
+                            Amount = 0m,
+                            CommissionCategoryId = 10,
+                            CreatedBy = "seed",
+                            CreationDate = new DateTime(2026, 3, 16, 0, 0, 0, 0, DateTimeKind.Utc),
+                            Cummulative = false,
+                            CurrentRank = 0,
+                            DaysAfterJoining = 0,
+                            Description = "One-time bonus when Silver (rank 1) is achieved: qualified the consecutive days of its qualification period. Amount from RankRequirement.RankBonus.",
+                            EnrollmentTeam = 0,
+                            ExternalMembers = 0,
+                            IsActive = true,
+                            IsEnrollmentBased = false,
+                            IsPaidOnRenewal = false,
+                            IsPaidOnSignup = false,
+                            IsRealTime = false,
+                            IsSponsorBonus = false,
+                            LevelNo = 0,
+                            LifeTimeRank = 1,
+                            MaxEnrollmentTeamPointsPerBranch = 0.5,
+                            MaxTeamPointsPerBranch = 0.5,
+                            MembersRebill = 0,
+                            Name = "Rank Achievement Bonus – Silver",
+                            NewMembers = 0,
+                            PaymentDelayDays = 0,
+                            Percentage = 0m,
+                            PersonalPoints = 0,
+                            ResidualBased = false,
+                            ResidualOverCommissionType = 0,
+                            ResidualPercentage = 0.0,
+                            ReverseId = 0,
+                            SponsoredMembers = 0,
+                            TeamPoints = 0,
+                            TriggerOrder = 0
+                        },
+                        new
+                        {
+                            Id = 106,
+                            Amount = 0m,
+                            CommissionCategoryId = 10,
+                            CreatedBy = "seed",
+                            CreationDate = new DateTime(2026, 3, 16, 0, 0, 0, 0, DateTimeKind.Utc),
+                            Cummulative = false,
+                            CurrentRank = 0,
+                            DaysAfterJoining = 0,
+                            Description = "One-time bonus when Gold (rank 2) is achieved: qualified the consecutive days of its qualification period. Amount from RankRequirement.RankBonus.",
+                            EnrollmentTeam = 0,
+                            ExternalMembers = 0,
+                            IsActive = true,
+                            IsEnrollmentBased = false,
+                            IsPaidOnRenewal = false,
+                            IsPaidOnSignup = false,
+                            IsRealTime = false,
+                            IsSponsorBonus = false,
+                            LevelNo = 0,
+                            LifeTimeRank = 2,
+                            MaxEnrollmentTeamPointsPerBranch = 0.5,
+                            MaxTeamPointsPerBranch = 0.5,
+                            MembersRebill = 0,
+                            Name = "Rank Achievement Bonus – Gold",
+                            NewMembers = 0,
+                            PaymentDelayDays = 0,
+                            Percentage = 0m,
+                            PersonalPoints = 0,
+                            ResidualBased = false,
+                            ResidualOverCommissionType = 0,
+                            ResidualPercentage = 0.0,
+                            ReverseId = 0,
+                            SponsoredMembers = 0,
+                            TeamPoints = 0,
+                            TriggerOrder = 0
+                        },
+                        new
+                        {
+                            Id = 107,
+                            Amount = 0m,
+                            CommissionCategoryId = 10,
+                            CreatedBy = "seed",
+                            CreationDate = new DateTime(2026, 3, 16, 0, 0, 0, 0, DateTimeKind.Utc),
+                            Cummulative = false,
+                            CurrentRank = 0,
+                            DaysAfterJoining = 0,
+                            Description = "One-time bonus when Platinum (rank 3) is achieved: qualified the consecutive days of its qualification period. Amount from RankRequirement.RankBonus.",
+                            EnrollmentTeam = 0,
+                            ExternalMembers = 0,
+                            IsActive = true,
+                            IsEnrollmentBased = false,
+                            IsPaidOnRenewal = false,
+                            IsPaidOnSignup = false,
+                            IsRealTime = false,
+                            IsSponsorBonus = false,
+                            LevelNo = 0,
+                            LifeTimeRank = 3,
+                            MaxEnrollmentTeamPointsPerBranch = 0.5,
+                            MaxTeamPointsPerBranch = 0.5,
+                            MembersRebill = 0,
+                            Name = "Rank Achievement Bonus – Platinum",
+                            NewMembers = 0,
+                            PaymentDelayDays = 0,
+                            Percentage = 0m,
+                            PersonalPoints = 0,
+                            ResidualBased = false,
+                            ResidualOverCommissionType = 0,
+                            ResidualPercentage = 0.0,
+                            ReverseId = 0,
+                            SponsoredMembers = 0,
+                            TeamPoints = 0,
+                            TriggerOrder = 0
+                        },
+                        new
+                        {
+                            Id = 108,
+                            Amount = 0m,
+                            CommissionCategoryId = 10,
+                            CreatedBy = "seed",
+                            CreationDate = new DateTime(2026, 3, 16, 0, 0, 0, 0, DateTimeKind.Utc),
+                            Cummulative = false,
+                            CurrentRank = 0,
+                            DaysAfterJoining = 0,
+                            Description = "One-time bonus when Titanium (rank 4) is achieved: qualified the consecutive days of its qualification period. Amount from RankRequirement.RankBonus.",
+                            EnrollmentTeam = 0,
+                            ExternalMembers = 0,
+                            IsActive = true,
+                            IsEnrollmentBased = false,
+                            IsPaidOnRenewal = false,
+                            IsPaidOnSignup = false,
+                            IsRealTime = false,
+                            IsSponsorBonus = false,
+                            LevelNo = 0,
+                            LifeTimeRank = 4,
+                            MaxEnrollmentTeamPointsPerBranch = 0.5,
+                            MaxTeamPointsPerBranch = 0.5,
+                            MembersRebill = 0,
+                            Name = "Rank Achievement Bonus – Titanium",
+                            NewMembers = 0,
+                            PaymentDelayDays = 0,
+                            Percentage = 0m,
+                            PersonalPoints = 0,
+                            ResidualBased = false,
+                            ResidualOverCommissionType = 0,
+                            ResidualPercentage = 0.0,
+                            ReverseId = 0,
+                            SponsoredMembers = 0,
+                            TeamPoints = 0,
+                            TriggerOrder = 0
+                        },
+                        new
+                        {
+                            Id = 109,
+                            Amount = 0m,
+                            CommissionCategoryId = 10,
+                            CreatedBy = "seed",
+                            CreationDate = new DateTime(2026, 3, 16, 0, 0, 0, 0, DateTimeKind.Utc),
+                            Cummulative = false,
+                            CurrentRank = 0,
+                            DaysAfterJoining = 0,
+                            Description = "One-time bonus when Jade (rank 5) is achieved: qualified the consecutive days of its qualification period. Amount from RankRequirement.RankBonus.",
+                            EnrollmentTeam = 0,
+                            ExternalMembers = 0,
+                            IsActive = true,
+                            IsEnrollmentBased = false,
+                            IsPaidOnRenewal = false,
+                            IsPaidOnSignup = false,
+                            IsRealTime = false,
+                            IsSponsorBonus = false,
+                            LevelNo = 0,
+                            LifeTimeRank = 5,
+                            MaxEnrollmentTeamPointsPerBranch = 0.5,
+                            MaxTeamPointsPerBranch = 0.5,
+                            MembersRebill = 0,
+                            Name = "Rank Achievement Bonus – Jade",
+                            NewMembers = 0,
+                            PaymentDelayDays = 0,
+                            Percentage = 0m,
+                            PersonalPoints = 0,
+                            ResidualBased = false,
+                            ResidualOverCommissionType = 0,
+                            ResidualPercentage = 0.0,
+                            ReverseId = 0,
+                            SponsoredMembers = 0,
+                            TeamPoints = 0,
+                            TriggerOrder = 0
+                        },
+                        new
+                        {
+                            Id = 110,
+                            Amount = 0m,
+                            CommissionCategoryId = 10,
+                            CreatedBy = "seed",
+                            CreationDate = new DateTime(2026, 3, 16, 0, 0, 0, 0, DateTimeKind.Utc),
+                            Cummulative = false,
+                            CurrentRank = 0,
+                            DaysAfterJoining = 0,
+                            Description = "One-time bonus when Pearl (rank 6) is achieved: qualified the consecutive days of its qualification period. Amount from RankRequirement.RankBonus.",
+                            EnrollmentTeam = 0,
+                            ExternalMembers = 0,
+                            IsActive = true,
+                            IsEnrollmentBased = false,
+                            IsPaidOnRenewal = false,
+                            IsPaidOnSignup = false,
+                            IsRealTime = false,
+                            IsSponsorBonus = false,
+                            LevelNo = 0,
+                            LifeTimeRank = 6,
+                            MaxEnrollmentTeamPointsPerBranch = 0.5,
+                            MaxTeamPointsPerBranch = 0.5,
+                            MembersRebill = 0,
+                            Name = "Rank Achievement Bonus – Pearl",
+                            NewMembers = 0,
+                            PaymentDelayDays = 0,
+                            Percentage = 0m,
+                            PersonalPoints = 0,
+                            ResidualBased = false,
+                            ResidualOverCommissionType = 0,
+                            ResidualPercentage = 0.0,
+                            ReverseId = 0,
+                            SponsoredMembers = 0,
+                            TeamPoints = 0,
+                            TriggerOrder = 0
+                        },
+                        new
+                        {
+                            Id = 111,
+                            Amount = 0m,
+                            CommissionCategoryId = 10,
+                            CreatedBy = "seed",
+                            CreationDate = new DateTime(2026, 3, 16, 0, 0, 0, 0, DateTimeKind.Utc),
+                            Cummulative = false,
+                            CurrentRank = 0,
+                            DaysAfterJoining = 0,
+                            Description = "One-time bonus when Emerald (rank 7) is achieved: qualified the consecutive days of its qualification period. Amount from RankRequirement.RankBonus.",
+                            EnrollmentTeam = 0,
+                            ExternalMembers = 0,
+                            IsActive = true,
+                            IsEnrollmentBased = false,
+                            IsPaidOnRenewal = false,
+                            IsPaidOnSignup = false,
+                            IsRealTime = false,
+                            IsSponsorBonus = false,
+                            LevelNo = 0,
+                            LifeTimeRank = 7,
+                            MaxEnrollmentTeamPointsPerBranch = 0.5,
+                            MaxTeamPointsPerBranch = 0.5,
+                            MembersRebill = 0,
+                            Name = "Rank Achievement Bonus – Emerald",
+                            NewMembers = 0,
+                            PaymentDelayDays = 0,
+                            Percentage = 0m,
+                            PersonalPoints = 0,
+                            ResidualBased = false,
+                            ResidualOverCommissionType = 0,
+                            ResidualPercentage = 0.0,
+                            ReverseId = 0,
+                            SponsoredMembers = 0,
+                            TeamPoints = 0,
+                            TriggerOrder = 0
+                        },
+                        new
+                        {
+                            Id = 112,
+                            Amount = 0m,
+                            CommissionCategoryId = 10,
+                            CreatedBy = "seed",
+                            CreationDate = new DateTime(2026, 3, 16, 0, 0, 0, 0, DateTimeKind.Utc),
+                            Cummulative = false,
+                            CurrentRank = 0,
+                            DaysAfterJoining = 0,
+                            Description = "One-time bonus when Ruby (rank 8) is achieved: qualified the consecutive days of its qualification period. Amount from RankRequirement.RankBonus.",
+                            EnrollmentTeam = 0,
+                            ExternalMembers = 0,
+                            IsActive = true,
+                            IsEnrollmentBased = false,
+                            IsPaidOnRenewal = false,
+                            IsPaidOnSignup = false,
+                            IsRealTime = false,
+                            IsSponsorBonus = false,
+                            LevelNo = 0,
+                            LifeTimeRank = 8,
+                            MaxEnrollmentTeamPointsPerBranch = 0.5,
+                            MaxTeamPointsPerBranch = 0.5,
+                            MembersRebill = 0,
+                            Name = "Rank Achievement Bonus – Ruby",
+                            NewMembers = 0,
+                            PaymentDelayDays = 0,
+                            Percentage = 0m,
+                            PersonalPoints = 0,
+                            ResidualBased = false,
+                            ResidualOverCommissionType = 0,
+                            ResidualPercentage = 0.0,
+                            ReverseId = 0,
+                            SponsoredMembers = 0,
+                            TeamPoints = 0,
+                            TriggerOrder = 0
+                        },
+                        new
+                        {
+                            Id = 113,
+                            Amount = 0m,
+                            CommissionCategoryId = 10,
+                            CreatedBy = "seed",
+                            CreationDate = new DateTime(2026, 3, 16, 0, 0, 0, 0, DateTimeKind.Utc),
+                            Cummulative = false,
+                            CurrentRank = 0,
+                            DaysAfterJoining = 0,
+                            Description = "One-time bonus when Sapphire (rank 9) is achieved: qualified the consecutive days of its qualification period. Amount from RankRequirement.RankBonus.",
+                            EnrollmentTeam = 0,
+                            ExternalMembers = 0,
+                            IsActive = true,
+                            IsEnrollmentBased = false,
+                            IsPaidOnRenewal = false,
+                            IsPaidOnSignup = false,
+                            IsRealTime = false,
+                            IsSponsorBonus = false,
+                            LevelNo = 0,
+                            LifeTimeRank = 9,
+                            MaxEnrollmentTeamPointsPerBranch = 0.5,
+                            MaxTeamPointsPerBranch = 0.5,
+                            MembersRebill = 0,
+                            Name = "Rank Achievement Bonus – Sapphire",
+                            NewMembers = 0,
+                            PaymentDelayDays = 0,
+                            Percentage = 0m,
+                            PersonalPoints = 0,
+                            ResidualBased = false,
+                            ResidualOverCommissionType = 0,
+                            ResidualPercentage = 0.0,
+                            ReverseId = 0,
+                            SponsoredMembers = 0,
+                            TeamPoints = 0,
+                            TriggerOrder = 0
+                        },
+                        new
+                        {
+                            Id = 114,
+                            Amount = 0m,
+                            CommissionCategoryId = 10,
+                            CreatedBy = "seed",
+                            CreationDate = new DateTime(2026, 3, 16, 0, 0, 0, 0, DateTimeKind.Utc),
+                            Cummulative = false,
+                            CurrentRank = 0,
+                            DaysAfterJoining = 0,
+                            Description = "One-time bonus when Diamond (rank 10) is achieved: qualified the consecutive days of its qualification period. Amount from RankRequirement.RankBonus.",
+                            EnrollmentTeam = 0,
+                            ExternalMembers = 0,
+                            IsActive = true,
+                            IsEnrollmentBased = false,
+                            IsPaidOnRenewal = false,
+                            IsPaidOnSignup = false,
+                            IsRealTime = false,
+                            IsSponsorBonus = false,
+                            LevelNo = 0,
+                            LifeTimeRank = 10,
+                            MaxEnrollmentTeamPointsPerBranch = 0.5,
+                            MaxTeamPointsPerBranch = 0.5,
+                            MembersRebill = 0,
+                            Name = "Rank Achievement Bonus – Diamond",
+                            NewMembers = 0,
+                            PaymentDelayDays = 0,
+                            Percentage = 0m,
+                            PersonalPoints = 0,
+                            ResidualBased = false,
+                            ResidualOverCommissionType = 0,
+                            ResidualPercentage = 0.0,
+                            ReverseId = 0,
+                            SponsoredMembers = 0,
+                            TeamPoints = 0,
+                            TriggerOrder = 0
+                        },
+                        new
+                        {
+                            Id = 115,
+                            Amount = 0m,
+                            CommissionCategoryId = 10,
+                            CreatedBy = "seed",
+                            CreationDate = new DateTime(2026, 3, 16, 0, 0, 0, 0, DateTimeKind.Utc),
+                            Cummulative = false,
+                            CurrentRank = 0,
+                            DaysAfterJoining = 0,
+                            Description = "One-time bonus when Double Diamond (rank 11) is achieved: qualified the consecutive days of its qualification period. Amount from RankRequirement.RankBonus.",
+                            EnrollmentTeam = 0,
+                            ExternalMembers = 0,
+                            IsActive = true,
+                            IsEnrollmentBased = false,
+                            IsPaidOnRenewal = false,
+                            IsPaidOnSignup = false,
+                            IsRealTime = false,
+                            IsSponsorBonus = false,
+                            LevelNo = 0,
+                            LifeTimeRank = 11,
+                            MaxEnrollmentTeamPointsPerBranch = 0.5,
+                            MaxTeamPointsPerBranch = 0.5,
+                            MembersRebill = 0,
+                            Name = "Rank Achievement Bonus – Double Diamond",
+                            NewMembers = 0,
+                            PaymentDelayDays = 0,
+                            Percentage = 0m,
+                            PersonalPoints = 0,
+                            ResidualBased = false,
+                            ResidualOverCommissionType = 0,
+                            ResidualPercentage = 0.0,
+                            ReverseId = 0,
+                            SponsoredMembers = 0,
+                            TeamPoints = 0,
+                            TriggerOrder = 0
+                        },
+                        new
+                        {
+                            Id = 116,
+                            Amount = 0m,
+                            CommissionCategoryId = 10,
+                            CreatedBy = "seed",
+                            CreationDate = new DateTime(2026, 3, 16, 0, 0, 0, 0, DateTimeKind.Utc),
+                            Cummulative = false,
+                            CurrentRank = 0,
+                            DaysAfterJoining = 0,
+                            Description = "One-time bonus when Triple Diamond (rank 12) is achieved: qualified the consecutive days of its qualification period. Amount from RankRequirement.RankBonus.",
+                            EnrollmentTeam = 0,
+                            ExternalMembers = 0,
+                            IsActive = true,
+                            IsEnrollmentBased = false,
+                            IsPaidOnRenewal = false,
+                            IsPaidOnSignup = false,
+                            IsRealTime = false,
+                            IsSponsorBonus = false,
+                            LevelNo = 0,
+                            LifeTimeRank = 12,
+                            MaxEnrollmentTeamPointsPerBranch = 0.5,
+                            MaxTeamPointsPerBranch = 0.5,
+                            MembersRebill = 0,
+                            Name = "Rank Achievement Bonus – Triple Diamond",
+                            NewMembers = 0,
+                            PaymentDelayDays = 0,
+                            Percentage = 0m,
+                            PersonalPoints = 0,
+                            ResidualBased = false,
+                            ResidualOverCommissionType = 0,
+                            ResidualPercentage = 0.0,
+                            ReverseId = 0,
+                            SponsoredMembers = 0,
+                            TeamPoints = 0,
+                            TriggerOrder = 0
+                        },
+                        new
+                        {
+                            Id = 117,
+                            Amount = 0m,
+                            CommissionCategoryId = 10,
+                            CreatedBy = "seed",
+                            CreationDate = new DateTime(2026, 3, 16, 0, 0, 0, 0, DateTimeKind.Utc),
+                            Cummulative = false,
+                            CurrentRank = 0,
+                            DaysAfterJoining = 0,
+                            Description = "One-time bonus when Blue Diamond (rank 13) is achieved: qualified the consecutive days of its qualification period. Amount from RankRequirement.RankBonus.",
+                            EnrollmentTeam = 0,
+                            ExternalMembers = 0,
+                            IsActive = true,
+                            IsEnrollmentBased = false,
+                            IsPaidOnRenewal = false,
+                            IsPaidOnSignup = false,
+                            IsRealTime = false,
+                            IsSponsorBonus = false,
+                            LevelNo = 0,
+                            LifeTimeRank = 13,
+                            MaxEnrollmentTeamPointsPerBranch = 0.5,
+                            MaxTeamPointsPerBranch = 0.5,
+                            MembersRebill = 0,
+                            Name = "Rank Achievement Bonus – Blue Diamond",
+                            NewMembers = 0,
+                            PaymentDelayDays = 0,
+                            Percentage = 0m,
+                            PersonalPoints = 0,
+                            ResidualBased = false,
+                            ResidualOverCommissionType = 0,
+                            ResidualPercentage = 0.0,
+                            ReverseId = 0,
+                            SponsoredMembers = 0,
+                            TeamPoints = 0,
+                            TriggerOrder = 0
+                        },
+                        new
+                        {
+                            Id = 118,
+                            Amount = 0m,
+                            CommissionCategoryId = 10,
+                            CreatedBy = "seed",
+                            CreationDate = new DateTime(2026, 3, 16, 0, 0, 0, 0, DateTimeKind.Utc),
+                            Cummulative = false,
+                            CurrentRank = 0,
+                            DaysAfterJoining = 0,
+                            Description = "One-time bonus when Black Diamond (rank 14) is achieved: qualified the consecutive days of its qualification period. Amount from RankRequirement.RankBonus.",
+                            EnrollmentTeam = 0,
+                            ExternalMembers = 0,
+                            IsActive = true,
+                            IsEnrollmentBased = false,
+                            IsPaidOnRenewal = false,
+                            IsPaidOnSignup = false,
+                            IsRealTime = false,
+                            IsSponsorBonus = false,
+                            LevelNo = 0,
+                            LifeTimeRank = 14,
+                            MaxEnrollmentTeamPointsPerBranch = 0.5,
+                            MaxTeamPointsPerBranch = 0.5,
+                            MembersRebill = 0,
+                            Name = "Rank Achievement Bonus – Black Diamond",
+                            NewMembers = 0,
+                            PaymentDelayDays = 0,
+                            Percentage = 0m,
+                            PersonalPoints = 0,
+                            ResidualBased = false,
+                            ResidualOverCommissionType = 0,
+                            ResidualPercentage = 0.0,
+                            ReverseId = 0,
+                            SponsoredMembers = 0,
+                            TeamPoints = 0,
+                            TriggerOrder = 0
+                        },
+                        new
+                        {
+                            Id = 119,
+                            Amount = 0m,
+                            CommissionCategoryId = 10,
+                            CreatedBy = "seed",
+                            CreationDate = new DateTime(2026, 3, 16, 0, 0, 0, 0, DateTimeKind.Utc),
+                            Cummulative = false,
+                            CurrentRank = 0,
+                            DaysAfterJoining = 0,
+                            Description = "One-time bonus when Royal (rank 15) is achieved: qualified the consecutive days of its qualification period. Amount from RankRequirement.RankBonus.",
+                            EnrollmentTeam = 0,
+                            ExternalMembers = 0,
+                            IsActive = true,
+                            IsEnrollmentBased = false,
+                            IsPaidOnRenewal = false,
+                            IsPaidOnSignup = false,
+                            IsRealTime = false,
+                            IsSponsorBonus = false,
+                            LevelNo = 0,
+                            LifeTimeRank = 15,
+                            MaxEnrollmentTeamPointsPerBranch = 0.5,
+                            MaxTeamPointsPerBranch = 0.5,
+                            MembersRebill = 0,
+                            Name = "Rank Achievement Bonus – Royal",
+                            NewMembers = 0,
+                            PaymentDelayDays = 0,
+                            Percentage = 0m,
+                            PersonalPoints = 0,
+                            ResidualBased = false,
+                            ResidualOverCommissionType = 0,
+                            ResidualPercentage = 0.0,
+                            ReverseId = 0,
+                            SponsoredMembers = 0,
+                            TeamPoints = 0,
+                            TriggerOrder = 0
+                        },
+                        new
+                        {
+                            Id = 120,
+                            Amount = 0m,
+                            CommissionCategoryId = 10,
+                            CreatedBy = "seed",
+                            CreationDate = new DateTime(2026, 3, 16, 0, 0, 0, 0, DateTimeKind.Utc),
+                            Cummulative = false,
+                            CurrentRank = 0,
+                            DaysAfterJoining = 0,
+                            Description = "One-time bonus when Double Royal (rank 16) is achieved: qualified the consecutive days of its qualification period. Amount from RankRequirement.RankBonus.",
+                            EnrollmentTeam = 0,
+                            ExternalMembers = 0,
+                            IsActive = true,
+                            IsEnrollmentBased = false,
+                            IsPaidOnRenewal = false,
+                            IsPaidOnSignup = false,
+                            IsRealTime = false,
+                            IsSponsorBonus = false,
+                            LevelNo = 0,
+                            LifeTimeRank = 16,
+                            MaxEnrollmentTeamPointsPerBranch = 0.5,
+                            MaxTeamPointsPerBranch = 0.5,
+                            MembersRebill = 0,
+                            Name = "Rank Achievement Bonus – Double Royal",
+                            NewMembers = 0,
+                            PaymentDelayDays = 0,
+                            Percentage = 0m,
+                            PersonalPoints = 0,
+                            ResidualBased = false,
+                            ResidualOverCommissionType = 0,
+                            ResidualPercentage = 0.0,
+                            ReverseId = 0,
+                            SponsoredMembers = 0,
+                            TeamPoints = 0,
+                            TriggerOrder = 0
+                        },
+                        new
+                        {
+                            Id = 121,
+                            Amount = 0m,
+                            CommissionCategoryId = 10,
+                            CreatedBy = "seed",
+                            CreationDate = new DateTime(2026, 3, 16, 0, 0, 0, 0, DateTimeKind.Utc),
+                            Cummulative = false,
+                            CurrentRank = 0,
+                            DaysAfterJoining = 0,
+                            Description = "One-time bonus when Triple Royal (rank 17) is achieved: qualified the consecutive days of its qualification period. Amount from RankRequirement.RankBonus.",
+                            EnrollmentTeam = 0,
+                            ExternalMembers = 0,
+                            IsActive = true,
+                            IsEnrollmentBased = false,
+                            IsPaidOnRenewal = false,
+                            IsPaidOnSignup = false,
+                            IsRealTime = false,
+                            IsSponsorBonus = false,
+                            LevelNo = 0,
+                            LifeTimeRank = 17,
+                            MaxEnrollmentTeamPointsPerBranch = 0.5,
+                            MaxTeamPointsPerBranch = 0.5,
+                            MembersRebill = 0,
+                            Name = "Rank Achievement Bonus – Triple Royal",
+                            NewMembers = 0,
+                            PaymentDelayDays = 0,
+                            Percentage = 0m,
+                            PersonalPoints = 0,
+                            ResidualBased = false,
+                            ResidualOverCommissionType = 0,
+                            ResidualPercentage = 0.0,
+                            ReverseId = 0,
+                            SponsoredMembers = 0,
+                            TeamPoints = 0,
+                            TriggerOrder = 0
+                        },
+                        new
+                        {
+                            Id = 122,
+                            Amount = 0m,
+                            CommissionCategoryId = 10,
+                            CreatedBy = "seed",
+                            CreationDate = new DateTime(2026, 3, 16, 0, 0, 0, 0, DateTimeKind.Utc),
+                            Cummulative = false,
+                            CurrentRank = 0,
+                            DaysAfterJoining = 0,
+                            Description = "One-time bonus when Blue Royal (rank 18) is achieved: qualified the consecutive days of its qualification period. Amount from RankRequirement.RankBonus.",
+                            EnrollmentTeam = 0,
+                            ExternalMembers = 0,
+                            IsActive = true,
+                            IsEnrollmentBased = false,
+                            IsPaidOnRenewal = false,
+                            IsPaidOnSignup = false,
+                            IsRealTime = false,
+                            IsSponsorBonus = false,
+                            LevelNo = 0,
+                            LifeTimeRank = 18,
+                            MaxEnrollmentTeamPointsPerBranch = 0.5,
+                            MaxTeamPointsPerBranch = 0.5,
+                            MembersRebill = 0,
+                            Name = "Rank Achievement Bonus – Blue Royal",
+                            NewMembers = 0,
+                            PaymentDelayDays = 0,
+                            Percentage = 0m,
+                            PersonalPoints = 0,
+                            ResidualBased = false,
+                            ResidualOverCommissionType = 0,
+                            ResidualPercentage = 0.0,
+                            ReverseId = 0,
+                            SponsoredMembers = 0,
+                            TeamPoints = 0,
+                            TriggerOrder = 0
+                        },
+                        new
+                        {
+                            Id = 123,
+                            Amount = 0m,
+                            CommissionCategoryId = 10,
+                            CreatedBy = "seed",
+                            CreationDate = new DateTime(2026, 3, 16, 0, 0, 0, 0, DateTimeKind.Utc),
+                            Cummulative = false,
+                            CurrentRank = 0,
+                            DaysAfterJoining = 0,
+                            Description = "One-time bonus when Black Royal (rank 19) is achieved: qualified the consecutive days of its qualification period. Amount from RankRequirement.RankBonus.",
+                            EnrollmentTeam = 0,
+                            ExternalMembers = 0,
+                            IsActive = true,
+                            IsEnrollmentBased = false,
+                            IsPaidOnRenewal = false,
+                            IsPaidOnSignup = false,
+                            IsRealTime = false,
+                            IsSponsorBonus = false,
+                            LevelNo = 0,
+                            LifeTimeRank = 19,
+                            MaxEnrollmentTeamPointsPerBranch = 0.5,
+                            MaxTeamPointsPerBranch = 0.5,
+                            MembersRebill = 0,
+                            Name = "Rank Achievement Bonus – Black Royal",
                             NewMembers = 0,
                             PaymentDelayDays = 0,
                             Percentage = 0m,
@@ -10138,6 +10859,44 @@ namespace MLMConquerorGlobalEdition.Repository.Migrations
                         });
                 });
 
+            modelBuilder.Entity("MLMConquerorGlobalEdition.Domain.Entities.Rank.MemberRankAchievementState", b =>
+                {
+                    b.Property<long>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("bigint");
+
+                    SqlServerPropertyBuilderExtensions.UseIdentityColumn(b.Property<long>("Id"));
+
+                    b.Property<string>("CreatedBy")
+                        .IsRequired()
+                        .HasMaxLength(100)
+                        .HasColumnType("nvarchar(100)");
+
+                    b.Property<DateTime>("CreationDate")
+                        .HasColumnType("datetime2");
+
+                    b.Property<int>("HighestAwardedSortOrder")
+                        .HasColumnType("int");
+
+                    b.Property<bool>("IsBaseline")
+                        .HasColumnType("bit");
+
+                    b.Property<DateTime>("LastUpdateDate")
+                        .HasColumnType("datetime2");
+
+                    b.Property<string>("MemberId")
+                        .IsRequired()
+                        .HasMaxLength(450)
+                        .HasColumnType("nvarchar(450)");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("MemberId")
+                        .IsUnique();
+
+                    b.ToTable("MemberRankAchievementStates");
+                });
+
             modelBuilder.Entity("MLMConquerorGlobalEdition.Domain.Entities.Rank.MemberRankHistory", b =>
                 {
                     b.Property<string>("Id")
@@ -10195,6 +10954,44 @@ namespace MLMConquerorGlobalEdition.Repository.Migrations
                     SqlServerIndexBuilderExtensions.IncludeProperties(b.HasIndex("MemberId", "AchievedAt"), new[] { "RankDefinitionId" });
 
                     b.ToTable("MemberRankHistories");
+                });
+
+            modelBuilder.Entity("MLMConquerorGlobalEdition.Domain.Entities.Rank.MemberRankStreak", b =>
+                {
+                    b.Property<long>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("bigint");
+
+                    SqlServerPropertyBuilderExtensions.UseIdentityColumn(b.Property<long>("Id"));
+
+                    b.Property<string>("CreatedBy")
+                        .IsRequired()
+                        .HasMaxLength(100)
+                        .HasColumnType("nvarchar(100)");
+
+                    b.Property<DateTime>("CreationDate")
+                        .HasColumnType("datetime2");
+
+                    b.Property<DateTime>("LastQualifiedDate")
+                        .HasColumnType("datetime2");
+
+                    b.Property<string>("MemberId")
+                        .IsRequired()
+                        .HasMaxLength(450)
+                        .HasColumnType("nvarchar(450)");
+
+                    b.Property<int>("RankDefinitionId")
+                        .HasColumnType("int");
+
+                    b.Property<DateTime>("StreakStart")
+                        .HasColumnType("datetime2");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("MemberId", "RankDefinitionId")
+                        .IsUnique();
+
+                    b.ToTable("MemberRankStreaks");
                 });
 
             modelBuilder.Entity("MLMConquerorGlobalEdition.Domain.Entities.Rank.RankDefinition", b =>
@@ -10710,7 +11507,7 @@ namespace MLMConquerorGlobalEdition.Repository.Migrations
                             EnrollmentTeam = 350,
                             ExternalMembers = 0,
                             LevelNo = 5,
-                            LifetimeHoldingDuration = 0,
+                            LifetimeHoldingDuration = 7,
                             MaxEnrollmentTeamPointsPerBranch = 0.5,
                             MaxTeamPointsPerBranch = 0.5,
                             MonthlyBonus = 0m,
@@ -10735,7 +11532,7 @@ namespace MLMConquerorGlobalEdition.Repository.Migrations
                             EnrollmentTeam = 750,
                             ExternalMembers = 0,
                             LevelNo = 6,
-                            LifetimeHoldingDuration = 0,
+                            LifetimeHoldingDuration = 14,
                             MaxEnrollmentTeamPointsPerBranch = 0.5,
                             MaxTeamPointsPerBranch = 0.5,
                             MonthlyBonus = 0m,
@@ -10760,7 +11557,7 @@ namespace MLMConquerorGlobalEdition.Repository.Migrations
                             EnrollmentTeam = 1500,
                             ExternalMembers = 0,
                             LevelNo = 7,
-                            LifetimeHoldingDuration = 0,
+                            LifetimeHoldingDuration = 14,
                             MaxEnrollmentTeamPointsPerBranch = 0.5,
                             MaxTeamPointsPerBranch = 0.5,
                             MonthlyBonus = 0m,
@@ -10785,7 +11582,7 @@ namespace MLMConquerorGlobalEdition.Repository.Migrations
                             EnrollmentTeam = 3000,
                             ExternalMembers = 0,
                             LevelNo = 8,
-                            LifetimeHoldingDuration = 0,
+                            LifetimeHoldingDuration = 14,
                             MaxEnrollmentTeamPointsPerBranch = 0.5,
                             MaxTeamPointsPerBranch = 0.5,
                             MonthlyBonus = 0m,
@@ -10810,7 +11607,7 @@ namespace MLMConquerorGlobalEdition.Repository.Migrations
                             EnrollmentTeam = 5000,
                             ExternalMembers = 0,
                             LevelNo = 9,
-                            LifetimeHoldingDuration = 0,
+                            LifetimeHoldingDuration = 14,
                             MaxEnrollmentTeamPointsPerBranch = 0.5,
                             MaxTeamPointsPerBranch = 0.5,
                             MonthlyBonus = 0m,
@@ -10835,7 +11632,7 @@ namespace MLMConquerorGlobalEdition.Repository.Migrations
                             EnrollmentTeam = 7500,
                             ExternalMembers = 0,
                             LevelNo = 10,
-                            LifetimeHoldingDuration = 0,
+                            LifetimeHoldingDuration = 21,
                             MaxEnrollmentTeamPointsPerBranch = 0.5,
                             MaxTeamPointsPerBranch = 0.5,
                             MonthlyBonus = 500m,
@@ -10860,7 +11657,7 @@ namespace MLMConquerorGlobalEdition.Repository.Migrations
                             EnrollmentTeam = 10000,
                             ExternalMembers = 0,
                             LevelNo = 11,
-                            LifetimeHoldingDuration = 0,
+                            LifetimeHoldingDuration = 28,
                             MaxEnrollmentTeamPointsPerBranch = 0.5,
                             MaxTeamPointsPerBranch = 0.5,
                             MonthlyBonus = 750m,
@@ -10885,7 +11682,7 @@ namespace MLMConquerorGlobalEdition.Repository.Migrations
                             EnrollmentTeam = 15000,
                             ExternalMembers = 0,
                             LevelNo = 12,
-                            LifetimeHoldingDuration = 0,
+                            LifetimeHoldingDuration = 35,
                             MaxEnrollmentTeamPointsPerBranch = 0.5,
                             MaxTeamPointsPerBranch = 0.5,
                             MonthlyBonus = 1000m,
@@ -10910,7 +11707,7 @@ namespace MLMConquerorGlobalEdition.Repository.Migrations
                             EnrollmentTeam = 30000,
                             ExternalMembers = 0,
                             LevelNo = 13,
-                            LifetimeHoldingDuration = 0,
+                            LifetimeHoldingDuration = 42,
                             MaxEnrollmentTeamPointsPerBranch = 0.5,
                             MaxTeamPointsPerBranch = 0.5,
                             MonthlyBonus = 1500m,
@@ -10935,7 +11732,7 @@ namespace MLMConquerorGlobalEdition.Repository.Migrations
                             EnrollmentTeam = 60000,
                             ExternalMembers = 0,
                             LevelNo = 14,
-                            LifetimeHoldingDuration = 0,
+                            LifetimeHoldingDuration = 42,
                             MaxEnrollmentTeamPointsPerBranch = 0.5,
                             MaxTeamPointsPerBranch = 0.5,
                             MonthlyBonus = 2500m,
@@ -10960,7 +11757,7 @@ namespace MLMConquerorGlobalEdition.Repository.Migrations
                             EnrollmentTeam = 100000,
                             ExternalMembers = 0,
                             LevelNo = 15,
-                            LifetimeHoldingDuration = 0,
+                            LifetimeHoldingDuration = 56,
                             MaxEnrollmentTeamPointsPerBranch = 0.5,
                             MaxTeamPointsPerBranch = 0.5,
                             MonthlyBonus = 4000m,
@@ -10985,7 +11782,7 @@ namespace MLMConquerorGlobalEdition.Repository.Migrations
                             EnrollmentTeam = 150000,
                             ExternalMembers = 0,
                             LevelNo = 16,
-                            LifetimeHoldingDuration = 0,
+                            LifetimeHoldingDuration = 63,
                             MaxEnrollmentTeamPointsPerBranch = 0.5,
                             MaxTeamPointsPerBranch = 0.5,
                             MonthlyBonus = 5000m,
@@ -11010,7 +11807,7 @@ namespace MLMConquerorGlobalEdition.Repository.Migrations
                             EnrollmentTeam = 200000,
                             ExternalMembers = 0,
                             LevelNo = 17,
-                            LifetimeHoldingDuration = 0,
+                            LifetimeHoldingDuration = 70,
                             MaxEnrollmentTeamPointsPerBranch = 0.5,
                             MaxTeamPointsPerBranch = 0.5,
                             MonthlyBonus = 7500m,
@@ -11035,7 +11832,7 @@ namespace MLMConquerorGlobalEdition.Repository.Migrations
                             EnrollmentTeam = 250000,
                             ExternalMembers = 0,
                             LevelNo = 18,
-                            LifetimeHoldingDuration = 0,
+                            LifetimeHoldingDuration = 84,
                             MaxEnrollmentTeamPointsPerBranch = 0.5,
                             MaxTeamPointsPerBranch = 0.5,
                             MonthlyBonus = 10000m,
@@ -11060,7 +11857,7 @@ namespace MLMConquerorGlobalEdition.Repository.Migrations
                             EnrollmentTeam = 350000,
                             ExternalMembers = 0,
                             LevelNo = 19,
-                            LifetimeHoldingDuration = 0,
+                            LifetimeHoldingDuration = 84,
                             MaxEnrollmentTeamPointsPerBranch = 0.5,
                             MaxTeamPointsPerBranch = 0.5,
                             MonthlyBonus = 15000m,

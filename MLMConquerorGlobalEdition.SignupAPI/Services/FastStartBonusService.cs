@@ -4,6 +4,7 @@ using MLMConquerorGlobalEdition.Domain.Entities.Membership;
 using MLMConquerorGlobalEdition.Domain.Enums;
 using MLMConquerorGlobalEdition.Repository.Context;
 using MLMConquerorGlobalEdition.Repository.Queries;
+using MLMConquerorGlobalEdition.Repository.Services.Commissions;
 
 namespace MLMConquerorGlobalEdition.SignupAPI.Services;
 
@@ -126,7 +127,7 @@ public class FastStartBonusService : IFastStartBonusService
                              && EligibleLevelIds.Contains(s.MembershipLevelId)),
                 m => m.MemberId,
                 s => s.MemberId,
-                (m, _) => new { m.MemberId, m.FirstName, m.LastName })
+                (m, _) => new { m.MemberId, m.FirstName, m.LastName, m.EnrollDate })
             .FirstOrDefaultAsync(ct);
 
         // The new member is the +1; FSB fires exactly when the 2nd qualifies
@@ -165,6 +166,13 @@ public class FastStartBonusService : IFastStartBonusService
             CreationDate        = now,
             LastUpdateDate      = now
         }, ct);
+
+        // La otra mitad queda retenida hasta la recompra del mes siguiente de cada uno de los dos
+        // miembros, con 14 dias de gracia (plan p. 4).
+        await _db.CommissionEarnings.AddRangeAsync(RebillHolds.Hold(
+            sponsorMemberId, commType.Id, (commType.ActiveAmount ?? 0m) - amount,
+            [(firstSponsor.MemberId, firstSponsor.EnrollDate), (newMemberId, now)],
+            now, now.Date, createdBy, orderId), ct);
 
         // 8. Advance the next window's dates from the moment FSB fires (dynamic start)
         if (activeWindow == 1)
