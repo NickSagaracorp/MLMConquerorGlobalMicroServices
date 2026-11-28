@@ -1,4 +1,4 @@
-using MLMConquerorGlobalEdition.Domain.Entities.Member;
+﻿using MLMConquerorGlobalEdition.Domain.Entities.Member;
 using MLMConquerorGlobalEdition.Domain.Entities.Membership;
 using MLMConquerorGlobalEdition.Domain.Entities.Orders;
 using MLMConquerorGlobalEdition.Domain.Entities.Tree;
@@ -65,14 +65,20 @@ public class CargaDeCalificacionEnBloqueTests
         return db;
     }
 
-    private static RankQualificationService Servicio(AppDbContext db) =>
-        new(db, new EnrollmentTeamPointsService(db), new PersonalCustomerPointsService(db));
+    /// <summary>Umbral 1: la carga lee las tablas completas; el default va por trozos.</summary>
+    private static RankQualificationService Servicio(AppDbContext db, bool completa = false) =>
+        new(db, new EnrollmentTeamPointsService(db), new PersonalCustomerPointsService(db))
+        {
+            FullScanThreshold = completa ? 1 : int.MaxValue,
+        };
 
-    [Fact]
-    public async Task La_carga_en_bloque_da_la_misma_foto_que_la_de_cada_miembro()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task La_carga_en_bloque_da_la_misma_foto_que_la_de_cada_miembro(bool completa)
     {
         await using var db = await EscenarioAsync();
-        var servicio = Servicio(db);
+        var servicio = Servicio(db, completa);
         var ids = new[] { "A", "B", "C", "F", "Z" };
 
         var enBloque = await servicio.GetQualificationInputsForManyAsync(ids);
@@ -85,11 +91,13 @@ public class CargaDeCalificacionEnBloqueTests
         }
     }
 
-    [Fact]
-    public async Task La_foto_de_A_cuenta_lo_que_dice_el_plan()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task La_foto_de_A_cuenta_lo_que_dice_el_plan(bool completa)
     {
         await using var db = await EscenarioAsync();
-        var foto = (await Servicio(db).GetQualificationInputsForManyAsync(["A"]))["A"];
+        var foto = (await Servicio(db, completa).GetQualificationInputsForManyAsync(["A"]))["A"];
 
         // PCP: su Elite (6) + B Elite (6) + C VIP (1) + E Elite (6); D esta cancelado y no suma.
         foto.PersonalCustomerPoints.Should().Be(19);
@@ -102,13 +110,15 @@ public class CargaDeCalificacionEnBloqueTests
             .Should().BeEquivalentTo(new[] { ("B", 12), ("C", 0) });
     }
 
-    [Fact]
-    public async Task Pedir_muchos_en_varios_trozos_no_pierde_a_nadie()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Pedir_muchos_no_pierde_a_nadie(bool completa)
     {
         await using var db = await EscenarioAsync();
         var ids = Enumerable.Range(0, 4_500).Select(i => $"X{i}").Append("A").ToList();
 
-        var enBloque = await Servicio(db).GetQualificationInputsForManyAsync(ids);
+        var enBloque = await Servicio(db, completa).GetQualificationInputsForManyAsync(ids);
 
         enBloque.Should().HaveCount(4_501);
         enBloque["X4499"].PersonalCustomerPoints.Should().Be(0);

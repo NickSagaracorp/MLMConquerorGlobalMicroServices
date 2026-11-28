@@ -71,6 +71,11 @@ public sealed class RankQualificationService : IRankQualificationService
 
         var (minSponsored, minPpWith, minPpWithout) = await ReadGateConfigAsync(ct);
 
+        // Para casi toda la red (el residual diario) los IN por trozos son lentos: 1,88 ms por miembro
+        // con el millon. Ahi conviene leer cada tabla una vez de corrido y filtrar en memoria.
+        if (ids.Count >= FullScanThreshold)
+            return await LoadAllAsync(ids, minSponsored, minPpWith, minPpWithout, ct);
+
         foreach (var chunk in ids.Chunk(BulkChunkSize))
         {
             // Patrocinados directos: cuenta (puerta), externos (eje ExternalMembers) y los ids para la PCP.
@@ -159,6 +164,123 @@ public sealed class RankQualificationService : IRankQualificationService
             }
         }
 
+        return result;
+    }
+
+    /// <summary>
+    /// Desde cuantos miembros la carga en bloque lee las tablas completas en lugar de ir por trozos.
+    /// Publico para que las pruebas recorran los dos caminos.
+    /// </summary>
+    public int FullScanThreshold { get; init; } = 20_000;
+
+    /// <summary>
+    /// La misma foto que la carga por trozos, leyendo cada tabla una sola vez en streaming. Pensado para
+    /// los jobs que evaluan casi a todos: el costo es lineal en el tamano de la red, no en viajes a la base.
+    /// </summary>
+    private async Task<IReadOnlyDictionary<string, RankQualificationInputs>> LoadAllAsync(
+        List<string> ids, int minSponsored, int minPpWith, int minPpWithout, CancellationToken ct)
+    {
+        var wanted = new HashSet<string>(ids, StringComparer.Ordinal);
+
+        // Puntos de calificacion de cada pedido (suma de QualificationPoins de sus productos).
+        var orderPoints = new Dictionary<string, int>(StringComparer.Ordinal);
+        await foreach (var row in (
+                from od in _db.OrderDetails.AsNoTracking()
+                join p in _db.Products.AsNoTracking() on od.ProductId equals p.Id
+                group p.QualificationPoins by od.OrderId into g
+                select new { OrderId = g.Key, Points = g.Sum() }).AsAsyncEnumerable().WithCancellation(ct))
+            orderPoints[row.OrderId] = row.Points;
+
+        // Pedidos de las membresias activas de cada miembro (casi siempre uno).
+        var activeOrders = new Dictionary<string, List<string>>(StringComparer.Ordinal);
+        await foreach (var sub in _db.MembershipSubscriptions.AsNoTracking()
+                .Where(s => s.SubscriptionStatus == MembershipStatus.Active && s.LastOrderId != null)
+                .Select(s => new { s.MemberId, OrderId = s.LastOrderId! })
+                .AsAsyncEnumerable().WithCancellation(ct))
+        {
+            if (!activeOrders.TryGetValue(sub.MemberId, out var list)) activeOrders[sub.MemberId] = list = new List<string>(1);
+            list.Add(sub.OrderId);
+        }
+
+        // Patrocinados directos de los pedidos: cuenta, externos y los pedidos que entran a la PCP
+        // (pedidos distintos, como PersonalCustomerPointsService).
+        var sponsoredCount = new Dictionary<string, int>(StringComparer.Ordinal);
+        var externalCount = new Dictionary<string, int>(StringComparer.Ordinal);
+        var pcpOrders = new Dictionary<string, HashSet<string>>(StringComparer.Ordinal);
+        HashSet<string> OrdersOf(string memberId)
+        {
+            if (!pcpOrders.TryGetValue(memberId, out var set)) pcpOrders[memberId] = set = new HashSet<string>(StringComparer.Ordinal);
+            return set;
+        }
+        foreach (var id in ids)
+            if (activeOrders.TryGetValue(id, out var own)) OrdersOf(id).UnionWith(own);
+        await foreach (var m in _db.MemberProfiles.AsNoTracking()
+                .Where(m => m.SponsorMemberId != null)
+                .Select(m => new { Sponsor = m.SponsorMemberId!, m.MemberId, m.MemberType })
+                .AsAsyncEnumerable().WithCancellation(ct))
+        {
+            if (!wanted.Contains(m.Sponsor)) continue;
+            sponsoredCount[m.Sponsor] = sponsoredCount.GetValueOrDefault(m.Sponsor) + 1;
+            if (m.MemberType == MemberType.ExternalMember)
+                externalCount[m.Sponsor] = externalCount.GetValueOrDefault(m.Sponsor) + 1;
+            if (activeOrders.TryGetValue(m.MemberId, out var theirs)) OrdersOf(m.Sponsor).UnionWith(theirs);
+        }
+        activeOrders.Clear();
+
+        var duals = new Dictionary<string, (int Left, int Right)>(StringComparer.Ordinal);
+        await foreach (var d in _db.DualTeamTree.AsNoTracking()
+                .Select(d => new { d.MemberId, d.LeftLegPoints, d.RightLegPoints })
+                .AsAsyncEnumerable().WithCancellation(ct))
+            if (wanted.Contains(d.MemberId)) duals.TryAdd(d.MemberId, ((int)d.LeftLegPoints, (int)d.RightLegPoints));
+
+        // Estadisticas de todos: los hijos de una rama pueden ser cualquier miembro.
+        var stats = new Dictionary<string, (int EnrollmentPoints, int PersonalPoints)>(StringComparer.Ordinal);
+        await foreach (var st in _db.MemberStatistics.AsNoTracking()
+                .Select(s => new { s.MemberId, s.EnrollmentPoints, s.PersonalPoints })
+                .AsAsyncEnumerable().WithCancellation(ct))
+            stats.TryAdd(st.MemberId, (st.EnrollmentPoints, st.PersonalPoints));
+
+        var branches = new Dictionary<string, List<EnrollmentBranchPoints>>(StringComparer.Ordinal);
+        await foreach (var g in _db.GenealogyTree.AsNoTracking()
+                .Where(g => g.ParentMemberId != null)
+                .Select(g => new { Parent = g.ParentMemberId!, g.MemberId })
+                .AsAsyncEnumerable().WithCancellation(ct))
+        {
+            if (!wanted.Contains(g.Parent)) continue;
+            if (!branches.TryGetValue(g.Parent, out var list)) branches[g.Parent] = list = new List<EnrollmentBranchPoints>();
+            list.Add(new EnrollmentBranchPoints(g.MemberId, stats.TryGetValue(g.MemberId, out var cs) ? cs.EnrollmentPoints : 0));
+        }
+
+        var sales = new Dictionary<string, decimal>(StringComparer.Ordinal);
+        await foreach (var o in _db.Orders.AsNoTracking()
+                .Where(o => o.Status == OrderStatus.Completed)
+                .GroupBy(o => o.MemberId)
+                .Select(g => new { MemberId = g.Key, Total = g.Sum(o => o.TotalAmount) })
+                .AsAsyncEnumerable().WithCancellation(ct))
+            if (wanted.Contains(o.MemberId)) sales[o.MemberId] = o.Total;
+
+        var result = new Dictionary<string, RankQualificationInputs>(ids.Count, StringComparer.Ordinal);
+        foreach (var memberId in ids)
+        {
+            var pcp = pcpOrders.TryGetValue(memberId, out var orders) ? orders.Sum(o => orderPoints.GetValueOrDefault(o)) : 0;
+            var count = sponsoredCount.GetValueOrDefault(memberId);
+            var meetsGate = (count >= minSponsored && pcp >= minPpWith) || pcp >= minPpWithout;
+            duals.TryGetValue(memberId, out var dual);
+
+            result[memberId] = new RankQualificationInputs(
+                meetsGate,
+                pcp,
+                count,
+                minSponsored,
+                minPpWith,
+                minPpWithout,
+                dual.Left,
+                dual.Right,
+                branches.TryGetValue(memberId, out var b) ? b : new List<EnrollmentBranchPoints>(),
+                stats.TryGetValue(memberId, out var ms) ? ms.PersonalPoints : 0,
+                externalCount.GetValueOrDefault(memberId),
+                sales.GetValueOrDefault(memberId));
+        }
         return result;
     }
 
