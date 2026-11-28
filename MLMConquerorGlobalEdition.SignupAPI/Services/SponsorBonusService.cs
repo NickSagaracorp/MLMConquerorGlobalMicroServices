@@ -59,6 +59,15 @@ public class SponsorBonusService : ISponsorBonusService
             .OrderByDescending(t => t.LifeTimeRank)
             .ToListAsync(ct);
 
+        // Lo ya pagado por este pedido, en una sola lectura (antes una consulta por upline y categoria).
+        var sponsorTypeIds = allTypes.Select(t => t.Id).ToList();
+        var existing = (await _db.CommissionEarnings.AsNoTracking()
+                .Where(e => e.SourceOrderId == orderId && sponsorTypeIds.Contains(e.CommissionTypeId))
+                .Select(e => new { e.CommissionTypeId, e.BeneficiaryMemberId })
+                .ToListAsync(ct))
+            .Select(e => (e.CommissionTypeId, e.BeneficiaryMemberId))
+            .ToHashSet();
+
         bool promoForSponsorBonus  = promoRule is { TriggerSponsorBonus: true };
         bool promoForBuilderBonus  = promoRule is { TriggerBuilderBonus: true };
         bool promoForBuilderTurbo  = promoRule is { TriggerBuilderBonusTurbo: true };
@@ -74,11 +83,7 @@ public class SponsorBonusService : ISponsorBonusService
                 ?? Math.Round(orderTotal * memberBonus.Percentage / 100m, 2);
             if (mbAmount <= 0) continue;
 
-            var exists = await _db.CommissionEarnings.AnyAsync(
-                e => e.SourceOrderId       == orderId
-                  && e.CommissionTypeId    == memberBonus.Id
-                  && e.BeneficiaryMemberId == sponsorMemberId, ct);
-            if (!exists)
+            if (!existing.Contains((memberBonus.Id, sponsorMemberId)))
                 await _db.CommissionEarnings.AddAsync(
                     MakeEarning(sponsorMemberId, newMemberId, orderId, memberBonus,
                                 mbAmount, now, orderNo, memberFullName, createdBy), ct);
@@ -132,11 +137,7 @@ public class SponsorBonusService : ISponsorBonusService
 
                     // If an earning already exists for this member+order+type, advance
                     // the tracker so higher uplines are computed correctly, then skip.
-                    var alreadyExists = await _db.CommissionEarnings.AnyAsync(
-                        e => e.SourceOrderId      == orderId
-                          && e.CommissionTypeId   == bestType.Id
-                          && e.BeneficiaryMemberId == memberId, ct);
-                    if (alreadyExists)
+                    if (existing.Contains((bestType.Id, memberId)))
                     {
                         maxTierPaid[dictKey] = tierAmount;
                         continue;
