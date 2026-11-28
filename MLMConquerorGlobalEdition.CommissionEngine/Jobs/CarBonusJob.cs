@@ -1,6 +1,7 @@
 using Hangfire;
 using MediatR;
 using MLMConquerorGlobalEdition.CommissionEngine.Features.CalculateCarBonus;
+using MLMConquerorGlobalEdition.CommissionEngine.Services;
 
 namespace MLMConquerorGlobalEdition.CommissionEngine.Jobs;
 
@@ -13,19 +14,21 @@ public class CarBonusJob
 {
     private readonly IMediator           _mediator;
     private readonly ILogger<CarBonusJob> _logger;
+    private readonly IDateTimeProvider _dateTime;
 
-    public CarBonusJob(IMediator mediator, ILogger<CarBonusJob> logger)
+    public CarBonusJob(IMediator mediator, ILogger<CarBonusJob> logger, IDateTimeProvider dateTime)
     {
         _mediator = mediator;
         _logger   = logger;
+        _dateTime = dateTime;
     }
 
     public async Task ExecuteAsync(CancellationToken ct = default)
     {
-        _logger.LogInformation("CarBonusJob started at {Time}", DateTime.UtcNow);
+        _logger.LogInformation("CarBonusJob started at {Time}", DateTime.Now);
 
         // Calculate for the month that just ended
-        var priorMonth = DateTime.UtcNow.AddMonths(-1);
+        var priorMonth = _dateTime.Now.AddMonths(-1); // hora del servidor, como el calculo
         var result = await _mediator.Send(new CalculateCarBonusCommand(priorMonth), ct);
 
         if (result.IsSuccess)
@@ -41,6 +44,6 @@ public class CarBonusJob
                 result.ErrorCode,
                 result.Error);
 
-        _logger.LogInformation("CarBonusJob completed at {Time}", DateTime.UtcNow);
+        _logger.LogInformation("CarBonusJob completed at {Time}", DateTime.Now);
     }
 }

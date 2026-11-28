@@ -1,6 +1,7 @@
 using Hangfire;
 using MediatR;
 using MLMConquerorGlobalEdition.CommissionEngine.Features.CalculateBoostBonus;
+using MLMConquerorGlobalEdition.CommissionEngine.Services;
 
 namespace MLMConquerorGlobalEdition.CommissionEngine.Jobs;
 
@@ -12,23 +13,29 @@ public class BoostBonusJob
 {
     private readonly IMediator _mediator;
     private readonly ILogger<BoostBonusJob> _logger;
+    private readonly IDateTimeProvider _dateTime;
 
-    public BoostBonusJob(IMediator mediator, ILogger<BoostBonusJob> logger)
+    public BoostBonusJob(IMediator mediator, ILogger<BoostBonusJob> logger, IDateTimeProvider dateTime)
     {
         _mediator = mediator;
         _logger = logger;
+        _dateTime = dateTime;
     }
 
     public async Task ExecuteAsync(CancellationToken ct = default)
     {
         _logger.LogInformation("BoostBonusJob started at {Time}", DateTime.Now);
 
-        var result = await _mediator.Send(new CalculateBoostBonusCommand(), ct);
+        // La ultima semana completa (lunes a domingo). Antes calculaba la semana en curso el domingo a las
+        // 3 AM: las altas del resto del domingo no contaban y la semana ya quedaba como calculada.
+        var hoy = _dateTime.Now.Date;
+        var lunesDeEstaSemana = hoy.AddDays(-(((int)hoy.DayOfWeek + 6) % 7));
+        var result = await _mediator.Send(new CalculateBoostBonusCommand(lunesDeEstaSemana.AddDays(-7)), ct);
         if (result.IsSuccess)
             _logger.LogInformation("BoostBonus: {Count} records, ${Total:F2}",
                 result.Value!.RecordsCreated, result.Value.TotalAmountCalculated);
         else
-            _logger.LogError("BoostBonus failed: {Error}", result.Error);
+            if (result.ErrorCode != "ALREADY_CALCULATED") _logger.LogError("BoostBonus failed: {Error}", result.Error);
 
         _logger.LogInformation("BoostBonusJob completed at {Time}", DateTime.Now);
     }

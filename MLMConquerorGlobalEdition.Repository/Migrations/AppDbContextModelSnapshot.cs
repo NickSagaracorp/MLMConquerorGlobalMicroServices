@@ -1687,6 +1687,45 @@ namespace MLMConquerorGlobalEdition.Repository.Migrations
                     b.ToTable("CommissionOperationType");
                 });
 
+            modelBuilder.Entity("MLMConquerorGlobalEdition.Domain.Entities.Commission.CommissionPeriodRun", b =>
+                {
+                    b.Property<long>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("bigint");
+
+                    SqlServerPropertyBuilderExtensions.UseIdentityColumn(b.Property<long>("Id"));
+
+                    b.Property<string>("Bonus")
+                        .IsRequired()
+                        .HasMaxLength(20)
+                        .HasColumnType("nvarchar(20)");
+
+                    b.Property<string>("CreatedBy")
+                        .IsRequired()
+                        .HasMaxLength(100)
+                        .HasColumnType("nvarchar(100)");
+
+                    b.Property<DateTime>("CreationDate")
+                        .HasColumnType("datetime2");
+
+                    b.Property<DateTime>("PeriodStart")
+                        .HasColumnType("datetime2");
+
+                    b.Property<int>("RecordsCreated")
+                        .HasColumnType("int");
+
+                    b.Property<decimal>("TotalAmount")
+                        .HasPrecision(18, 4)
+                        .HasColumnType("decimal(18,4)");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("Bonus", "PeriodStart")
+                        .IsUnique();
+
+                    b.ToTable("CommissionPeriodRuns");
+                });
+
             modelBuilder.Entity("MLMConquerorGlobalEdition.Domain.Entities.Commission.CommissionTriggerQueue", b =>
                 {
                     b.Property<long>("Id")

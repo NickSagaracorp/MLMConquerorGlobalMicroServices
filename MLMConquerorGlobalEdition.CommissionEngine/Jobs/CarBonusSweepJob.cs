@@ -15,6 +15,7 @@ namespace MLMConquerorGlobalEdition.CommissionEngine.Jobs;
 /// when a month was already processed, so re-triggering is always safe.
 /// </summary>
 [Queue("commissions")]
+[DisableConcurrentExecution(timeoutInSeconds: 3600)] // si una corrida tarda, la siguiente no se le encima
 public class CarBonusSweepJob
 {
     private const int LookbackMonths = 3;

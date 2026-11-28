@@ -58,6 +58,11 @@ public class CalculateCarBonusHandler : IRequestHandler<CalculateCarBonusCommand
                         && e.PeriodDate.Value >= periodDate
                         && e.PeriodDate.Value < monthEnd, ct);
 
+        // Tambien cuenta como calculado un periodo que ya corrio sin pagar a nadie (CommissionPeriodRun):
+        // antes no dejaba rastro y el barrido lo recalculaba completo cada vez.
+        alreadyRan = alreadyRan || await _db.CommissionPeriodRuns
+            .AnyAsync(r => r.Bonus == CommissionPeriodRun.Car && r.PeriodStart == periodDate, ct);
+
         if (alreadyRan)
             return Result<CalculationResultResponse>.Failure(
                 "ALREADY_CALCULATED",
@@ -83,6 +88,8 @@ public class CalculateCarBonusHandler : IRequestHandler<CalculateCarBonusCommand
             .ToList();
 
         if (ambassadors.Count == 0)
+        {
+            await MarcarPeriodoAsync(periodDate, monthEnd, 0, 0m, now, ct);
             return Result<CalculationResultResponse>.Success(new CalculationResultResponse
             {
                 CommissionType        = "CarBonus",
@@ -91,6 +98,7 @@ public class CalculateCarBonusHandler : IRequestHandler<CalculateCarBonusCommand
                 PeriodDate            = periodDate,
                 SkippedReasons        = ["No active Elite/Turbo ambassadors found."]
             });
+        }
 
         // El equipo de cada embajador es el rango de su Node en el árbol de
         // inscripción (nodo vigente de cada miembro, CurrentUnder), no HierarchyPath.Contains en memoria.
@@ -192,11 +200,11 @@ public class CalculateCarBonusHandler : IRequestHandler<CalculateCarBonusCommand
             });
         }
 
+        // La marca va en el mismo guardado que los pagos: o queda todo o nada.
+        await MarcarPeriodoAsync(periodDate, monthEnd, earnings.Count, earnings.Sum(e => e.Amount), now, ct, guardar: false);
         if (earnings.Count > 0)
-        {
             await _db.CommissionEarnings.AddRangeAsync(earnings, ct);
-            await _db.SaveChangesAsync(ct);
-        }
+        await _db.SaveChangesAsync(ct);
 
         return Result<CalculationResultResponse>.Success(new CalculationResultResponse
         {
@@ -206,5 +214,25 @@ public class CalculateCarBonusHandler : IRequestHandler<CalculateCarBonusCommand
             PeriodDate            = periodDate,
             SkippedReasons        = skipped
         });
+    }
+
+    /// <summary>
+    /// Deja la marca de que el periodo ya se calculo, solo si ya termino (un periodo en curso todavia puede
+    /// cambiar). Con <paramref name="guardar"/> en false la deja en el contexto para el guardado de los pagos.
+    /// </summary>
+    private async Task MarcarPeriodoAsync(DateTime inicio, DateTime fin, int registros, decimal total,
+        DateTime now, CancellationToken ct, bool guardar = true)
+    {
+        if (fin > now) return;
+        _db.CommissionPeriodRuns.Add(new CommissionPeriodRun
+        {
+            Bonus          = CommissionPeriodRun.Car,
+            PeriodStart    = inicio,
+            RecordsCreated = registros,
+            TotalAmount    = total,
+            CreatedBy      = _currentUser.UserId ?? "system",
+            CreationDate   = now
+        });
+        if (guardar) await _db.SaveChangesAsync(ct);
     }
 }

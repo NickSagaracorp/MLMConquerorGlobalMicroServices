@@ -16,6 +16,7 @@ namespace MLMConquerorGlobalEdition.CommissionEngine.Jobs;
 /// when a week was already processed, so re-triggering a done week is always safe.
 /// </summary>
 [Queue("commissions")]
+[DisableConcurrentExecution(timeoutInSeconds: 600)] // si una corrida tarda, la siguiente no se le encima
 public class BoostBonusSweepJob
 {
     private const int LookbackWeeks = 4;

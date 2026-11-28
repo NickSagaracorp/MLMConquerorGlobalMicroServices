@@ -56,6 +56,11 @@ public class CalculateBoostBonusHandler
         var alreadyRan = await _db.CommissionEarnings
             .AnyAsync(e => boostTypes.Select(t => t.Id).Contains(e.CommissionTypeId)
                         && e.PeriodDate.HasValue && e.PeriodDate.Value.Date == weekStart, ct);
+        // Tambien cuenta como calculado un periodo que ya corrio sin pagar a nadie (CommissionPeriodRun):
+        // antes no dejaba rastro y el barrido lo recalculaba completo cada vez.
+        alreadyRan = alreadyRan || await _db.CommissionPeriodRuns
+            .AnyAsync(r => r.Bonus == CommissionPeriodRun.Boost && r.PeriodStart == weekStart, ct);
+
         if (alreadyRan)
             return Result<CalculationResultResponse>.Failure(
                 "ALREADY_CALCULATED",
@@ -76,6 +81,8 @@ public class CalculateBoostBonusHandler
         ).Distinct().ToListAsync(ct);
 
         if (eligibleNewMemberIds.Count == 0)
+        {
+            await MarcarPeriodoAsync(weekStart, weekEnd, 0, 0m, now, ct);
             return Result<CalculationResultResponse>.Success(new CalculationResultResponse
             {
                 CommissionType          = "BoostBonus",
@@ -84,6 +91,7 @@ public class CalculateBoostBonusHandler
                 PeriodDate              = weekStart,
                 SkippedReasons          = ["No Elite/Turbo enrollments this week."]
             });
+        }
 
         // Fecha de alta de cada miembro nuevo: de ella sale la fecha limite de su recompra.
         var enrollDates = await _db.MemberProfiles.AsNoTracking()
@@ -254,11 +262,11 @@ public class CalculateBoostBonusHandler
                 now, weekStart, _currentUser.UserId));
         }
 
+        // La marca va en el mismo guardado que los pagos: o queda todo o nada.
+        await MarcarPeriodoAsync(weekStart, weekEnd, earnings.Count, earnings.Sum(e => e.Amount), now, ct, guardar: false);
         if (earnings.Count > 0)
-        {
             await _db.CommissionEarnings.AddRangeAsync(earnings, ct);
-            await _db.SaveChangesAsync(ct);
-        }
+        await _db.SaveChangesAsync(ct);
 
         return Result<CalculationResultResponse>.Success(new CalculationResultResponse
         {
@@ -306,5 +314,24 @@ public class CalculateBoostBonusHandler
             CreationDate        = now,
             LastUpdateDate      = now
         };
-}
 
+    /// <summary>
+    /// Deja la marca de que el periodo ya se calculo, solo si ya termino (un periodo en curso todavia puede
+    /// cambiar). Con <paramref name="guardar"/> en false la deja en el contexto para el guardado de los pagos.
+    /// </summary>
+    private async Task MarcarPeriodoAsync(DateTime inicio, DateTime fin, int registros, decimal total,
+        DateTime now, CancellationToken ct, bool guardar = true)
+    {
+        if (fin > now) return;
+        _db.CommissionPeriodRuns.Add(new CommissionPeriodRun
+        {
+            Bonus          = CommissionPeriodRun.Boost,
+            PeriodStart    = inicio,
+            RecordsCreated = registros,
+            TotalAmount    = total,
+            CreatedBy      = _currentUser.UserId ?? "system",
+            CreationDate   = now
+        });
+        if (guardar) await _db.SaveChangesAsync(ct);
+    }
+}
