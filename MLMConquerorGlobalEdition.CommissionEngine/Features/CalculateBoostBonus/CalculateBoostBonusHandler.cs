@@ -113,14 +113,14 @@ public class CalculateBoostBonusHandler
         //
         // Walk rule per new member (single upward pass, stops when all tiers are filled):
         //
-        //  1. Find the first ancestor with rank >= lowestTier.CurrentRank.
-        //  2. Credit that ancestor for the HIGHEST tier their rank qualifies for.
-        //     A Platinum-rank ancestor goes into the Platinum pool only — never Gold.
-        //  3. If their rank only covers lower tier(s) (e.g., Gold but not Platinum),
-        //     continue walking strictly ABOVE them to fill the remaining higher tier(s).
+        //  1. Find the first ancestor with rank >= the lowest unfilled tier.
+        //  2. Credit that ancestor in EVERY unfilled tier their rank covers: a Platinum (or
+        //     higher) who is the first such ancestor counts the signup for Gold AND Platinum.
+        //  3. If their rank only covers lower tier(s) (Gold but not Platinum), continue walking
+        //     strictly ABOVE them: the first Platinum-or-higher above gets the Platinum credit.
         //
-        // This means a single enrollment can credit at most one person per tier, and
-        // a higher-ranked ambassador is never double-credited for lower tiers.
+        // A signup credits at most one person per tier. Each upline is then paid only the
+        // highest tier they reach in the week (Step 5).
 
         // commTypeId → { uplineId → [(newMemberId, legId)] }
         var tierCreditMaps = boostTypes.ToDictionary(
@@ -171,11 +171,15 @@ public class CalculateBoostBonusHandler
                                 break;
                         }
 
-                        // Credit them for the highest applicable tier only.
-                        var creditedTier = boostTypes[highestTierIdx];
-                        if (!tierCreditMaps[creditedTier.Id].TryGetValue(creditedUpline, out var list))
-                            tierCreditMaps[creditedTier.Id][creditedUpline] = list = [];
-                        list.Add((NewMemberId: newMemberId, LegId: legId));
+                        // Credit them in every unfilled tier their rank covers (Gold and Platinum for a
+                        // Platinum-or-higher first ancestor; only Platinum if a Gold was found below).
+                        for (int t = tierIdx; t <= highestTierIdx; t++)
+                        {
+                            var creditedTier = boostTypes[t];
+                            if (!tierCreditMaps[creditedTier.Id].TryGetValue(creditedUpline, out var list))
+                                tierCreditMaps[creditedTier.Id][creditedUpline] = list = [];
+                            list.Add((NewMemberId: newMemberId, LegId: legId));
+                        }
 
                         // Advance past all credited tiers and continue strictly ABOVE this ancestor.
                         tierIdx     = highestTierIdx + 1;
@@ -193,12 +197,14 @@ public class CalculateBoostBonusHandler
                 skipped.Add($"{newMemberId}: no Gold/Platinum rank upline found in enrollment tree.");
         }
 
-        // ── Step 5: Qualify and create split earnings per tier independently ───
+        // ── Step 5: Qualify each tier and pay only the highest per upline ───────
         //
-        // Gold and Platinum are separate payout pools. An ambassador can earn both
-        // in the same week if they accumulate enough credits in each pool.
+        // Each tier is qualified on its own credits and its own 50% leg cap. If the same
+        // upline reaches more than one tier in the week, only the highest is paid (plan p. 8:
+        // "If both levels are met, you are paid on the higher level").
 
         var earnings = new List<CommissionEarning>();
+        var best = new Dictionary<string, (CommissionType Type, List<string> Counted, decimal Total)>();
 
         foreach (var commType in boostTypes)
         {
@@ -226,18 +232,26 @@ public class CalculateBoostBonusHandler
                     continue;
                 }
 
-                var half      = Math.Round(totalAmount / 2, 2);
-                var remainder = totalAmount - half;
-
-                earnings.Add(MakeEarning(uplineId, commType, half, now, weekStart));
-
-                // La otra mitad, retenida y repartida entre los miembros que contaron: cada parte se libera
-                // con la recompra del mes siguiente de su miembro, con 14 dias de gracia (plan p. 8).
-                earnings.AddRange(RebillHolds.Hold(
-                    uplineId, commType.Id, remainder,
-                    counted.Select(id => (id, enrollDates.TryGetValue(id, out var d) ? d : weekStart)).ToList(),
-                    now, weekStart, _currentUser.UserId));
+                // Tiers go in ascending order: a higher tier reached replaces the lower one.
+                if (best.TryGetValue(uplineId, out var lower))
+                    skipped.Add($"{uplineId}: reached {lower.Type.Name} and {commType.Name}; paid on the higher level.");
+                best[uplineId] = (commType, counted, totalAmount);
             }
+        }
+
+        foreach (var (uplineId, (commType, counted, totalAmount)) in best)
+        {
+            var half      = Math.Round(totalAmount / 2, 2);
+            var remainder = totalAmount - half;
+
+            earnings.Add(MakeEarning(uplineId, commType, half, now, weekStart));
+
+            // La otra mitad, retenida y repartida entre los miembros que contaron en el nivel pagado: cada
+            // parte se libera con la recompra del mes siguiente de su miembro, con 14 dias de gracia (plan p. 8).
+            earnings.AddRange(RebillHolds.Hold(
+                uplineId, commType.Id, remainder,
+                counted.Select(id => (id, enrollDates.TryGetValue(id, out var d) ? d : weekStart)).ToList(),
+                now, weekStart, _currentUser.UserId));
         }
 
         if (earnings.Count > 0)

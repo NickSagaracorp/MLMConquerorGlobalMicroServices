@@ -1,5 +1,6 @@
 ﻿using System.Diagnostics;
 using Microsoft.EntityFrameworkCore;
+using MLMConquerorGlobalEdition.CommissionEngine.Features.CalculateBoostBonus;
 using MLMConquerorGlobalEdition.CommissionEngine.Features.EvaluateRankAchievements;
 using MLMConquerorGlobalEdition.CommissionEngine.Services;
 using MLMConquerorGlobalEdition.Domain.Entities.Commission;
@@ -21,6 +22,7 @@ using MLMConquerorGlobalEdition.Repository.Services.Ranks;
 //     --semilla N    semilla del azar (42)
 //     --rangos N     cierres diarios del Rank Achievement Bonus a emular (0 = no)
 //     --sin-base     sin el punto de partida: muestra lo que pagaria si no se hubiera sembrado
+//     --boost-semanas yyyy-MM-dd,...  corre el Boost real de esas semanas (lunes) y reparte por nivel
 //     --escala       leer la base de escala (solo con la transaccion que se deshace)
 //     --guardar      dejar los cambios (solo en la base local)
 //
@@ -224,6 +226,46 @@ if (o.Rangos > 0)
     }
 }
 
+// ── 6. Boost real por semana: quien cobra cada nivel ───────────────────────────────────────────
+foreach (var semana in o.BoostSemanas)
+{
+    Console.WriteLine();
+    var tipos = await db.CommissionTypes.AsNoTracking()
+        .Where(t => t.IsActive && !t.IsPaidOnSignup && !t.ResidualBased && !t.IsSponsorBonus && t.TriggerOrder > 0)
+        .ToDictionaryAsync(t => t.Id);
+    var previas = await db.CommissionEarnings
+        .Where(e => tipos.Keys.Contains(e.CommissionTypeId) && e.PeriodDate == semana).ToListAsync();
+    if (previas.Count > 0)
+    {
+        Console.WriteLine($"Boost semana {semana:dd-MMM-yyyy}: {previas.Count} registros previos (logica anterior) por {previas.Sum(e => e.Amount):C}; se quitan dentro de la transaccion.");
+        db.CommissionEarnings.RemoveRange(previas);
+        await db.SaveChangesAsync();
+    }
+    var r3 = Stopwatch.StartNew();
+    var boost = await new CalculateBoostBonusHandler(db, new Reloj(semana.AddDays(7).AddHours(1)), new Usuario())
+        .Handle(new CalculateBoostBonusCommand(semana), CancellationToken.None);
+    db.ChangeTracker.Clear();
+    if (!boost.IsSuccess) { Console.WriteLine($"Boost semana {semana:dd-MMM}: {boost.ErrorCode} {boost.Error}"); continue; }
+    var pagos = await db.CommissionEarnings.AsNoTracking()
+        .Where(e => tipos.Keys.Contains(e.CommissionTypeId) && e.PeriodDate == semana).ToListAsync();
+    var rangoDe = await db.MemberRankHistories.AsNoTracking()
+        .Join(db.RankDefinitions.AsNoTracking(), h => h.RankDefinitionId, d => d.Id, (h, d) => new { h.MemberId, d.SortOrder })
+        .GroupBy(x => x.MemberId).Select(g => new { g.Key, R = g.Max(x => x.SortOrder) }).ToDictionaryAsync(x => x.Key, x => x.R);
+    Console.WriteLine($"Boost semana {semana:dd-MMM-yyyy}: {pagos.Sum(e => e.Amount):C} en {r3.Elapsed.TotalSeconds:N1} s.");
+    foreach (var g in pagos.GroupBy(e => e.CommissionTypeId).OrderBy(g => tipos[g.Key].LifeTimeRank))
+    {
+        var quienes = g.Select(e => e.BeneficiaryMemberId).Distinct().ToList();
+        var platinoOMas = quienes.Count(q => rangoDe.GetValueOrDefault(q) >= 3);
+        Console.WriteLine($"  {tipos[g.Key].Name}: {quienes.Count} uplines, {g.Sum(e => e.Amount):C} " +
+                          $"(1a mitad {g.Where(e => e.Status == CommissionEarningStatus.Pending).Sum(e => e.Amount):C}, " +
+                          $"retenido {g.Where(e => e.Status == CommissionEarningStatus.OnHold).Sum(e => e.Amount):C})" +
+                          (tipos[g.Key].LifeTimeRank == 2 ? $" · {platinoOMas} de ellos son Platinum o mas (antes no cobraban Gold)" : ""));
+    }
+    foreach (var motivo in boost.Value!.SkippedReasons.Where(m => m.Contains("paid on the higher level")).Take(3))
+        Console.WriteLine($"  {motivo}");
+    Console.WriteLine($"  Alcanzaron los dos niveles y cobran solo el alto: {boost.Value.SkippedReasons.Count(m => m.Contains("paid on the higher level"))}");
+}
+
 if (o.Guardar) { await tx.CommitAsync(); Console.WriteLine("\nCambios guardados en la base local."); }
 else { await tx.RollbackAsync(); Console.WriteLine("\nTransaccion deshecha: la base quedo como estaba."); }
 return errores.Count == 0 ? 0 : 1;
@@ -235,7 +277,7 @@ static CommissionEarning Primera(string beneficiario, CommissionType tipo, decim
     CreatedBy = Actor, CreationDate = ahora, LastUpdateDate = ahora,
 };
 
-sealed record Opciones(int Fsb, int Boost, double Exito, double Tarde, int Semilla, int Rangos, bool Escala, bool Guardar, bool SinBase)
+sealed record Opciones(int Fsb, int Boost, double Exito, double Tarde, int Semilla, int Rangos, bool Escala, bool Guardar, bool SinBase, DateTime[] BoostSemanas)
 {
     public static Opciones Leer(string[] a)
     {
@@ -244,7 +286,8 @@ sealed record Opciones(int Fsb, int Boost, double Exito, double Tarde, int Semil
         return new(int.Parse(V("--fsb") ?? "300"), int.Parse(V("--boost") ?? "60"),
             double.Parse(V("--exito") ?? "0.75", ci), double.Parse(V("--tarde") ?? "0.10", ci),
             int.Parse(V("--semilla") ?? "42"), int.Parse(V("--rangos") ?? "0"),
-            a.Contains("--escala"), a.Contains("--guardar"), a.Contains("--sin-base"));
+            a.Contains("--escala"), a.Contains("--guardar"), a.Contains("--sin-base"),
+            (V("--boost-semanas") ?? "").Split(',', StringSplitOptions.RemoveEmptyEntries).Select(x => DateTime.Parse(x, ci).Date).ToArray());
     }
 }
 

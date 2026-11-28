@@ -412,15 +412,12 @@ public class CalculateBoostBonusHandlerTests
     // ── Tier selection ────────────────────────────────────────────────────────
 
     [Fact]
-    public async Task Handle_WhenPlatinumAmbIsFirstUpline_EarnsOnlyPlatinumNotGold()
+    public async Task Handle_WhenPlatinumIsFirstUplineAndReaches12_PaysOnlyPlatinum()
     {
         // Gold type (CurrentRank=3, threshold=6, $600)
         // Platinum type (CurrentRank=5, threshold=12, $1,200)
-        // AMB-PLAT rank 5 is the first ancestor for all 12 new members.
-        // Walk finds AMB-PLAT (rank 5 >= 3). Highest qualifying tier = Platinum (rank 5 >= 5).
-        // AMB-PLAT is credited in Platinum only — never in Gold.
-        // Platinum: 12 balanced credits → qualifies → $1,200 (2 earnings).
-        // Gold pool stays empty → $0.
+        // AMB-PLAT rank 5 is the first ancestor for all 12 new members: each signup counts for
+        // Gold AND Platinum. Both levels are met in the week → paid on the higher one only.
         await using var db = InMemoryDbHelper.Create();
         db.CommissionTypes.AddRange(
             BoostType(id: 1, newMembers:  6, amount:   600, currentRankSortOrder: 3),
@@ -709,5 +706,101 @@ public class CalculateBoostBonusHandlerTests
         held.Should().HaveCount(6);
         held.Should().AllSatisfy(e =>
             e.RebillDeadline.Should().Be(enroll[e.SourceMemberId!].Date.AddMonths(1).AddDays(15).AddSeconds(-1)));
+    }
+
+    // ── Plan p. 8: first Gold-or-higher upline counts in every tier its rank covers ──
+
+    private static async Task<Repository.Context.AppDbContext> PlatinumOrHigherFirstAsync(
+        string upline, int rankSortOrder, int signupsPerLeg)
+    {
+        var db = InMemoryDbHelper.Create();
+        db.CommissionTypes.AddRange(
+            BoostType(id: 1, newMembers:  6, amount:   600, currentRankSortOrder: 3),
+            BoostType(id: 2, newMembers: 12, amount: 1200, currentRankSortOrder: 5));
+        db.RankDefinitions.Add(Rank(1, "Upline", rankSortOrder));
+        db.MemberProfiles.AddRange(Ambassador(upline), Ambassador("LEG-A"), Ambassador("LEG-B"));
+        db.MemberRankHistories.Add(RankHistory(upline, 1));
+        db.GenealogyTree.AddRange(
+            GenealogyNode(upline,  $"/{upline}/"),
+            GenealogyNode("LEG-A", $"/{upline}/LEG-A/"),
+            GenealogyNode("LEG-B", $"/{upline}/LEG-B/"));
+        await db.SaveChangesAsync();
+        for (int i = 1; i <= signupsPerLeg; i++)
+        {
+            await SeedNewEliteTurboMember(db, $"NEW-A{i}", WeekStart.AddHours(i), $"/{upline}/LEG-A/NEW-A{i}/");
+            await SeedNewEliteTurboMember(db, $"NEW-B{i}", WeekStart.AddHours(20 + i), $"/{upline}/LEG-B/NEW-B{i}/");
+        }
+        await db.SaveChangesAsync();
+        return db;
+    }
+
+    [Fact]
+    public async Task Handle_WhenPlatinumIsFirstUplineWith8Signups_EarnsGold()
+    {
+        // 8 signups (4 per leg) where the Platinum is the first upline: they count for Gold too.
+        // Gold: 3 per leg → 6 → $600. Platinum: 8 < 12 → not reached. Before, this paid nothing.
+        await using var db = await PlatinumOrHigherFirstAsync("AMB-PLAT", rankSortOrder: 5, signupsPerLeg: 4);
+
+        var result = await new CalculateBoostBonusHandler(db, Clock().Object, User().Object)
+            .Handle(new CalculateBoostBonusCommand(WeekStart), CancellationToken.None);
+
+        result.IsSuccess.Should().BeTrue();
+        result.Value!.TotalAmountCalculated.Should().Be(600);
+        var earnings = await db.CommissionEarnings.ToListAsync();
+        earnings.Should().AllSatisfy(e =>
+        {
+            e.BeneficiaryMemberId.Should().Be("AMB-PLAT");
+            e.CommissionTypeId.Should().Be(1);
+        });
+        earnings.Where(e => e.Status == CommissionEarningStatus.OnHold).Should().HaveCount(6, "3 counted per leg");
+    }
+
+    [Fact]
+    public async Task Handle_WhenRankAbovePlatinumIsFirstUpline_CountsForGoldAndPlatinum()
+    {
+        // A Double Diamond (SortOrder 11) as first upline: 6 signups (3 per leg) → Gold $600.
+        await using var db = await PlatinumOrHigherFirstAsync("AMB-DD", rankSortOrder: 11, signupsPerLeg: 3);
+
+        var result = await new CalculateBoostBonusHandler(db, Clock().Object, User().Object)
+            .Handle(new CalculateBoostBonusCommand(WeekStart), CancellationToken.None);
+
+        result.Value!.TotalAmountCalculated.Should().Be(600);
+        (await db.CommissionEarnings.ToListAsync()).Should().AllSatisfy(e => e.CommissionTypeId.Should().Be(1));
+    }
+
+    [Fact]
+    public async Task Handle_WhenGoldBetween_RankAbovePlatinumCountsOnlyAsPlatinum()
+    {
+        // DD above two Golds, 6 signups under each Gold. Each Gold is the first upline: Gold credit.
+        // The DD is the first Platinum-or-higher above them: Platinum credit only (never Gold).
+        // Golds: $600 each. DD: 12 Platinum credits, 6 per leg → $1,200; nothing for Gold.
+        await using var db = InMemoryDbHelper.Create();
+        db.CommissionTypes.AddRange(
+            BoostType(id: 1, newMembers:  6, amount:   600, currentRankSortOrder: 3),
+            BoostType(id: 2, newMembers: 12, amount: 1200, currentRankSortOrder: 5));
+        db.RankDefinitions.AddRange(Rank(1, "Gold", 3), Rank(3, "Double Diamond", 11));
+        db.MemberProfiles.AddRange(Ambassador("AMB-DD"), Ambassador("GOLD-L"), Ambassador("GOLD-R"));
+        db.MemberRankHistories.AddRange(RankHistory("AMB-DD", 3), RankHistory("GOLD-L", 1), RankHistory("GOLD-R", 1));
+        db.GenealogyTree.AddRange(
+            GenealogyNode("AMB-DD", "/AMB-DD/"),
+            GenealogyNode("GOLD-L", "/AMB-DD/GOLD-L/"),
+            GenealogyNode("GOLD-R", "/AMB-DD/GOLD-R/"));
+        await db.SaveChangesAsync();
+        for (int i = 1; i <= 6; i++)
+        {
+            await SeedNewEliteTurboMember(db, $"NEW-L{i}", WeekStart.AddHours(i), $"/AMB-DD/GOLD-L/NEW-L{i}/");
+            await SeedNewEliteTurboMember(db, $"NEW-R{i}", WeekStart.AddHours(20 + i), $"/AMB-DD/GOLD-R/NEW-R{i}/");
+        }
+        await db.SaveChangesAsync();
+
+        var result = await new CalculateBoostBonusHandler(db, Clock().Object, User().Object)
+            .Handle(new CalculateBoostBonusCommand(WeekStart), CancellationToken.None);
+
+        result.Value!.TotalAmountCalculated.Should().Be(2400);
+        var earnings = await db.CommissionEarnings.ToListAsync();
+        earnings.Where(e => e.BeneficiaryMemberId == "GOLD-L").Sum(e => e.Amount).Should().Be(600);
+        earnings.Where(e => e.BeneficiaryMemberId == "GOLD-R").Sum(e => e.Amount).Should().Be(600);
+        earnings.Where(e => e.BeneficiaryMemberId == "AMB-DD").Should().AllSatisfy(e => e.CommissionTypeId.Should().Be(2));
+        earnings.Where(e => e.BeneficiaryMemberId == "AMB-DD").Sum(e => e.Amount).Should().Be(1200);
     }
 }
