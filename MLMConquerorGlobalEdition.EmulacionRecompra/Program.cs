@@ -1,6 +1,13 @@
 ﻿using System.Diagnostics;
 using Microsoft.EntityFrameworkCore;
+using System.Data.Common;
+using Microsoft.EntityFrameworkCore.Diagnostics;
+using Microsoft.Extensions.Logging.Abstractions;
 using MLMConquerorGlobalEdition.CommissionEngine.Features.CalculateBoostBonus;
+using MLMConquerorGlobalEdition.CommissionEngine.Features.CalculateCarBonus;
+using MLMConquerorGlobalEdition.CommissionEngine.Features.CalculateDailyResidual;
+using MLMConquerorGlobalEdition.CommissionEngine.Features.CalculatePresidentialBonus;
+using MLMConquerorGlobalEdition.CommissionEngine.Jobs;
 using MLMConquerorGlobalEdition.CommissionEngine.Features.EvaluateRankAchievements;
 using MLMConquerorGlobalEdition.CommissionEngine.Services;
 using MLMConquerorGlobalEdition.Domain.Entities.Commission;
@@ -23,6 +30,7 @@ using MLMConquerorGlobalEdition.Repository.Services.Ranks;
 //     --rangos N     cierres diarios del Rank Achievement Bonus a emular (0 = no)
 //     --sin-base     sin el punto de partida: muestra lo que pagaria si no se hubiera sembrado
 //     --boost-semanas yyyy-MM-dd,...  corre el Boost real de esas semanas (lunes) y reparte por nivel
+//     --medir        corre los procesos de comisiones reales y mide tiempo y viajes a la base
 //     --escala       leer la base de escala (solo con la transaccion que se deshace)
 //     --guardar      dejar los cambios (solo en la base local)
 //
@@ -41,8 +49,9 @@ if (o.Guardar && o.Escala)
     return 2;
 }
 
+var viajes = new Viajes();
 await using var db = new AppDbContext(new DbContextOptionsBuilder<AppDbContext>()
-    .UseSqlServer(o.Escala ? Escala : Local, s => s.CommandTimeout(900)).Options);
+    .UseSqlServer(o.Escala ? Escala : Local, s => s.CommandTimeout(900)).AddInterceptors(viajes).Options);
 await using var tx = await db.Database.BeginTransactionAsync();
 
 var azar = new Random(o.Semilla);
@@ -226,6 +235,51 @@ if (o.Rangos > 0)
     }
 }
 
+// ── 7. Medicion de los procesos de comisiones ───────────────────────────────────────────────────
+if (o.Medir)
+{
+    Console.WriteLine();
+    Console.WriteLine($"{"Proceso",-34}{"Tiempo",10}{"Viajes",10}{"Registros",11}  Detalle");
+    async Task Medir(string nombre, Func<Task<string>> paso)
+    {
+        db.ChangeTracker.Clear();
+        viajes.N = 0;
+        var w = Stopwatch.StartNew();
+        string detalle;
+        try { detalle = await paso(); }
+        catch (Exception ex) { detalle = "ERROR " + ex.GetBaseException().Message; }
+        w.Stop();
+        Console.WriteLine($"{nombre,-34}{w.Elapsed.TotalSeconds,9:N1}s{viajes.N,10:N0}  {detalle}");
+    }
+    string R<T>(MLMConquerorGlobalEdition.SharedKernel.Result<T> r) where T : MLMConquerorGlobalEdition.CommissionEngine.DTOs.CalculationResultResponse
+        => r.IsSuccess ? $"{r.Value!.RecordsCreated,9:N0}  {r.Value.TotalAmountCalculated:C}" : $"{"-",9}  {r.ErrorCode}";
+    var ahora = DateTime.Now;
+    var relojM = new Reloj(ahora);
+    var calif = new RankQualificationService(db, new EnrollmentTeamPointsService(db), new PersonalCustomerPointsService(db));
+    var lunes = ahora.Date.AddDays(-(((int)ahora.DayOfWeek + 6) % 7)).AddDays(-7);
+
+    await Medir("Residual diario", async () => R(await new CalculateDailyResidualHandler(db, relojM, new Usuario(), calif)
+        .Handle(new CalculateDailyResidualCommand(ahora.Date), CancellationToken.None)));
+    await Medir("Rank Achievement (cierre)", async () => R(await new EvaluateRankAchievementsHandler(db, relojM, new Usuario(), calif)
+        .Handle(new EvaluateRankAchievementsCommand(ahora.Date), CancellationToken.None)));
+    await Medir("Consolidacion semanal residual", async () =>
+    {
+        await new DailyResidualConsolidationJob(db, relojM, NullLogger<DailyResidualConsolidationJob>.Instance).ExecuteAsync();
+        return $"{await db.CommissionEarnings.CountAsync(e => e.CreatedBy == "daily-residual-consolidation" && e.EarnedDate == ahora),9:N0}";
+    });
+    await Medir($"Boost semana {lunes:dd-MMM}", async () => R(await new CalculateBoostBonusHandler(db, relojM, new Usuario())
+        .Handle(new CalculateBoostBonusCommand(lunes), CancellationToken.None)));
+    await Medir("Presidential (mes)", async () => R(await new CalculatePresidentialBonusHandler(db, relojM, new Usuario())
+        .Handle(new CalculatePresidentialBonusCommand(ahora.Date.AddMonths(1)), CancellationToken.None)));
+    await Medir("Car Bonus (mes)", async () => R(await new CalculateCarBonusHandler(db, relojM, new Usuario())
+        .Handle(new CalculateCarBonusCommand(ahora.Date.AddMonths(1)), CancellationToken.None)));
+    await Medir("Barrido de mitades retenidas", async () =>
+    {
+        var r = await new RebillHoldResolver(db).ResolveAsync(ahora);
+        return $"{r.Released + r.Expired,9:N0}  {r.StillWaiting:N0} esperando";
+    });
+}
+
 // ── 6. Boost real por semana: quien cobra cada nivel ───────────────────────────────────────────
 foreach (var semana in o.BoostSemanas)
 {
@@ -277,7 +331,7 @@ static CommissionEarning Primera(string beneficiario, CommissionType tipo, decim
     CreatedBy = Actor, CreationDate = ahora, LastUpdateDate = ahora,
 };
 
-sealed record Opciones(int Fsb, int Boost, double Exito, double Tarde, int Semilla, int Rangos, bool Escala, bool Guardar, bool SinBase, DateTime[] BoostSemanas)
+sealed record Opciones(int Fsb, int Boost, double Exito, double Tarde, int Semilla, int Rangos, bool Escala, bool Guardar, bool SinBase, DateTime[] BoostSemanas, bool Medir)
 {
     public static Opciones Leer(string[] a)
     {
@@ -287,7 +341,7 @@ sealed record Opciones(int Fsb, int Boost, double Exito, double Tarde, int Semil
             double.Parse(V("--exito") ?? "0.75", ci), double.Parse(V("--tarde") ?? "0.10", ci),
             int.Parse(V("--semilla") ?? "42"), int.Parse(V("--rangos") ?? "0"),
             a.Contains("--escala"), a.Contains("--guardar"), a.Contains("--sin-base"),
-            (V("--boost-semanas") ?? "").Split(',', StringSplitOptions.RemoveEmptyEntries).Select(x => DateTime.Parse(x, ci).Date).ToArray());
+            (V("--boost-semanas") ?? "").Split(',', StringSplitOptions.RemoveEmptyEntries).Select(x => DateTime.Parse(x, ci).Date).ToArray(), a.Contains("--medir"));
     }
 }
 
@@ -296,6 +350,18 @@ sealed class Reloj(DateTime ahora) : IDateTimeProvider
     public DateTime Now => ahora;
     public DateTime UtcNow => ahora;
     public DateTime Today => ahora.Date;
+}
+
+/// <summary>Cuenta los comandos que se mandan a la base: los viajes por proceso delatan los N+1.</summary>
+sealed class Viajes : DbCommandInterceptor
+{
+    public int N;
+    public override ValueTask<InterceptionResult<DbDataReader>> ReaderExecutingAsync(DbCommand c, CommandEventData e, InterceptionResult<DbDataReader> r, CancellationToken ct = default)
+    { Interlocked.Increment(ref N); return base.ReaderExecutingAsync(c, e, r, ct); }
+    public override ValueTask<InterceptionResult<int>> NonQueryExecutingAsync(DbCommand c, CommandEventData e, InterceptionResult<int> r, CancellationToken ct = default)
+    { Interlocked.Increment(ref N); return base.NonQueryExecutingAsync(c, e, r, ct); }
+    public override ValueTask<InterceptionResult<object>> ScalarExecutingAsync(DbCommand c, CommandEventData e, InterceptionResult<object> r, CancellationToken ct = default)
+    { Interlocked.Increment(ref N); return base.ScalarExecutingAsync(c, e, r, ct); }
 }
 
 sealed class Usuario : ICurrentUserService

@@ -1,4 +1,4 @@
-using Microsoft.EntityFrameworkCore;
+﻿using Microsoft.EntityFrameworkCore;
 using MLMConquerorGlobalEdition.CommissionEngine.Features.CalculateCarBonus;
 using MLMConquerorGlobalEdition.CommissionEngine.Services;
 using MLMConquerorGlobalEdition.CommissionEngine.Tests.Helpers;
@@ -86,5 +86,34 @@ public class CalculateCarBonusHandlerTests
         r.IsSuccess.Should().BeTrue();
         r.Value!.RecordsCreated.Should().Be(0);
         r.Value.SkippedReasons.Should().Contain(s => s.Contains("SIN") && s.Contains("Node"));
+    }
+
+    [Fact]
+    public async Task Los_puntos_personales_salen_de_la_suscripcion_activa_mas_reciente()
+    {
+        // "VIP" tiene una Elite vieja y una VIP mas reciente: cuenta la VIP (1 punto < 6) y se omite.
+        await using var db = InMemoryDbHelper.Create();
+        db.CommissionTypes.Add(Tipo(equipo: 0));
+        Elite(db, "VIP");
+        var vip = new MembershipSubscription
+        {
+            MemberId = "VIP", MembershipLevelId = 2, SubscriptionStatus = MembershipStatus.Active,
+            StartDate = Ahora.AddDays(-5), CreatedBy = "seed"
+        };
+        db.MembershipSubscriptions.Add(vip);
+        Elite(db, "OK");
+        Nodo(db, "VIP", "/1/");
+        Nodo(db, "OK", "/2/");
+        await db.SaveChangesAsync();
+        // La auditoria pone CreationDate al guardar: se fijan las fechas despues.
+        foreach (var sub in db.MembershipSubscriptions.Where(x => x.MembershipLevelId == 3)) sub.CreationDate = Ahora.AddMonths(-2);
+        vip.CreationDate = Ahora.AddDays(-5);
+        await db.SaveChangesAsync();
+
+        var r = await Handler(db).Handle(new CalculateCarBonusCommand(null), CancellationToken.None);
+
+        r.IsSuccess.Should().BeTrue();
+        (await db.CommissionEarnings.Select(e => e.BeneficiaryMemberId).ToListAsync()).Should().Equal("OK");
+        r.Value!.SkippedReasons.Should().Contain(x => x.StartsWith("VIP: personal points 1"));
     }
 }

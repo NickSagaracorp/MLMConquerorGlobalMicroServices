@@ -1,4 +1,4 @@
-using MediatR;
+﻿using MediatR;
 using Microsoft.EntityFrameworkCore;
 using MLMConquerorGlobalEdition.CommissionEngine.DTOs;
 using MLMConquerorGlobalEdition.CommissionEngine.Services;
@@ -63,14 +63,24 @@ public class CalculateCarBonusHandler : IRequestHandler<CalculateCarBonusCommand
                 "ALREADY_CALCULATED",
                 $"Car Bonus for {periodDate:yyyy-MM} was already calculated.");
 
+        // Suscripciones activas en una sola lectura: salen los embajadores (Elite/Turbo) y los puntos
+        // personales de cada uno (su suscripcion activa mas reciente), sin una consulta por embajador.
+        var subs = await _db.MembershipSubscriptions.AsNoTracking()
+            .Where(s => s.SubscriptionStatus == MembershipStatus.Active && !s.IsDeleted)
+            .Select(s => new { s.MemberId, s.MembershipLevelId, s.CreationDate })
+            .ToListAsync(ct);
+
+        var nivelActual = new Dictionary<string, (int Nivel, DateTime Fecha)>(StringComparer.Ordinal);
+        foreach (var s in subs)
+            if (!nivelActual.TryGetValue(s.MemberId, out var vigente) || s.CreationDate > vigente.Fecha)
+                nivelActual[s.MemberId] = (s.MembershipLevelId, s.CreationDate);
+
         // Resolve all active ambassadors (membership level 3 or 4 = Elite/Turbo)
-        var ambassadors = await (
-            from sub in _db.MembershipSubscriptions.AsNoTracking()
-            where sub.SubscriptionStatus == MembershipStatus.Active
-               && !sub.IsDeleted
-               && (sub.MembershipLevelId == 3 || sub.MembershipLevelId == 4)
-            select sub.MemberId
-        ).Distinct().ToListAsync(ct);
+        var ambassadors = subs
+            .Where(s => s.MembershipLevelId == 3 || s.MembershipLevelId == 4)
+            .Select(s => s.MemberId)
+            .Distinct(StringComparer.Ordinal)
+            .ToList();
 
         if (ambassadors.Count == 0)
             return Result<CalculationResultResponse>.Success(new CalculationResultResponse
@@ -116,13 +126,11 @@ public class CalculateCarBonusHandler : IRequestHandler<CalculateCarBonusCommand
             return i >= 0 ? i : ~i;
         }
 
-        // El nodo vigente de cada embajador (pueden no tener suscripción activa propia en "activos").
-        var nodoDe = await _db.GenealogyTree.AsNoTracking()
-            .CurrentUnder(HierarchyId.GetRoot())
-            .Where(g => ambassadors.Contains(g.MemberId))
-            .Select(g => new { g.MemberId, g.Node })
-            .ToListAsync(ct);
-        var nodoPorEmbajador = nodoDe.GroupBy(x => x.MemberId).ToDictionary(x => x.Key, x => x.First().Node);
+        // El nodo vigente de cada embajador: todo embajador tiene suscripcion activa, asi que su nodo ya
+        // esta en "activos" (antes se volvia a leer con un IN de cientos de miles de ids).
+        var nodoPorEmbajador = new Dictionary<string, HierarchyId?>(StringComparer.Ordinal);
+        foreach (var a in activos)
+            nodoPorEmbajador.TryAdd(a.MemberId, a.Node);
 
         var skipped   = new List<string>();
         var earnings  = new List<CommissionEarning>();
@@ -130,17 +138,9 @@ public class CalculateCarBonusHandler : IRequestHandler<CalculateCarBonusCommand
 
         foreach (var ambassadorId in ambassadors)
         {
-            // Verify ambassador's own personal points
-            var ownSub = await _db.MembershipSubscriptions
-                .AsNoTracking()
-                .Where(s => s.MemberId == ambassadorId
-                         && s.SubscriptionStatus == MembershipStatus.Active
-                         && !s.IsDeleted)
-                .OrderByDescending(s => s.CreationDate)
-                .FirstOrDefaultAsync(ct);
-
-            var personalPoints = ownSub is not null
-                && LevelPoints.TryGetValue(ownSub.MembershipLevelId, out var pp) ? pp : 0;
+            // Verify ambassador's own personal points (su suscripcion activa mas reciente)
+            var personalPoints = nivelActual.TryGetValue(ambassadorId, out var propia)
+                && LevelPoints.TryGetValue(propia.Nivel, out var pp) ? pp : 0;
 
             if (personalPoints < carBonusType.PersonalPoints)
             {
