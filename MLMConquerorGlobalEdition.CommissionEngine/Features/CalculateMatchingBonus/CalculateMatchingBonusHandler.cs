@@ -9,18 +9,31 @@ using MLMConquerorGlobalEdition.SharedKernel;
 
 namespace MLMConquerorGlobalEdition.CommissionEngine.Features.CalculateMatchingBonus;
 
+/// <summary>
+/// Matching Bonus: al patrocinador directo le paga un porcentaje de lo que ganaron sus inscritos en el
+/// periodo sobre la comision base (<see cref="CommissionType.ResidualOverCommissionType"/>).
+/// No es parte del plan actual: esta programado pero apagado. Solo corre con
+/// <c>Commissions:MatchingBonus:Enabled = true</c>; si no, termina sin hacer nada (ni el job ni el endpoint).
+/// Si la comision base es un residual diario, lo lee de <c>DailyResidualEarnings</c> (donde escribe el
+/// residual hoy); cualquier otra base, de <c>CommissionEarnings</c> por PeriodDate.
+/// </summary>
 public class CalculateMatchingBonusHandler
     : IRequestHandler<CalculateMatchingBonusCommand, Result<CalculationResultResponse>>
 {
+    public const string EnabledKey = "Commissions:MatchingBonus:Enabled";
+
     private readonly AppDbContext _db;
     private readonly IDateTimeProvider _dateTime;
     private readonly ICurrentUserService _currentUser;
+    private readonly IConfiguration _config;
 
-    public CalculateMatchingBonusHandler(AppDbContext db, IDateTimeProvider dateTime, ICurrentUserService currentUser)
+    public CalculateMatchingBonusHandler(
+        AppDbContext db, IDateTimeProvider dateTime, ICurrentUserService currentUser, IConfiguration config)
     {
         _db = db;
         _dateTime = dateTime;
         _currentUser = currentUser;
+        _config = config;
     }
 
     public async Task<Result<CalculationResultResponse>> Handle(
@@ -28,6 +41,15 @@ public class CalculateMatchingBonusHandler
     {
         var now = _dateTime.Now;
         var periodDate = (command.PeriodDate ?? now).Date;
+        var dayEnd = periodDate.AddDays(1);
+
+        if (!_config.GetValue(EnabledKey, false))
+            return Result<CalculationResultResponse>.Success(new CalculationResultResponse
+            {
+                CommissionType = "MatchingBonus",
+                PeriodDate = periodDate,
+                SkippedReasons = [$"Matching Bonus apagado ({EnabledKey} = false)."]
+            });
 
         // Matching bonus types: ResidualBased + ResidualOverCommissionType > 0
         var matchingTypes = await _db.CommissionTypes
@@ -39,66 +61,58 @@ public class CalculateMatchingBonusHandler
             return Result<CalculationResultResponse>.Failure(
                 "NO_MATCHING_TYPES", "No active Matching Bonus commission types configured.");
 
+        var matchingIds = matchingTypes.Select(t => t.Id).ToList();
         var alreadyRan = await _db.CommissionEarnings
-            .AnyAsync(e => matchingTypes.Select(t => t.Id).Contains(e.CommissionTypeId)
-                        && e.PeriodDate.HasValue && e.PeriodDate.Value.Date == periodDate, ct);
+            .AnyAsync(e => matchingIds.Contains(e.CommissionTypeId)
+                        && e.PeriodDate >= periodDate && e.PeriodDate < dayEnd, ct);
 
         if (alreadyRan)
             return Result<CalculationResultResponse>.Failure(
                 "ALREADY_CALCULATED",
                 $"Matching Bonus for period {periodDate:yyyy-MM-dd} was already calculated.");
 
+        // Las bases que son residual diario (el residual ya no escribe en CommissionEarnings).
+        var baseIds = matchingTypes.Select(t => t.ResidualOverCommissionType).Distinct().ToList();
+        var dailyResidualBases = (await _db.CommissionTypes.AsNoTracking()
+                .Where(t => baseIds.Contains(t.Id) && t.ResidualBased && !t.IsPaidOnSignup)
+                .Select(t => t.Id)
+                .ToListAsync(ct))
+            .ToHashSet();
+
         var skipped = new List<string>();
         var earnings = new List<CommissionEarning>();
 
         foreach (var matchType in matchingTypes)
         {
-            // Load direct downline earnings for the target commission type on this period
-            var downlineEarnings = await _db.CommissionEarnings
-                .AsNoTracking()
-                .Where(e => e.CommissionTypeId == matchType.ResidualOverCommissionType
-                         && e.PeriodDate.HasValue && e.PeriodDate.Value.Date == periodDate
-                         && !e.IsDeleted)
-                .ToListAsync(ct);
+            // Total por patrocinador directo, agrupado en la base: una consulta, sin IN de miembros.
+            var porPatrocinador = dailyResidualBases.Contains(matchType.ResidualOverCommissionType)
+                ? from e in _db.DailyResidualEarnings.AsNoTracking()
+                  where e.EarnedDate >= periodDate && e.EarnedDate < dayEnd
+                     && e.Status != CommissionEarningStatus.Cancelled
+                  join m in _db.MemberProfiles.AsNoTracking() on e.BeneficiaryMemberId equals m.MemberId
+                  where m.SponsorMemberId != null
+                  group e.Amount by m.SponsorMemberId into g
+                  select new { SponsorId = g.Key!, Total = g.Sum() }
+                : from e in _db.CommissionEarnings.AsNoTracking()
+                  where e.CommissionTypeId == matchType.ResidualOverCommissionType
+                     && e.PeriodDate >= periodDate && e.PeriodDate < dayEnd
+                     && e.Status != CommissionEarningStatus.Cancelled
+                  join m in _db.MemberProfiles.AsNoTracking() on e.BeneficiaryMemberId equals m.MemberId
+                  where m.SponsorMemberId != null
+                  group e.Amount by m.SponsorMemberId into g
+                  select new { SponsorId = g.Key!, Total = g.Sum() };
 
-            if (downlineEarnings.Count == 0)
+            var sponsorTotals = await porPatrocinador.ToListAsync(ct);
+            if (sponsorTotals.Count == 0)
             {
                 skipped.Add($"{matchType.Name}: no base commissions found for type {matchType.ResidualOverCommissionType} on {periodDate:yyyy-MM-dd}.");
                 continue;
             }
 
-            // Group by beneficiary, then find their sponsor
-            var downlineByMember = downlineEarnings
-                .GroupBy(e => e.BeneficiaryMemberId)
-                .ToDictionary(g => g.Key, g => g.Sum(e => e.Amount));
-
-            var memberIds = downlineByMember.Keys.ToList();
-            var sponsorMap = await _db.MemberProfiles
-                .AsNoTracking()
-                .Where(m => memberIds.Contains(m.MemberId) && m.SponsorMemberId != null)
-                .Select(m => new { m.MemberId, m.SponsorMemberId })
-                .ToDictionaryAsync(m => m.MemberId, m => m.SponsorMemberId!, ct);
-
-            // Aggregate matching bonus per sponsor
-            var sponsorTotals = new Dictionary<string, decimal>();
-            foreach (var (downlineMemberId, earnedAmount) in downlineByMember)
-            {
-                if (!sponsorMap.TryGetValue(downlineMemberId, out var sponsorId)) continue;
-                sponsorTotals.TryAdd(sponsorId, 0);
-                sponsorTotals[sponsorId] += earnedAmount;
-            }
-
-            foreach (var (sponsorId, baseAmount) in sponsorTotals)
+            foreach (var (sponsorId, baseAmount) in sponsorTotals.Select(s => (s.SponsorId, s.Total)))
             {
                 var matchAmount = Math.Round(baseAmount * (decimal)matchType.ResidualPercentage / 100, 2);
                 if (matchAmount <= 0) continue;
-
-                // Idempotency check per sponsor
-                var exists = await _db.CommissionEarnings
-                    .AnyAsync(e => e.BeneficiaryMemberId == sponsorId
-                                && e.CommissionTypeId == matchType.Id
-                                && e.PeriodDate.HasValue && e.PeriodDate.Value.Date == periodDate, ct);
-                if (exists) continue;
 
                 earnings.Add(new CommissionEarning
                 {
