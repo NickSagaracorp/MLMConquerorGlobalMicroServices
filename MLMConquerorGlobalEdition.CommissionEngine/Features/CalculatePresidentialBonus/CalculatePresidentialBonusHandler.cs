@@ -13,6 +13,9 @@ namespace MLMConquerorGlobalEdition.CommissionEngine.Features.CalculatePresident
 public class CalculatePresidentialBonusHandler
     : IRequestHandler<CalculatePresidentialBonusCommand, Result<CalculationResultResponse>>
 {
+    /// <summary>CommissionCategories.Id de "Leadership Bonuses" (Boost y Presidential).</summary>
+    private const int LeadershipCategoryId = 4;
+
     private readonly AppDbContext        _db;
     private readonly IDateTimeProvider   _dateTime;
     private readonly ICurrentUserService _currentUser;
@@ -38,10 +41,14 @@ public class CalculatePresidentialBonusHandler
             ? new DateTime(command.PeriodDate.Value.Year, command.PeriodDate.Value.Month, 1)
             : new DateTime(now.Year, now.Month, 1);
 
-        // Presidential Bonus types are identified by LifeTimeRank > 0
+        // El Presidential es el bono de liderazgo por porcentaje (20 % de la segunda pierna). Antes se
+        // elegia por "LifeTimeRank > 0 y no se paga en el alta", y eso tambien recogia el Boost y la
+        // antiguedad de rango: salian con importe 0 por tener porcentaje 0, pero entraban en el calculo
+        // y en la comprobacion de "ya calculado".
         var presidentialTypes = await _db.CommissionTypes
             .AsNoTracking()
-            .Where(t => t.IsActive && t.LifeTimeRank > 0 && !t.IsPaidOnSignup)
+            .Where(t => t.IsActive && t.CommissionCategoryId == LeadershipCategoryId
+                     && t.Percentage > 0 && t.LifeTimeRank > 0 && !t.IsPaidOnSignup)
             .ToListAsync(ct);
 
         if (presidentialTypes.Count == 0)

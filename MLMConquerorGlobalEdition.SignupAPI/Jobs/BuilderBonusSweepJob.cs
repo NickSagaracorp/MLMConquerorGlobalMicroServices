@@ -29,15 +29,18 @@ public class BuilderBonusSweepJob
     private readonly AppDbContext                   _db;
     private readonly IDateTimeProvider              _dateTime;
     private readonly ILogger<BuilderBonusSweepJob> _logger;
+    private readonly MLMConquerorGlobalEdition.Repository.Services.Teams.IQualificationService _qualification;
 
     public BuilderBonusSweepJob(
         AppDbContext db,
         IDateTimeProvider dateTime,
-        ILogger<BuilderBonusSweepJob> logger)
+        ILogger<BuilderBonusSweepJob> logger,
+        MLMConquerorGlobalEdition.Repository.Services.Teams.IQualificationService qualification)
     {
-        _db       = db;
-        _dateTime = dateTime;
-        _logger   = logger;
+        _db            = db;
+        _dateTime      = dateTime;
+        _logger        = logger;
+        _qualification = qualification;
     }
 
     public async Task ExecuteAsync(CancellationToken ct = default)
@@ -148,6 +151,11 @@ public class BuilderBonusSweepJob
             .Select(g => new { MemberId = g.Key, MaxRank = g.Max(x => x.SortOrder) })
             .ToDictionaryAsync(x => x.MemberId, x => x.MaxRank, ct);
 
+        // ── Step 5b: Calificados (plan, p. 7: el Builder lo cobra el primer upline Calificado) ──
+        // La misma regla que SponsorBonusService.ComputeAsync: sin ella el barrido volveria a pagar
+        // a quien el alta salto por no estar calificado.
+        var qualifiedChain = await _qualification.AreQualifiedAsync(allChainMemberIdsList, ct);
+
         // ── Step 6: Existing sponsor bonus earnings for all orders + chain ───
         var orderIds       = candidates.Select(c => c.OrderId).Distinct().ToList();
         var sponsorTypeIds = allTypes.Select(t => t.Id).ToList();
@@ -207,6 +215,7 @@ public class BuilderBonusSweepJob
                     candidate.OrderTotal,
                     allTypes,
                     allChainRanks,
+                    qualifiedChain,
                     ancestors,
                     existingSet,
                     sponsorMultiplier,
@@ -241,6 +250,7 @@ public class BuilderBonusSweepJob
         decimal orderTotal,
         List<CommissionType> allTypes,
         Dictionary<string, int> allChainRanks,
+        IReadOnlyDictionary<string, bool> qualifiedChain,
         List<string> sponsorAncestors,
         HashSet<string> existingSet,
         int sponsorMultiplier,
@@ -300,6 +310,9 @@ public class BuilderBonusSweepJob
 
         foreach (var (memberId, lifetimeRank) in chain)
         {
+            // No calificado: no cobra y no mueve maxTierPaid, asi su tramo sube al siguiente calificado.
+            if (!qualifiedChain.GetValueOrDefault(memberId)) continue;
+
             foreach (var lvl in builderLevels)
             {
                 foreach (var cat in new[] { 6, 7 })

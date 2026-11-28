@@ -1,4 +1,4 @@
-using MLMConquerorGlobalEdition.SharedKernel.Server.Hosting;
+﻿using MLMConquerorGlobalEdition.SharedKernel.Server.Hosting;
 using MLMConquerorGlobalEdition.SharedKernel.Server.Middleware;
 using System.Security.Cryptography;
 using System.Text.Json.Serialization;
@@ -105,6 +105,11 @@ builder.Services.AddScoped<IS3FileService, S3FileService>();
 // El recalculador de piernas por ruta (DualTeamPointsRecalculator) se retiro; las piernas se
 // mantienen de forma incremental en DualTeamNodes y LegPointMaintenance.
 
+// El Builder Bonus solo lo cobra un upline Calificado (plan, p. 7): misma regla de calificado que el resto.
+builder.Services.AddScoped<MLMConquerorGlobalEdition.Repository.Services.Teams.IAnnualFeeStatus,
+                           MLMConquerorGlobalEdition.Repository.Services.AnnualFee.BillingStateAnnualFeeStatus>();
+builder.Services.AddScoped<MLMConquerorGlobalEdition.Repository.Services.Teams.IQualificationService,
+                           MLMConquerorGlobalEdition.Repository.Services.Teams.QualificationService>();
 builder.Services.AddScoped<ISponsorBonusService, SponsorBonusService>();
 builder.Services.AddScoped<IFastStartBonusService, FastStartBonusService>();
 // Activación del alta: cierre del pedido, alta del miembro, deltas del upline y comisiones.

@@ -4,14 +4,20 @@ using MLMConquerorGlobalEdition.Domain.Entities.Orders;
 using MLMConquerorGlobalEdition.Domain.Enums;
 using MLMConquerorGlobalEdition.Repository.Context;
 using MLMConquerorGlobalEdition.Repository.Queries;
+using MLMConquerorGlobalEdition.Repository.Services.Teams;
 
 namespace MLMConquerorGlobalEdition.SignupAPI.Services;
 
 public class SponsorBonusService : ISponsorBonusService
 {
     private readonly AppDbContext _db;
+    private readonly IQualificationService _qualification;
 
-    public SponsorBonusService(AppDbContext db) => _db = db;
+    public SponsorBonusService(AppDbContext db, IQualificationService qualification)
+    {
+        _db = db;
+        _qualification = qualification;
+    }
 
     public async Task ComputeAsync(
         string? sponsorMemberId,
@@ -96,11 +102,18 @@ public class SponsorBonusService : ISponsorBonusService
         };
         chain.AddRange(uplineChain);
 
+        // Plan de compensacion, p. 7: el Builder se paga al primer Ambassador CALIFICADO de la linea;
+        // los niveles sin pagar suben. Quien no esta calificado se salta sin mover maxTierPaid, asi el
+        // siguiente calificado cobra su tramo menos lo pagado debajo, que incluye lo que sube.
+        var qualified = await _qualification.AreQualifiedAsync(chain.Select(c => c.MemberId).ToList(), ct);
+
         // Tracks the highest tier amount committed so far per (category, level).
         var maxTierPaid = new Dictionary<(int cat, int lvl), decimal>();
 
         foreach (var (memberId, lifetimeRank) in chain)
         {
+            if (!qualified.GetValueOrDefault(memberId)) continue;
+
             foreach (var lvl in builderLevels)
             {
                 foreach (var cat in new[] { 6, 7 })

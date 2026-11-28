@@ -73,7 +73,7 @@ public class SponsorBonusServiceTests
     public async Task ComputeAsync_WhenSponsorMemberIdIsNull_DoesNotCreateEarning()
     {
         await using var db = InMemoryDbHelper.Create();
-        var service = new SponsorBonusService(db);
+        var service = new SponsorBonusService(db, new BuilderBonusSoloCalificadosTests.Calificacion());
 
         await service.ComputeAsync(null, "MBR-001", "order-001", 99m, "seed", FixedNow, CancellationToken.None);
 
@@ -84,7 +84,7 @@ public class SponsorBonusServiceTests
     public async Task ComputeAsync_WhenSponsorMemberIdIsEmpty_DoesNotCreateEarning()
     {
         await using var db = InMemoryDbHelper.Create();
-        var service = new SponsorBonusService(db);
+        var service = new SponsorBonusService(db, new BuilderBonusSoloCalificadosTests.Calificacion());
 
         await service.ComputeAsync(string.Empty, "MBR-001", "order-001", 99m, "seed", FixedNow, CancellationToken.None);
 
@@ -99,7 +99,7 @@ public class SponsorBonusServiceTests
         await SeedProductAndOrderDetail(db, "order-001", "prod-001", membershipLevelId: 1);
         await SeedCommissionType(db, 1, levelNo: 1, Amount: 20m);
 
-        var service = new SponsorBonusService(db);
+        var service = new SponsorBonusService(db, new BuilderBonusSoloCalificadosTests.Calificacion());
         await service.ComputeAsync("AMB-SPONSOR", "MBR-001", "order-001", 99m, "seed", FixedNow, CancellationToken.None);
 
         db.CommissionEarnings.Should().BeEmpty();
@@ -120,7 +120,7 @@ public class SponsorBonusServiceTests
         await SeedProductAndOrderDetail(db, "order-001", "prod-vip", membershipLevelId: 2);
         await SeedCommissionType(db, 10, levelNo: 2, Amount: 40m);
 
-        var service = new SponsorBonusService(db);
+        var service = new SponsorBonusService(db, new BuilderBonusSoloCalificadosTests.Calificacion());
         await service.ComputeAsync("AMB-SPONSOR", "MBR-001", "order-001", 99m, "seed", FixedNow, CancellationToken.None);
         await db.SaveChangesAsync();
 
@@ -138,7 +138,7 @@ public class SponsorBonusServiceTests
         await SeedProductAndOrderDetail(db, "order-001", "prod-lifestyle", membershipLevelId: 1);
         await SeedCommissionType(db, 10, levelNo: 2, Amount: 40m);
 
-        var service = new SponsorBonusService(db);
+        var service = new SponsorBonusService(db, new BuilderBonusSoloCalificadosTests.Calificacion());
         await service.ComputeAsync("AMB-SPONSOR", "MBR-001", "order-001", 99m, "seed", FixedNow, CancellationToken.None);
         await db.SaveChangesAsync();
 
@@ -154,7 +154,7 @@ public class SponsorBonusServiceTests
         await SeedProductAndOrderDetail(db, "order-001", "prod-001", membershipLevelId: 2);
         // No commission type seeded
 
-        var service = new SponsorBonusService(db);
+        var service = new SponsorBonusService(db, new BuilderBonusSoloCalificadosTests.Calificacion());
         await service.ComputeAsync("AMB-SPONSOR", "MBR-001", "order-001", 99m, "seed", FixedNow, CancellationToken.None);
 
         db.CommissionEarnings.Should().BeEmpty();
@@ -183,7 +183,7 @@ public class SponsorBonusServiceTests
         });
         await db.SaveChangesAsync();
 
-        var service = new SponsorBonusService(db);
+        var service = new SponsorBonusService(db, new BuilderBonusSoloCalificadosTests.Calificacion());
         await service.ComputeAsync("AMB-SPONSOR", "MBR-001", "order-001", 99m, "seed", FixedNow, CancellationToken.None);
 
         db.CommissionEarnings.Count().Should().Be(1);
@@ -196,7 +196,7 @@ public class SponsorBonusServiceTests
         await SeedProductAndOrderDetail(db, "order-001", "prod-001", membershipLevelId: 2);
         await SeedCommissionType(db, 10, levelNo: 2, Amount: 40m, paymentDelayDays: 7);
 
-        var service = new SponsorBonusService(db);
+        var service = new SponsorBonusService(db, new BuilderBonusSoloCalificadosTests.Calificacion());
         await service.ComputeAsync("AMB-SPONSOR", "MBR-001", "order-001", 99m, "seed", FixedNow, CancellationToken.None);
         await db.SaveChangesAsync();
 
@@ -216,7 +216,7 @@ public class SponsorBonusServiceTests
         await SeedProductAndOrderDetail(db, "order-001", "prod-001", membershipLevelId: 2);
         await SeedCommissionType(db, 10, levelNo: 2, Amount: null, percentage: 20m); // 20%
 
-        var service = new SponsorBonusService(db);
+        var service = new SponsorBonusService(db, new BuilderBonusSoloCalificadosTests.Calificacion());
         // order total = 100m, 20% = 20m
         await service.ComputeAsync("AMB-SPONSOR", "MBR-001", "order-001", 100m, "seed", FixedNow, CancellationToken.None);
         await db.SaveChangesAsync();
@@ -230,7 +230,7 @@ public class SponsorBonusServiceTests
     public async Task TryReverseAsync_WhenNoSponsorBonusTypesConfigured_DoesNothing()
     {
         await using var db = InMemoryDbHelper.Create();
-        var service = new SponsorBonusService(db);
+        var service = new SponsorBonusService(db, new BuilderBonusSoloCalificadosTests.Calificacion());
 
         await service.TryReverseAsync("MBR-001", "order-001", null, FixedNow, "actor", CancellationToken.None);
 
@@ -243,7 +243,7 @@ public class SponsorBonusServiceTests
         await using var db = InMemoryDbHelper.Create();
         await SeedCommissionType(db, 10, levelNo: 2, Amount: 40m);
 
-        var service = new SponsorBonusService(db);
+        var service = new SponsorBonusService(db, new BuilderBonusSoloCalificadosTests.Calificacion());
         await service.TryReverseAsync("MBR-001", "order-999", null, FixedNow, "actor", CancellationToken.None);
 
         db.CommissionEarnings.Should().BeEmpty();
@@ -271,7 +271,7 @@ public class SponsorBonusServiceTests
         await db.CommissionEarnings.AddAsync(earning);
         await db.SaveChangesAsync();
 
-        var service = new SponsorBonusService(db);
+        var service = new SponsorBonusService(db, new BuilderBonusSoloCalificadosTests.Calificacion());
         await service.TryReverseAsync("MBR-001", "order-001", "Chargeback", FixedNow, "actor", CancellationToken.None);
 
         var updated = db.CommissionEarnings.Single();
@@ -312,7 +312,7 @@ public class SponsorBonusServiceTests
         await db.CommissionEarnings.AddAsync(originalEarning);
         await db.SaveChangesAsync();
 
-        var service = new SponsorBonusService(db);
+        var service = new SponsorBonusService(db, new BuilderBonusSoloCalificadosTests.Calificacion());
         await service.TryReverseAsync("MBR-001", "order-001", "Cancelled", FixedNow, "actor", CancellationToken.None);
         await db.SaveChangesAsync();
 
@@ -367,7 +367,7 @@ public class SponsorBonusServiceTests
         await db.CommissionEarnings.AddRangeAsync(original, existingReversal);
         await db.SaveChangesAsync();
 
-        var service = new SponsorBonusService(db);
+        var service = new SponsorBonusService(db, new BuilderBonusSoloCalificadosTests.Calificacion());
         await service.TryReverseAsync("MBR-001", "order-001", null, FixedNow, "actor", CancellationToken.None);
 
         // Should still only have 2 earnings (no new reversal created)
@@ -396,7 +396,7 @@ public class SponsorBonusServiceTests
         });
         await db.SaveChangesAsync();
 
-        var service = new SponsorBonusService(db);
+        var service = new SponsorBonusService(db, new BuilderBonusSoloCalificadosTests.Calificacion());
         await service.TryReverseAsync("MBR-001", "order-001", null, FixedNow, "actor", CancellationToken.None);
 
         // No new earnings created

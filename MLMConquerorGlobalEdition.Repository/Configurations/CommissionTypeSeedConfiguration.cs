@@ -279,7 +279,7 @@ public class CommissionTypeSeedConfiguration : IEntityTypeConfiguration<Commissi
                 IsActive = true, IsRealTime = false,
                 NewMembers  = 6,
                 TriggerOrder = 1,
-                LifeTimeRank = 4,   // Gold = RankDefinition.SortOrder 4
+                LifeTimeRank = 2,   // Gold = RankDefinition.SortOrder 2 (el plan, p. 8: primer upline Gold)
                 MaxEnrollmentTeamPointsPerBranch = 0.5,
                 CreationDate = SeedDate, CreatedBy = "seed"
             },
@@ -294,7 +294,7 @@ public class CommissionTypeSeedConfiguration : IEntityTypeConfiguration<Commissi
                 IsActive = true, IsRealTime = false,
                 NewMembers  = 12,
                 TriggerOrder = 2,
-                LifeTimeRank = 5,   // Platinum = RankDefinition.SortOrder 5
+                LifeTimeRank = 3,   // Platinum = RankDefinition.SortOrder 3 (el plan, p. 8)
                 MaxEnrollmentTeamPointsPerBranch = 0.5,
                 CreationDate = SeedDate, CreatedBy = "seed"
             },
@@ -307,7 +307,7 @@ public class CommissionTypeSeedConfiguration : IEntityTypeConfiguration<Commissi
                 Percentage  = 20m, Amount = null,
                 PaymentDelayDays = 15,
                 IsActive = true, IsRealTime = false,
-                LifeTimeRank = 6,   // Jade = RankDefinition.SortOrder 6
+                LifeTimeRank = 5,   // Jade = RankDefinition.SortOrder 5 (el plan, p. 13: Presidential Club desde Jade)
                 ResidualBased = false,
                 CreationDate = SeedDate, CreatedBy = "seed"
             },
