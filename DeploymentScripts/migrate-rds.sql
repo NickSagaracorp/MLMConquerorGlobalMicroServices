@@ -17440,3 +17440,249 @@ END;
 COMMIT;
 GO
 
+BEGIN TRANSACTION;
+IF NOT EXISTS (
+    SELECT * FROM [__EFMigrationsHistory]
+    WHERE [MigrationId] = N'20261128000755_CorregirRangoDelBoostYDelPresidential'
+)
+BEGIN
+    EXEC(N'UPDATE [CommissionTypes] SET [LifeTimeRank] = 2
+    WHERE [Id] = 26;
+    SELECT @@ROWCOUNT');
+END;
+
+IF NOT EXISTS (
+    SELECT * FROM [__EFMigrationsHistory]
+    WHERE [MigrationId] = N'20261128000755_CorregirRangoDelBoostYDelPresidential'
+)
+BEGIN
+    EXEC(N'UPDATE [CommissionTypes] SET [LifeTimeRank] = 3
+    WHERE [Id] = 27;
+    SELECT @@ROWCOUNT');
+END;
+
+IF NOT EXISTS (
+    SELECT * FROM [__EFMigrationsHistory]
+    WHERE [MigrationId] = N'20261128000755_CorregirRangoDelBoostYDelPresidential'
+)
+BEGIN
+    EXEC(N'UPDATE [CommissionTypes] SET [LifeTimeRank] = 5
+    WHERE [Id] = 28;
+    SELECT @@ROWCOUNT');
+END;
+
+IF NOT EXISTS (
+    SELECT * FROM [__EFMigrationsHistory]
+    WHERE [MigrationId] = N'20261128000755_CorregirRangoDelBoostYDelPresidential'
+)
+BEGIN
+    INSERT INTO [__EFMigrationsHistory] ([MigrationId], [ProductVersion])
+    VALUES (N'20261128000755_CorregirRangoDelBoostYDelPresidential', N'10.0.11');
+END;
+
+COMMIT;
+GO
+
+BEGIN TRANSACTION;
+IF NOT EXISTS (
+    SELECT * FROM [__EFMigrationsHistory]
+    WHERE [MigrationId] = N'20261128011853_ResidualPorRangoActual'
+)
+BEGIN
+    EXEC(N'UPDATE [CommissionTypes] SET [CurrentRank] = 1
+    WHERE [Id] = 7;
+    SELECT @@ROWCOUNT');
+END;
+
+IF NOT EXISTS (
+    SELECT * FROM [__EFMigrationsHistory]
+    WHERE [MigrationId] = N'20261128011853_ResidualPorRangoActual'
+)
+BEGIN
+    EXEC(N'UPDATE [CommissionTypes] SET [CurrentRank] = 2
+    WHERE [Id] = 8;
+    SELECT @@ROWCOUNT');
+END;
+
+IF NOT EXISTS (
+    SELECT * FROM [__EFMigrationsHistory]
+    WHERE [MigrationId] = N'20261128011853_ResidualPorRangoActual'
+)
+BEGIN
+    EXEC(N'UPDATE [CommissionTypes] SET [CurrentRank] = 3
+    WHERE [Id] = 9;
+    SELECT @@ROWCOUNT');
+END;
+
+IF NOT EXISTS (
+    SELECT * FROM [__EFMigrationsHistory]
+    WHERE [MigrationId] = N'20261128011853_ResidualPorRangoActual'
+)
+BEGIN
+    EXEC(N'UPDATE [CommissionTypes] SET [CurrentRank] = 4
+    WHERE [Id] = 10;
+    SELECT @@ROWCOUNT');
+END;
+
+IF NOT EXISTS (
+    SELECT * FROM [__EFMigrationsHistory]
+    WHERE [MigrationId] = N'20261128011853_ResidualPorRangoActual'
+)
+BEGIN
+    EXEC(N'UPDATE [CommissionTypes] SET [CurrentRank] = 5
+    WHERE [Id] = 11;
+    SELECT @@ROWCOUNT');
+END;
+
+IF NOT EXISTS (
+    SELECT * FROM [__EFMigrationsHistory]
+    WHERE [MigrationId] = N'20261128011853_ResidualPorRangoActual'
+)
+BEGIN
+    EXEC(N'UPDATE [CommissionTypes] SET [CurrentRank] = 6
+    WHERE [Id] = 12;
+    SELECT @@ROWCOUNT');
+END;
+
+IF NOT EXISTS (
+    SELECT * FROM [__EFMigrationsHistory]
+    WHERE [MigrationId] = N'20261128011853_ResidualPorRangoActual'
+)
+BEGIN
+    EXEC(N'UPDATE [CommissionTypes] SET [CurrentRank] = 7
+    WHERE [Id] = 13;
+    SELECT @@ROWCOUNT');
+END;
+
+IF NOT EXISTS (
+    SELECT * FROM [__EFMigrationsHistory]
+    WHERE [MigrationId] = N'20261128011853_ResidualPorRangoActual'
+)
+BEGIN
+    EXEC(N'UPDATE [CommissionTypes] SET [CurrentRank] = 8
+    WHERE [Id] = 14;
+    SELECT @@ROWCOUNT');
+END;
+
+IF NOT EXISTS (
+    SELECT * FROM [__EFMigrationsHistory]
+    WHERE [MigrationId] = N'20261128011853_ResidualPorRangoActual'
+)
+BEGIN
+    EXEC(N'UPDATE [CommissionTypes] SET [CurrentRank] = 9
+    WHERE [Id] = 15;
+    SELECT @@ROWCOUNT');
+END;
+
+IF NOT EXISTS (
+    SELECT * FROM [__EFMigrationsHistory]
+    WHERE [MigrationId] = N'20261128011853_ResidualPorRangoActual'
+)
+BEGIN
+    EXEC(N'UPDATE [CommissionTypes] SET [CurrentRank] = 10
+    WHERE [Id] = 16;
+    SELECT @@ROWCOUNT');
+END;
+
+IF NOT EXISTS (
+    SELECT * FROM [__EFMigrationsHistory]
+    WHERE [MigrationId] = N'20261128011853_ResidualPorRangoActual'
+)
+BEGIN
+    EXEC(N'UPDATE [CommissionTypes] SET [CurrentRank] = 11
+    WHERE [Id] = 17;
+    SELECT @@ROWCOUNT');
+END;
+
+IF NOT EXISTS (
+    SELECT * FROM [__EFMigrationsHistory]
+    WHERE [MigrationId] = N'20261128011853_ResidualPorRangoActual'
+)
+BEGIN
+    EXEC(N'UPDATE [CommissionTypes] SET [CurrentRank] = 12
+    WHERE [Id] = 18;
+    SELECT @@ROWCOUNT');
+END;
+
+IF NOT EXISTS (
+    SELECT * FROM [__EFMigrationsHistory]
+    WHERE [MigrationId] = N'20261128011853_ResidualPorRangoActual'
+)
+BEGIN
+    EXEC(N'UPDATE [CommissionTypes] SET [CurrentRank] = 13
+    WHERE [Id] = 19;
+    SELECT @@ROWCOUNT');
+END;
+
+IF NOT EXISTS (
+    SELECT * FROM [__EFMigrationsHistory]
+    WHERE [MigrationId] = N'20261128011853_ResidualPorRangoActual'
+)
+BEGIN
+    EXEC(N'UPDATE [CommissionTypes] SET [CurrentRank] = 14
+    WHERE [Id] = 20;
+    SELECT @@ROWCOUNT');
+END;
+
+IF NOT EXISTS (
+    SELECT * FROM [__EFMigrationsHistory]
+    WHERE [MigrationId] = N'20261128011853_ResidualPorRangoActual'
+)
+BEGIN
+    EXEC(N'UPDATE [CommissionTypes] SET [CurrentRank] = 15
+    WHERE [Id] = 21;
+    SELECT @@ROWCOUNT');
+END;
+
+IF NOT EXISTS (
+    SELECT * FROM [__EFMigrationsHistory]
+    WHERE [MigrationId] = N'20261128011853_ResidualPorRangoActual'
+)
+BEGIN
+    EXEC(N'UPDATE [CommissionTypes] SET [CurrentRank] = 16
+    WHERE [Id] = 22;
+    SELECT @@ROWCOUNT');
+END;
+
+IF NOT EXISTS (
+    SELECT * FROM [__EFMigrationsHistory]
+    WHERE [MigrationId] = N'20261128011853_ResidualPorRangoActual'
+)
+BEGIN
+    EXEC(N'UPDATE [CommissionTypes] SET [CurrentRank] = 17
+    WHERE [Id] = 23;
+    SELECT @@ROWCOUNT');
+END;
+
+IF NOT EXISTS (
+    SELECT * FROM [__EFMigrationsHistory]
+    WHERE [MigrationId] = N'20261128011853_ResidualPorRangoActual'
+)
+BEGIN
+    EXEC(N'UPDATE [CommissionTypes] SET [CurrentRank] = 18
+    WHERE [Id] = 24;
+    SELECT @@ROWCOUNT');
+END;
+
+IF NOT EXISTS (
+    SELECT * FROM [__EFMigrationsHistory]
+    WHERE [MigrationId] = N'20261128011853_ResidualPorRangoActual'
+)
+BEGIN
+    EXEC(N'UPDATE [CommissionTypes] SET [CurrentRank] = 19
+    WHERE [Id] = 25;
+    SELECT @@ROWCOUNT');
+END;
+
+IF NOT EXISTS (
+    SELECT * FROM [__EFMigrationsHistory]
+    WHERE [MigrationId] = N'20261128011853_ResidualPorRangoActual'
+)
+BEGIN
+    INSERT INTO [__EFMigrationsHistory] ([MigrationId], [ProductVersion])
+    VALUES (N'20261128011853_ResidualPorRangoActual', N'10.0.11');
+END;
+
+COMMIT;
+GO
+
