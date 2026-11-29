@@ -10,7 +10,7 @@ namespace MLMConquerorGlobalEdition.Repository.Configurations;
 ///   ID 1 = Free / Lifestyle Ambassador (builder annual fee — no Member Bonus)
 ///   ID 2 = VIP          → Member Bonus $20  (1 qualification point/month)
 ///   ID 3 = Elite         → Member Bonus $40  (6 qualification points/month)
-///   ID 4 = Turbo         → Member Bonus $80  (6 qualification points/month)
+///   ID 4 = Turbo         → Member Bonus $40  (6 qualification points/month; solo la fila de Turbo, no Elite + Turbo)
 /// Prices are placeholders — configure via AdminAPI before going live.
 /// </summary>
 public class MembershipLevelConfiguration : IEntityTypeConfiguration<MembershipLevel>
@@ -64,7 +64,8 @@ public class MembershipLevelConfiguration : IEntityTypeConfiguration<MembershipL
                 CreationDate = SeedDate, CreatedBy = "seed"
             },
 
-            // 6 qualification points per month. Triggers $80 Member Bonus.
+            // 6 qualification points per month. Triggers the Turbo Member Bonus ($40 vigente; la Description de abajo
+            // aun dice $80: es dato sembrado con HasData y cambiarla pide migracion).
             new MembershipLevel
             {
                 Id = 4,

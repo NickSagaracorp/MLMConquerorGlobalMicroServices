@@ -409,7 +409,9 @@ public class CommissionsService : ICommissionsService
 
         earnByOrder.TryGetValue(1, out var fsb1Earn);
         var fsb1NormalEarned   = fsb1Earn != default && fsb1Earn.EarnedDate <= w1NormalEnd;
-        var fsb1ExtendedEarned = fsb1Earn != default && fsb1Earn.EarnedDate > w1NormalEnd && fsb1Earn.EarnedDate <= w1ExtEnd;
+        // Decision de Nick: la ventana 1 ganada en la extendida pierde las 2 y 3. Misma funcion que el motor.
+        var fsb1ExtendedEarned = fsb1Earn != default
+            && FastStartReglas.Ventana1GanadaEnExtendida(w1NormalEnd, w1ExtEnd, fsb1Earn.EarnedDate);
 
         earnByOrder.TryGetValue(2, out var fsb2Earn);
         earnByOrder.TryGetValue(3, out var fsb3Earn);
@@ -624,7 +626,6 @@ public class CommissionsService : ICommissionsService
             select new
             {
                 mp.MemberId,
-                g.HierarchyPath,
                 Points = (from o  in _db.Orders
                           join od in _db.OrderDetails on o.Id equals od.OrderId
                           join p  in _db.Products     on od.ProductId equals p.Id
@@ -642,12 +643,20 @@ public class CommissionsService : ICommissionsService
             select new { MemberId = gr.Key, Rango = gr.Max() }
         ).ToDictionaryAsync(x => x.MemberId, x => x.Rango, StringComparer.Ordinal, ct);
 
+        // El camino de cada alta es el de su nodo VIGENTE, la misma fuente que usa el motor (CaminosVigentes), para que
+        // la pantalla diga lo mismo que se paga aunque alguien tenga un nodo obsoleto.
+        var caminos = await CaminosVigentes.DeAsync(_db, altas.Select(a => a.MemberId).ToList(), ct);
+        var conCamino = altas
+            .Where(a => caminos.ContainsKey(a.MemberId))
+            .Select(a => new AltaBoost(a.MemberId, caminos[a.MemberId], a.Points))
+            .ToList();
+
         // Al miembro solo lo afectan los ascendientes entre el alta y el: se recorre ese tramo del camino.
         var rangosDeNivel = tipos.Select(t => t.LifeTimeRank).ToList();
         var creditos = tipos.Select(_ => new List<(string, string)>()).ToList();
-        foreach (var alta in altas)
+        foreach (var alta in conCamino)
         {
-            var segmentos = alta.HierarchyPath.Split('/', StringSplitOptions.RemoveEmptyEntries);
+            var segmentos = CaminosVigentes.Segmentos(alta.HierarchyPath);
             var yo = Array.IndexOf(segmentos, memberId);
             if (yo < 0) continue;
             foreach (var (nivel, upline, pierna) in BoostCreditos.DeUnAlta(segmentos[yo..], rangosDeNivel,
@@ -661,7 +670,7 @@ public class CommissionsService : ICommissionsService
             .ToList();
 
         return new SemanaBoost(inicio, me, tipos,
-            altas.Select(a => new AltaBoost(a.MemberId, a.HierarchyPath, a.Points)).ToList(),
+            conCamino,
             contados, rangos.TryGetValue(memberId, out var mio) ? mio : null);
     }
 

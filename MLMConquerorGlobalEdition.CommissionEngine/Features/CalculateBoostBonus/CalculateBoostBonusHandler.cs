@@ -6,6 +6,7 @@ using MLMConquerorGlobalEdition.Domain.Entities.Commission;
 using MLMConquerorGlobalEdition.Domain.Entities.Orders;
 using MLMConquerorGlobalEdition.Domain.Enums;
 using MLMConquerorGlobalEdition.Repository.Context;
+using MLMConquerorGlobalEdition.Repository.Queries;
 using MLMConquerorGlobalEdition.Repository.Services.Commissions;
 using MLMConquerorGlobalEdition.SharedKernel;
 
@@ -33,11 +34,19 @@ public class CalculateBoostBonusHandler
     {
         var now = _dateTime.Now;
 
-        // Comp plan: week runs Monday–Sunday
+        // La semana va de lunes a lunes (hora de Nueva York). Cualquier fecha pedida se lleva al lunes de su semana:
+        // asi la marca de "semana calculada" (PeriodDate y CommissionPeriodRuns por lunes) la reconoce y no se pagan
+        // dos veces las mismas altas con otra ventana de 7 dias. Sin fecha, la ultima semana cerrada.
         var weekStart = command.PeriodDate.HasValue
-            ? command.PeriodDate.Value.Date
-            : now.Date.AddDays(-(((int)now.DayOfWeek + 6) % 7));
+            ? LunesDe(command.PeriodDate.Value)
+            : LunesDe(now).AddDays(-7);
         var weekEnd = weekStart.AddDays(7);
+
+        // Una semana que no ha cerrado todavia puede cambiar: no se calcula.
+        if (weekEnd > now)
+            return Result<CalculationResultResponse>.Failure(
+                "WEEK_NOT_CLOSED",
+                $"Boost Bonus week starting {weekStart:yyyy-MM-dd} has not closed yet (closes {weekEnd:yyyy-MM-dd HH:mm}).");
 
         // Boost types: Gold ($600 / 6 members) and Platinum ($1,200 / 12 members).
         // Ordered ascending by LifeTimeRank so the Gold walk always happens before the Platinum walk.
@@ -99,12 +108,9 @@ public class CalculateBoostBonusHandler
             .Select(m => new { m.MemberId, m.EnrollDate })
             .ToDictionaryAsync(m => m.MemberId, m => m.EnrollDate, ct);
 
-        // ── Step 2: Enrollment tree paths for new members ──────────────────────
-        var newMemberPaths = await _db.GenealogyTree
-            .AsNoTracking()
-            .Where(g => eligibleNewMemberIds.Contains(g.MemberId))
-            .Select(g => new { g.MemberId, g.HierarchyPath })
-            .ToDictionaryAsync(g => g.MemberId, g => g.HierarchyPath, ct);
+        // ── Step 2: Camino del nodo VIGENTE de cada alta (la misma fuente que la pantalla del Boost) ──
+        // Antes un ToDictionary por MemberId sobre todas las filas: con dos nodos vivos fallaba la semana entera.
+        var newMemberPaths = await CaminosVigentes.DeAsync(_db, eligibleNewMemberIds, ct);
 
         // ── Step 3: Lifetime rank SortOrder per ambassador ─────────────────────
         // Comp plan: eligibility uses lifetime rank (highest ever achieved), not current rank.
@@ -151,7 +157,7 @@ public class CalculateBoostBonusHandler
 
             // segments = ["ROOT", "A", "B", ..., "newMemberId"]; la regla vive en BoostCreditos (la usa tambien
             // la pantalla del Boost).
-            var segments = path.Split('/', StringSplitOptions.RemoveEmptyEntries);
+            var segments = CaminosVigentes.Segmentos(path);
             var creditos = BoostCreditos.DeUnAlta(segments, rangosDeNivel,
                 id => ambassadorLifetimeRanks.TryGetValue(id, out var r) ? r : null);
 
@@ -213,7 +219,7 @@ public class CalculateBoostBonusHandler
             var half      = Math.Round(totalAmount / 2, 2);
             var remainder = totalAmount - half;
 
-            earnings.Add(MakeEarning(uplineId, commType, half, now, weekStart));
+            earnings.Add(MakeEarning(uplineId, commType, half, now, weekStart, weekEnd));
 
             // La otra mitad, retenida y repartida entre los miembros que contaron en el nivel pagado: cada
             // parte se libera con la recompra del mes siguiente de su miembro, con 14 dias de gracia (plan p. 8).
@@ -244,7 +250,8 @@ public class CalculateBoostBonusHandler
         CommissionType commType,
         decimal amount,
         DateTime now,
-        DateTime periodDate)
+        DateTime periodDate,
+        DateTime cierreDeLaSemana)
         => new()
         {
             BeneficiaryMemberId = beneficiaryId,
@@ -252,14 +259,18 @@ public class CalculateBoostBonusHandler
             Amount              = amount,
             Status              = CommissionEarningStatus.Pending,
             EarnedDate          = now,
-            // Del 1 al 15 se paga el 30 (el ultimo dia en febrero); del 16 al 31, el 15 del mes siguiente.
-            PaymentDate         = CommissionPaymentDates.Boost(now),
+            // Del 1 al 15 se paga el 30 (el ultimo dia en febrero); del 16 al 31, el 15 del mes siguiente. Contado
+            // desde el cierre de la semana calculada (el lunes siguiente), no desde la corrida: una semana calculada
+            // tarde por el barrido se paga cuando le tocaba.
+            PaymentDate         = CommissionPaymentDates.Boost(cierreDeLaSemana),
             PeriodDate          = periodDate,
             Notes               = "boost-qualification-50pct",
             CreatedBy           = _currentUser.UserId,
             CreationDate        = now,
             LastUpdateDate      = now
         };
+
+    private static DateTime LunesDe(DateTime d) => d.Date.AddDays(-(((int)d.DayOfWeek + 6) % 7));
 
     /// <summary>
     /// Deja la marca de que el periodo ya se calculo, solo si ya termino (un periodo en curso todavia puede

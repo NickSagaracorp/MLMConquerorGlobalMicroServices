@@ -78,8 +78,8 @@ public class CommissionsController : ControllerBase
     }
 
     /// <summary>
-    /// Triggers Fast Start Bonus calculation for a specific completed order.
-    /// Called in real-time when an order completes (or by admin for backfill).
+    /// Recalcula el Fast Start del patrocinador del comprador de un pedido completado, con la regla vigente
+    /// (la del alta y el barrido: mitad ya y mitad retenida hasta la recompra). Solo para uso manual.
     /// </summary>
     [HttpPost("calculate/fast-start-bonus")]
     [Authorize(Roles = CalculoRoles)]
@@ -112,7 +112,8 @@ public class CommissionsController : ControllerBase
 
     /// <summary>
     /// Runs the weekly Boost Bonus calculation.
-    /// Normally triggered by HangFire every Sunday; also callable by admin.
+    /// Normally triggered by HangFire on Mondays (New York time) for the week that closed; also callable by admin.
+    /// periodDate se lleva al lunes de su semana; una semana que no ha cerrado se rechaza (WEEK_NOT_CLOSED).
     /// </summary>
     [HttpPost("calculate/boost-bonus")]
     [Authorize(Roles = CalculoRoles)]

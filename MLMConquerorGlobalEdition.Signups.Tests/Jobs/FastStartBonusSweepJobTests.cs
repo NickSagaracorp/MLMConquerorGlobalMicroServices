@@ -107,9 +107,11 @@ public class FastStartBonusSweepJobTests
         retenidas.Should().HaveCount(2);
         retenidas.Sum(e => e.Amount).Should().Be(150m);
 
+        // La ventana 2 se abre desde que se califico (cuando R2 entro, ayer), no desde la corrida del barrido.
+        pagada.EarnedDate.Should().Be(Ahora.AddDays(-1));
         var guardado = db.CommissionCountDowns.Single();
-        guardado.FastStartBonus2Start.Should().Be(Ahora);
-        guardado.FastStartBonus2End.Should().Be(Ahora.AddDays(7));
+        guardado.FastStartBonus2Start.Should().Be(Ahora.AddDays(-1));
+        guardado.FastStartBonus2End.Should().Be(Ahora.AddDays(6));
     }
 
     [Fact]

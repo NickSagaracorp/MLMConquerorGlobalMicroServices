@@ -19,10 +19,11 @@ public class CalculateBoostBonusHandlerTests
     // weekStart = Monday Mar 23 2026
     private static DateTime WeekStart => FixedNow.Date.AddDays(-(((int)FixedNow.DayOfWeek + 6) % 7));
 
+    // El calculo corre cuando la semana ya cerro (una semana en curso se rechaza): por defecto, el lunes siguiente.
     private static Mock<IDateTimeProvider> Clock(DateTime? at = null)
     {
         var m = new Mock<IDateTimeProvider>();
-        m.Setup(d => d.Now).Returns(at ?? FixedNow);
+        m.Setup(d => d.Now).Returns(at ?? FixedNow.AddDays(7));
         return m;
     }
 
@@ -219,9 +220,10 @@ public class CalculateBoostBonusHandlerTests
     [Fact]
     public async Task Handle_WeekStartsOnMonday_NotSunday()
     {
-        // FixedNow is Monday Mar 23 2026 → weekStart should be Mar 23, not Mar 22 (Sunday)
-        var monday = new DateTime(2026, 3, 23, 12, 0, 0, DateTimeKind.Utc);
-        var expected = monday.Date; // Monday
+        // Sin fecha calcula la ultima semana cerrada: corriendo el lunes Mar 30 2026, la del lunes Mar 23 (no el
+        // domingo Mar 22).
+        var monday = new DateTime(2026, 3, 30, 12, 0, 0, DateTimeKind.Utc);
+        var expected = new DateTime(2026, 3, 23); // Monday
 
         await using var db = InMemoryDbHelper.Create();
         db.CommissionTypes.Add(BoostType(id: 1, newMembers: 6, amount: 600));
@@ -615,7 +617,7 @@ public class CalculateBoostBonusHandlerTests
     [Fact]
     public async Task Handle_WhenEarnedDay1to15_QualificationPayDateIs30thSameMonth()
     {
-        // Earned Jan 10 → qualification payout on Jan 30
+        // Semana del lunes Jan 5 (cierra el lunes Jan 12, dia 1-15) → qualification payout on Jan 30
         var earnedDate = new DateTime(2026, 1, 10, 12, 0, 0, DateTimeKind.Utc);
         // weekStart = Monday of that week
         var weekStart = earnedDate.Date.AddDays(-(((int)earnedDate.DayOfWeek + 6) % 7));
@@ -635,7 +637,7 @@ public class CalculateBoostBonusHandlerTests
                 $"/AMB-GOLD/NEW-{i}/");
         await db.SaveChangesAsync();
 
-        var handler = new CalculateBoostBonusHandler(db, Clock(earnedDate).Object, User().Object);
+        var handler = new CalculateBoostBonusHandler(db, Clock(weekStart.AddDays(7).AddHours(2)).Object, User().Object);
         await handler.Handle(new CalculateBoostBonusCommand(weekStart), CancellationToken.None);
 
         var qualEarning = await db.CommissionEarnings
@@ -647,7 +649,7 @@ public class CalculateBoostBonusHandlerTests
     [Fact]
     public async Task Handle_WhenEarnedDay16to31_QualificationPayDateIs15thNextMonth()
     {
-        // Earned Jan 20 → qualification payout on Feb 15
+        // Semana del lunes Jan 19 (cierra el lunes Jan 26, dia 16-31) → qualification payout on Feb 15
         var earnedDate = new DateTime(2026, 1, 20, 12, 0, 0, DateTimeKind.Utc);
         var weekStart  = earnedDate.Date.AddDays(-(((int)earnedDate.DayOfWeek + 6) % 7));
 
@@ -666,7 +668,7 @@ public class CalculateBoostBonusHandlerTests
                 $"/AMB-GOLD/NEW-{i}/");
         await db.SaveChangesAsync();
 
-        var handler = new CalculateBoostBonusHandler(db, Clock(earnedDate).Object, User().Object);
+        var handler = new CalculateBoostBonusHandler(db, Clock(weekStart.AddDays(7).AddHours(2)).Object, User().Object);
         await handler.Handle(new CalculateBoostBonusCommand(weekStart), CancellationToken.None);
 
         var qualEarning = await db.CommissionEarnings
@@ -697,7 +699,7 @@ public class CalculateBoostBonusHandlerTests
                 $"/AMB-GOLD/NEW-{i}/");
         await db.SaveChangesAsync();
 
-        var handler = new CalculateBoostBonusHandler(db, Clock(earnedDate).Object, User().Object);
+        var handler = new CalculateBoostBonusHandler(db, Clock(weekStart.AddDays(7).AddHours(2)).Object, User().Object);
         await handler.Handle(new CalculateBoostBonusCommand(weekStart), CancellationToken.None);
 
         var held = await db.CommissionEarnings.Where(e => e.Status == CommissionEarningStatus.OnHold).ToListAsync();
