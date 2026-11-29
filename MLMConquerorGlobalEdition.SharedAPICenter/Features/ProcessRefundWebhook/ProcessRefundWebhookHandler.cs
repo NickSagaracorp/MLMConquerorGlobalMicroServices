@@ -3,6 +3,7 @@ using Microsoft.EntityFrameworkCore;
 using MLMConquerorGlobalEdition.Domain.Entities.Orders;
 using MLMConquerorGlobalEdition.Repository.Context;
 using MLMConquerorGlobalEdition.Repository.Services.Billing;
+using MLMConquerorGlobalEdition.Repository.Services.Commissions;
 using MLMConquerorGlobalEdition.Repository.Services.Teams;
 using MLMConquerorGlobalEdition.SharedKernel;
 using MLMConquerorGlobalEdition.SharedKernel.Interfaces;
@@ -23,7 +24,8 @@ namespace MLMConquerorGlobalEdition.SharedAPICenter.Features.ProcessRefundWebhoo
 ///   order becomes Refunded.
 /// - On top of that, a FULL refund or chargeback (explicit amount &gt; 0 and &gt;= the payment; 0 or missing is
 ///   not full) of the current order of a membership cancels it (RefundedMembershipOrders, shared with the admin refund)
-///   and stops its recurring billing.
+///   and stops its recurring billing. If that order is the member's signup order and it was charged 14 days ago or
+///   less, the signup commissions are reversed too (SignupCommissionReversal, the same logic as every other trigger).
 /// </summary>
 public class ProcessRefundWebhookHandler : IRequestHandler<ProcessRefundWebhookCommand, Result<bool>>
 {
@@ -98,6 +100,9 @@ public class ProcessRefundWebhookHandler : IRequestHandler<ProcessRefundWebhookC
         try
         {
             await RefundedMembershipOrders.CancelSubscriptionAsync(_db, order.Id, now, actor, ct);
+            // Si es el pedido del alta y el cobro fue hace 14 dias o menos, sus comisiones se revierten en el mismo guardado.
+            await new SignupCommissionReversal(_db).ReverseAsync(order.MemberId,
+                "Refund or chargeback of the signup order within 14 days of the charge.", now, actor, ct, orderId: order.Id);
             await _db.SaveChangesAsync(ct);
         }
         finally

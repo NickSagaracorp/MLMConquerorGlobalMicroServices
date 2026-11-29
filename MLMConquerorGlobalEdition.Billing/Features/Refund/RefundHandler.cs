@@ -6,6 +6,7 @@ using MLMConquerorGlobalEdition.Domain.Entities.Orders;
 using MLMConquerorGlobalEdition.Domain.Enums;
 using MLMConquerorGlobalEdition.Repository.Context;
 using MLMConquerorGlobalEdition.Repository.Services.Billing;
+using MLMConquerorGlobalEdition.Repository.Services.Commissions;
 using MLMConquerorGlobalEdition.Repository.Services.Teams;
 using MLMConquerorGlobalEdition.SharedKernel;
 
@@ -129,6 +130,9 @@ public class RefundHandler : IRequestHandler<RefundCommand, Result<bool>>
             try
             {
                 await RefundedMembershipOrders.CancelSubscriptionAsync(_db, order.Id, Now, _currentUser.UserId, ct);
+                // Si es el pedido del alta y el cobro fue hace 14 dias o menos, sus comisiones se revierten en el mismo guardado.
+                await new SignupCommissionReversal(_db).ReverseAsync(order.MemberId, RefundReason(req.Reason), Now,
+                    _currentUser.UserId ?? "admin", ct, orderId: order.Id);
                 await _db.SaveChangesAsync(ct);
             }
             finally
@@ -144,4 +148,9 @@ public class RefundHandler : IRequestHandler<RefundCommand, Result<bool>>
         }
         return Result<bool>.Success(true);
     }
+
+    private static string RefundReason(string? reason) =>
+        string.IsNullOrWhiteSpace(reason)
+            ? "Refund of the signup order within 14 days of the charge."
+            : $"Refund of the signup order within 14 days of the charge: {reason.Trim()}";
 }

@@ -6,6 +6,7 @@ using MLMConquerorGlobalEdition.Domain.Entities.Membership;
 using MLMConquerorGlobalEdition.Domain.Entities.Orders;
 using MLMConquerorGlobalEdition.Repository.Context;
 using MLMConquerorGlobalEdition.Repository.Services.Billing;
+using MLMConquerorGlobalEdition.Repository.Services.Commissions;
 using MLMConquerorGlobalEdition.Repository.Services.Teams;
 using MLMConquerorGlobalEdition.SharedKernel;
 using MLMConquerorGlobalEdition.SharedKernel.Interfaces;
@@ -24,7 +25,8 @@ namespace MLMConquerorGlobalEdition.AdminAPI.Features.Members.UpdateMemberStatus
 /// <para>
 /// Suspended o Inactive retienen (OnHold) las membresias activas y paran su cobro;
 /// Terminated las cancela; volver a Active reactiva solo las que retuvo el admin (<see cref="AccountStatusMemberships"/>).
-/// Los puntos de toda la linea los resta y los devuelve el interceptor. Volver a Active desde Terminated no se bloquea
+/// Suspended y Terminated revierten ademas las comisiones del alta si su cobro fue hace 14 dias o menos
+/// (<see cref="SignupCommissionReversal"/>). Los puntos de toda la linea los resta y los devuelve el interceptor. Volver a Active desde Terminated no se bloquea
 /// (como hasta ahora), pero no reactiva nada: sus membresias quedaron canceladas.
 /// </para>
 /// </summary>
@@ -152,6 +154,16 @@ public class UpdateMemberStatusHandler : IRequestHandler<UpdateMemberStatusComma
                 _db, member.MemberId, now, _currentUser.UserId, cancellationToken);
         }
 
+        // Suspender o terminar revierte las comisiones del alta si el cobro fue hace 14 dias o menos (decision de Nick);
+        // despues no se revierte nada. Volver a Active no las devuelve.
+        if (request.Request.Status is MemberAccountStatus.Suspended or MemberAccountStatus.Terminated
+            && oldStatus != request.Request.Status)
+        {
+            await new SignupCommissionReversal(_db).ReverseAsync(
+                member.MemberId, AdminReversalReason(request.Request.Status, request.Request.Reason), now,
+                _currentUser.UserId ?? "admin", cancellationToken);
+        }
+
         await _db.SaveChangesAsync(cancellationToken);
 
         // Cache invalidation — the member's profile snapshot in BizCenter and
@@ -180,6 +192,11 @@ public class UpdateMemberStatusHandler : IRequestHandler<UpdateMemberStatusComma
 
         return Result<AdminMemberDto>.Success(dto);
     }
+
+    private static string AdminReversalReason(MemberAccountStatus status, string? reason) =>
+        string.IsNullOrWhiteSpace(reason)
+            ? $"Account {status} by admin within 14 days of the signup charge."
+            : $"Account {status} by admin within 14 days of the signup charge: {reason.Trim()}";
 
     /// <summary>
     /// El pedido del alta (el primero del miembro, por fecha) está en Processing, o hay un pago de Entrax del

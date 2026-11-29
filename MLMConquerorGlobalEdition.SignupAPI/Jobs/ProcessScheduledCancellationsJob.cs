@@ -5,7 +5,7 @@ using MLMConquerorGlobalEdition.Domain.Entities.Membership;
 using MLMConquerorGlobalEdition.Domain.Enums;
 using MLMConquerorGlobalEdition.Repository.Context;
 using MLMConquerorGlobalEdition.Repository.Services.Billing;
-using MLMConquerorGlobalEdition.SignupAPI.Services;
+using MLMConquerorGlobalEdition.Repository.Services.Commissions;
 
 namespace MLMConquerorGlobalEdition.SignupAPI.Jobs;
 
@@ -20,14 +20,11 @@ public class ProcessScheduledCancellationsJob
 {
     private readonly AppDbContext _db;
     private readonly IDateTimeProvider _dateTime;
-    private readonly ISponsorBonusService _sponsorBonus;
 
-    public ProcessScheduledCancellationsJob(
-        AppDbContext db, IDateTimeProvider dateTime, ISponsorBonusService sponsorBonus)
+    public ProcessScheduledCancellationsJob(AppDbContext db, IDateTimeProvider dateTime)
     {
         _db = db;
         _dateTime = dateTime;
-        _sponsorBonus = sponsorBonus;
     }
 
     public async Task ExecuteAsync(CancellationToken ct = default)
@@ -142,37 +139,11 @@ public class ProcessScheduledCancellationsJob
         await MembershipBillingStops.StopForSubscriptionsAsync(_db, due.Select(s => s.Id).ToList(),
             MembershipBillingStops.ReasonMembershipCancelled, now, "system", ct);
 
-        // Load signup subscriptions for all cancelled members
-        var signupSubs = await _db.MembershipSubscriptions
-            .AsNoTracking()
-            .Where(s => memberIds.Contains(s.MemberId)
-                     && s.ChangeReason == SubscriptionChangeReason.New
-                     && s.LastOrderId != null)
-            .ToListAsync(ct);
-
-        var signupOrderIds = signupSubs
-            .Select(s => s.LastOrderId!)
-            .Distinct()
-            .ToList();
-
-        var signupOrders = signupOrderIds.Count > 0
-            ? await _db.Orders
-                .AsNoTracking()
-                .Where(o => signupOrderIds.Contains(o.Id))
-                .ToDictionaryAsync(o => o.Id, ct)
-            : new Dictionary<string, Domain.Entities.Orders.Orders>();
-
-        foreach (var sub in signupSubs)
-        {
-            if (sub.LastOrderId is null) continue;
-            if (!signupOrders.TryGetValue(sub.LastOrderId, out var signupOrder)) continue;
-            if ((now - signupOrder.OrderDate).TotalDays > 14) continue;
-
-            await _sponsorBonus.TryReverseAsync(
-                sub.MemberId, sub.LastOrderId,
-                "Scheduled cancellation within 14-day window.",
-                now, "system", ct);
-        }
+        // Las comisiones del alta de cada miembro cancelado, solo dentro de los 14 dias del cobro (la misma logica que la
+        // cancelacion inmediata, la devolucion, el contracargo y el admin).
+        foreach (var memberId in memberIds)
+            await new SignupCommissionReversal(_db).ReverseAsync(
+                memberId, "Scheduled cancellation within 14-day window.", now, "system", ct);
 
         await _db.SaveChangesAsync(ct);
     }

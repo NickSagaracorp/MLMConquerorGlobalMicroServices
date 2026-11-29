@@ -61,7 +61,7 @@ public class CancelMembershipHandlerTests
     {
         await using var db = InMemoryDbHelper.Create();
         var sponsorBonus = new Mock<ISponsorBonusService>();
-        var handler = new CancelMembershipHandler(db, DateTimeProvider().Object, sponsorBonus.Object);
+        var handler = new CancelMembershipHandler(db, DateTimeProvider().Object);
 
         var result = await handler.Handle(
             new CancelMembershipCommand("NON-EXISTENT", null), CancellationToken.None);
@@ -88,7 +88,7 @@ public class CancelMembershipHandlerTests
         await db.SaveChangesAsync();
 
         var sponsorBonus = new Mock<ISponsorBonusService>();
-        var handler = new CancelMembershipHandler(db, DateTimeProvider().Object, sponsorBonus.Object);
+        var handler = new CancelMembershipHandler(db, DateTimeProvider().Object);
 
         var result = await handler.Handle(
             new CancelMembershipCommand("AMB-000001", null), CancellationToken.None);
@@ -105,7 +105,7 @@ public class CancelMembershipHandlerTests
 
         var futureDate = FixedNow.AddDays(15);
         var sponsorBonus = new Mock<ISponsorBonusService>();
-        var handler = new CancelMembershipHandler(db, DateTimeProvider().Object, sponsorBonus.Object);
+        var handler = new CancelMembershipHandler(db, DateTimeProvider().Object);
 
         var result = await handler.Handle(
             new CancelMembershipCommand("AMB-000001", "No longer interested", futureDate), CancellationToken.None);
@@ -140,7 +140,7 @@ public class CancelMembershipHandlerTests
             It.IsAny<DateTime>(), It.IsAny<string>(), It.IsAny<CancellationToken>()))
             .Returns(Task.CompletedTask);
 
-        var handler = new CancelMembershipHandler(db, DateTimeProvider().Object, sponsorBonus.Object);
+        var handler = new CancelMembershipHandler(db, DateTimeProvider().Object);
 
         var result = await handler.Handle(
             new CancelMembershipCommand("AMB-000001", "Leaving", null), CancellationToken.None);
@@ -160,69 +160,97 @@ public class CancelMembershipHandlerTests
         statusHistory!.NewStatus.Should().Be(MemberAccountStatus.Inactive);
     }
 
-    [Fact]
-    public async Task Handle_WhenSignupOrderWithin14Days_CallsTryReverseAsync()
+    private static async Task SeedSignupOrderWithMemberBonus(
+        MLMConquerorGlobalEdition.Repository.Context.AppDbContext db, string orderId, string memberId, DateTime orderDate)
     {
-        await using var db = InMemoryDbHelper.Create();
-        var orderId = "order-001";
-
-        // Order created 5 days ago — within 14-day chargeback window
         await db.Orders.AddAsync(new Orders
         {
             Id = orderId,
-            MemberId = "AMB-000001",
-            OrderDate = FixedNow.AddDays(-5),
-            CreatedBy = "AMB-000001",
+            MemberId = memberId,
+            OrderDate = orderDate,
+            Status = OrderStatus.Completed,
+            CreatedBy = memberId,
             LastUpdateDate = FixedNow
         });
+        await db.CommissionTypes.AddAsync(new MLMConquerorGlobalEdition.Domain.Entities.Commission.CommissionType
+        {
+            Id = 2, Name = "Member Bonus Elite", CommissionCategoryId = 1, IsActive = true, IsSponsorBonus = true,
+            LevelNo = 3, Amount = 40m, CreatedBy = "seed"
+        });
+        await db.CommissionEarnings.AddAsync(new MLMConquerorGlobalEdition.Domain.Entities.Commission.CommissionEarning
+        {
+            BeneficiaryMemberId = "AMB-SPONSOR",
+            SourceMemberId = memberId,
+            SourceOrderId = orderId,
+            CommissionTypeId = 2,
+            Amount = 40m,
+            Status = CommissionEarningStatus.Pending,
+            EarnedDate = orderDate,
+            PaymentDate = orderDate.AddDays(4),
+            CreatedBy = "seed"
+        });
         await db.SaveChangesAsync();
-
-        await SeedMemberWithActiveSubscription(db, "AMB-000001", lastOrderId: orderId);
-
-        var sponsorBonus = new Mock<ISponsorBonusService>();
-        sponsorBonus.Setup(s => s.TryReverseAsync(
-            "AMB-000001", orderId, It.IsAny<string?>(),
-            FixedNow, "AMB-000001", It.IsAny<CancellationToken>()))
-            .Returns(Task.CompletedTask);
-
-        var handler = new CancelMembershipHandler(db, DateTimeProvider().Object, sponsorBonus.Object);
-
-        await handler.Handle(new CancelMembershipCommand("AMB-000001", "Refund request", null), CancellationToken.None);
-
-        sponsorBonus.Verify(
-            s => s.TryReverseAsync("AMB-000001", orderId, It.IsAny<string?>(),
-                                   FixedNow, "AMB-000001", It.IsAny<CancellationToken>()),
-            Times.Once);
     }
 
     [Fact]
-    public async Task Handle_WhenSignupOrderOlderThan14Days_DoesNotCallTryReverseAsync()
+    public async Task Handle_WhenSignupChargedWithin14Days_ReversesSignupCommissions()
     {
         await using var db = InMemoryDbHelper.Create();
-        var orderId = "order-002";
+        await SeedSignupOrderWithMemberBonus(db, "order-001", "AMB-000001", FixedNow.AddDays(-5));
+        await SeedMemberWithActiveSubscription(db, "AMB-000001", lastOrderId: "order-001");
 
-        // Order created 15 days ago — outside 14-day chargeback window
-        await db.Orders.AddAsync(new Orders
-        {
-            Id = orderId,
-            MemberId = "AMB-000002",
-            OrderDate = FixedNow.AddDays(-15),
-            CreatedBy = "AMB-000002",
-            LastUpdateDate = FixedNow
-        });
-        await db.SaveChangesAsync();
+        var handler = new CancelMembershipHandler(db, DateTimeProvider().Object);
+        await handler.Handle(new CancelMembershipCommand("AMB-000001", "Refund request", null), CancellationToken.None);
 
-        await SeedMemberWithActiveSubscription(db, "AMB-000002", lastOrderId: orderId);
+        var bonus = db.CommissionEarnings.Single();
+        bonus.Status.Should().Be(CommissionEarningStatus.Cancelled);
+        bonus.Notes.Should().Contain("Refund request");
+    }
 
-        var sponsorBonus = new Mock<ISponsorBonusService>();
-        var handler = new CancelMembershipHandler(db, DateTimeProvider().Object, sponsorBonus.Object);
+    [Fact]
+    public async Task Handle_WhenSignupChargedMoreThan14DaysAgo_DoesNotReverse()
+    {
+        await using var db = InMemoryDbHelper.Create();
+        await SeedSignupOrderWithMemberBonus(db, "order-002", "AMB-000002", FixedNow.AddDays(-15));
+        await SeedMemberWithActiveSubscription(db, "AMB-000002", lastOrderId: "order-002");
 
+        var handler = new CancelMembershipHandler(db, DateTimeProvider().Object);
         await handler.Handle(new CancelMembershipCommand("AMB-000002", null, null), CancellationToken.None);
 
-        sponsorBonus.Verify(
-            s => s.TryReverseAsync(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<string?>(),
-                                   It.IsAny<DateTime>(), It.IsAny<string>(), It.IsAny<CancellationToken>()),
-            Times.Never);
+        db.CommissionEarnings.Single().Status.Should().Be(CommissionEarningStatus.Pending);
+    }
+
+    [Fact]
+    public async Task Handle_AfterARenewal_StillFindsTheSignupOrder()
+    {
+        // La renovacion pisa LastOrderId de la suscripcion de alta; el reverso busca el pedido del alta (el primero).
+        await using var db = InMemoryDbHelper.Create();
+        await SeedSignupOrderWithMemberBonus(db, "order-alta", "AMB-000003", FixedNow.AddDays(-6));
+        await db.Orders.AddAsync(new Orders
+        {
+            Id = "order-cambio", MemberId = "AMB-000003", OrderDate = FixedNow.AddDays(-2),
+            Status = OrderStatus.Completed, CreatedBy = "seed", LastUpdateDate = FixedNow
+        });
+        await db.SaveChangesAsync();
+        await SeedMemberWithActiveSubscription(db, "AMB-000003", lastOrderId: "order-cambio");
+
+        await new CancelMembershipHandler(db, DateTimeProvider().Object)
+            .Handle(new CancelMembershipCommand("AMB-000003", null, null), CancellationToken.None);
+
+        db.CommissionEarnings.Single().Status.Should().Be(CommissionEarningStatus.Cancelled);
+    }
+
+    [Fact]
+    public async Task Handle_WhenCancellationIsScheduledForTheFuture_DoesNotReverseYet()
+    {
+        await using var db = InMemoryDbHelper.Create();
+        await SeedSignupOrderWithMemberBonus(db, "order-004", "AMB-000004", FixedNow.AddDays(-3));
+        await SeedMemberWithActiveSubscription(db, "AMB-000004", lastOrderId: "order-004");
+
+        await new CancelMembershipHandler(db, DateTimeProvider().Object)
+            .Handle(new CancelMembershipCommand("AMB-000004", null, FixedNow.AddDays(10)), CancellationToken.None);
+
+        db.CommissionEarnings.Single().Status.Should().Be(CommissionEarningStatus.Pending);
     }
 
     [Fact]
@@ -285,7 +313,7 @@ public class CancelMembershipHandlerTests
             It.IsAny<DateTime>(), It.IsAny<string>(), It.IsAny<CancellationToken>()))
             .Returns(Task.CompletedTask);
 
-        var handler = new CancelMembershipHandler(db, DateTimeProvider().Object, sponsorBonus.Object);
+        var handler = new CancelMembershipHandler(db, DateTimeProvider().Object);
         await handler.Handle(new CancelMembershipCommand("AMB-000001", null, null), CancellationToken.None);
         // Plan Q (DQ16): la resta de la linea de patrocinio llega por la cola de estadisticas.
         await new MLMConquerorGlobalEdition.Repository.Jobs.ApplyMemberStatisticDeltasJob(

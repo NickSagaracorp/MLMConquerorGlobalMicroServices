@@ -1,17 +1,23 @@
 using MediatR;
 using Microsoft.EntityFrameworkCore;
-using MLMConquerorGlobalEdition.Domain.Entities.Commission;
-using MLMConquerorGlobalEdition.Domain.Enums;
 using MLMConquerorGlobalEdition.Repository.Context;
+using MLMConquerorGlobalEdition.Repository.Services.Commissions;
 using MLMConquerorGlobalEdition.CommissionEngine.DTOs;
 using MLMConquerorGlobalEdition.CommissionEngine.Services;
 using MLMConquerorGlobalEdition.SharedKernel;
 
 namespace MLMConquerorGlobalEdition.CommissionEngine.Features.ReverseSponsorBonus;
 
+/// <summary>
+/// Ruta manual del reverso del alta. Usa la misma logica que la cancelacion, la devolucion, el contracargo y el admin
+/// (<see cref="SignupCommissionReversal"/>): revierte TODAS las comisiones del alta (Member, Builder de todos los niveles,
+/// Fast Start y Boost), solo si el pedido es el del alta del miembro y su cobro fue hace 14 dias o menos.
+/// </summary>
 public class ReverseSponsorBonusHandler
     : IRequestHandler<ReverseSponsorBonusCommand, Result<CalculationResultResponse>>
 {
+    private const string CommissionTypeName = "SponsorBonusReversal";
+
     private readonly AppDbContext _db;
     private readonly IDateTimeProvider _dateTime;
     private readonly ICurrentUserService _currentUser;
@@ -29,132 +35,46 @@ public class ReverseSponsorBonusHandler
     {
         var now = _dateTime.Now;
 
-        var signupOrder = await _db.Orders
-            .AsNoTracking()
-            .FirstOrDefaultAsync(o => o.Id == command.SignupOrderId, ct);
-
-        if (signupOrder is null)
+        var orderExists = await _db.Orders.AsNoTracking().AnyAsync(o => o.Id == command.SignupOrderId, ct);
+        if (!orderExists)
             return Result<CalculationResultResponse>.Failure(
                 "ORDER_NOT_FOUND", $"Order '{command.SignupOrderId}' not found.");
 
-        if ((now - signupOrder.OrderDate).TotalDays > 14)
-            return Result<CalculationResultResponse>.Success(new CalculationResultResponse
-            {
-                CommissionType = "SponsorBonusReversal",
-                RecordsCreated = 0,
-                TotalAmountCalculated = 0,
-                PeriodDate = now,
-                SkippedReasons = new()
-                {
-                    $"Order '{command.SignupOrderId}' is outside the 14-day reversal window."
-                }
-            });
+        var reason = string.IsNullOrWhiteSpace(command.Reason)
+            ? "Cancellation within 14-day chargeback window."
+            : command.Reason.Trim();
 
-        var sponsorBonusTypeIds = await _db.CommissionTypes
-            .AsNoTracking()
-            .Where(t => t.IsSponsorBonus)
-            .Select(t => t.Id)
-            .ToListAsync(ct);
+        var result = await new SignupCommissionReversal(_db).ReverseAsync(
+            command.CancelledMemberId, reason, now, _currentUser.UserId ?? "system", ct, orderId: command.SignupOrderId);
 
-        if (sponsorBonusTypeIds.Count == 0)
-            return Result<CalculationResultResponse>.Success(new CalculationResultResponse
-            {
-                CommissionType = "SponsorBonusReversal",
-                RecordsCreated = 0,
-                TotalAmountCalculated = 0,
-                PeriodDate = now,
-                SkippedReasons = new() { "No sponsor bonus commission types configured." }
-            });
-
-        var earning = await _db.CommissionEarnings
-            .Include(e => e.CommissionType)
-            .FirstOrDefaultAsync(e => e.SourceOrderId == command.SignupOrderId
-                                   && e.SourceMemberId == command.CancelledMemberId
-                                   && sponsorBonusTypeIds.Contains(e.CommissionTypeId), ct);
-
-        if (earning is null)
-            return Result<CalculationResultResponse>.Success(new CalculationResultResponse
-            {
-                CommissionType = "SponsorBonusReversal",
-                RecordsCreated = 0,
-                TotalAmountCalculated = 0,
-                PeriodDate = now,
-                SkippedReasons = new()
-                {
-                    $"No sponsor bonus earning found for order '{command.SignupOrderId}'."
-                }
-            });
-
-        var note = command.Reason?.Trim().Length > 0
-            ? command.Reason
-            : "Cancellation within 14-day chargeback window.";
-
-        int recordsCreated = 0;
-        decimal totalAmount = 0;
-
-        if (earning.Status == CommissionEarningStatus.Pending)
+        var skipped = new List<string>();
+        switch (result.Outcome)
         {
-            // Domain method cancels the pending earning in place
-            earning.Cancel(note);
-            earning.LastUpdateBy = _currentUser.UserId;
+            case SignupReversalOutcome.NoSignupOrder:
+            case SignupReversalOutcome.NotSignupOrder:
+                skipped.Add($"Order '{command.SignupOrderId}' is not the signup order of member '{command.CancelledMemberId}'.");
+                break;
+            case SignupReversalOutcome.OutsideWindow:
+                skipped.Add($"Order '{command.SignupOrderId}' is outside the {SignupCommissionReversal.WindowDays}-day reversal window " +
+                            $"(charged {result.ChargedAt:yyyy-MM-dd HH:mm}).");
+                break;
+            default:
+                if (result.Cancelled + result.CounterEntries == 0 && result.Skipped.Count == 0)
+                    skipped.Add($"No commission to reverse for order '{command.SignupOrderId}'.");
+                if (result.Cancelled > 0)
+                    skipped.Add($"{result.Cancelled} pending or on-hold earning(s) cancelled in place.");
+                skipped.AddRange(result.Skipped);
+                await _db.SaveChangesAsync(ct);
+                break;
         }
-        else if (earning.Status == CommissionEarningStatus.Paid)
-        {
-            var reverseCommTypeId = earning.CommissionType!.ReverseId;
-            if (reverseCommTypeId == 0)
-                return Result<CalculationResultResponse>.Failure(
-                    "NO_REVERSE_TYPE",
-                    $"Commission type '{earning.CommissionTypeId}' has no ReverseId configured.");
-
-            var reverseType = await _db.CommissionTypes
-                .AsNoTracking()
-                .FirstOrDefaultAsync(t => t.Id == reverseCommTypeId && t.IsActive, ct);
-
-            if (reverseType is null)
-                return Result<CalculationResultResponse>.Failure(
-                    "REVERSE_TYPE_NOT_FOUND",
-                    $"Reversal commission type '{reverseCommTypeId}' not found or inactive.");
-
-            // Idempotency: skip if reversal already exists
-            var reversalExists = await _db.CommissionEarnings
-                .AnyAsync(e => e.SourceOrderId == command.SignupOrderId
-                            && e.SourceMemberId == command.CancelledMemberId
-                            && e.CommissionTypeId == reverseCommTypeId, ct);
-
-            if (!reversalExists)
-            {
-                var reversal = new CommissionEarning
-                {
-                    BeneficiaryMemberId = earning.BeneficiaryMemberId,
-                    SourceMemberId = command.CancelledMemberId,
-                    SourceOrderId = command.SignupOrderId,
-                    CommissionTypeId = reverseCommTypeId,
-                    Amount = -earning.Amount,
-                    Status = CommissionEarningStatus.Pending,
-                    EarnedDate = now,
-                    PaymentDate = now.AddDays(reverseType.PaymentDelayDays),
-                    PeriodDate = now.Date,
-                    Notes = $"Reversal of sponsor bonus (earning {earning.Id}) — {note}",
-                    CreatedBy = _currentUser.UserId,
-                    CreationDate = now,
-                    LastUpdateDate = now
-                };
-
-                await _db.CommissionEarnings.AddAsync(reversal, ct);
-                recordsCreated = 1;
-                totalAmount = reversal.Amount;
-            }
-        }
-        // Status = Cancelled → already reversed, no action needed
-
-        await _db.SaveChangesAsync(ct);
 
         return Result<CalculationResultResponse>.Success(new CalculationResultResponse
         {
-            CommissionType = "SponsorBonusReversal",
-            RecordsCreated = recordsCreated,
-            TotalAmountCalculated = totalAmount,
-            PeriodDate = now
+            CommissionType        = CommissionTypeName,
+            RecordsCreated        = result.CounterEntries,
+            TotalAmountCalculated = result.CounterAmount,
+            PeriodDate            = now,
+            SkippedReasons        = skipped
         });
     }
 }
