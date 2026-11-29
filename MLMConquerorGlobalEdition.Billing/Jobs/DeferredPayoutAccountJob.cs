@@ -4,6 +4,7 @@ using Microsoft.Extensions.Logging;
 using MLMConquerorGlobalEdition.Domain.Enums;
 using MLMConquerorGlobalEdition.Repository.Context;
 using MLMConquerorGlobalEdition.Repository.Services.Wallets;
+using MLMConquerorGlobalEdition.SharedKernel;
 
 namespace MLMConquerorGlobalEdition.Billing.Jobs;
 
@@ -130,7 +131,7 @@ public class DeferredPayoutAccountJob
                 Success        = result.Success,
                 ErrorMessage   = result.Success ? null : result.GatewayMessage,
                 DurationMs     = (int)result.DurationMs,
-                CreationDate   = DateTime.UtcNow,
+                CreationDate   = HoraNuevaYork.Ahora,
                 CreatedBy      = "job:DeferredPayoutAccount"
             });
 
@@ -146,8 +147,8 @@ public class DeferredPayoutAccountJob
             }
 
             wallet.AccountIdentifier        = result.AssignedAccountIdentifier ?? identifier;
-            wallet.ProviderAccountCreatedAt = DateTime.UtcNow;
-            wallet.LastUpdateDate           = DateTime.UtcNow;
+            wallet.ProviderAccountCreatedAt = HoraNuevaYork.Ahora;
+            wallet.LastUpdateDate           = HoraNuevaYork.Ahora;
             wallet.LastUpdateBy             = "job:DeferredPayoutAccount";
 
             // Recién con la cuenta abierta la wallet queda operable.

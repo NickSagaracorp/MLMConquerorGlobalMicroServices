@@ -581,10 +581,10 @@ public class DualTeamService : IDualTeamService
     {
         if (months <= 0) months = 6;
 
-        // Anchor on the first day of the current UTC month and walk backwards
+        // Anchor on the first day of the current month (hora de Nueva York) and walk backwards
         // so the rightmost (latest) bucket on the chart is always "this month".
-        var nowUtc    = DateTime.UtcNow;
-        var anchor    = new DateTime(nowUtc.Year, nowUtc.Month, 1, 0, 0, 0, DateTimeKind.Utc);
+        var ahora     = HoraNuevaYork.Ahora;
+        var anchor    = new DateTime(ahora.Year, ahora.Month, 1);
         var earliest  = anchor.AddMonths(-(months - 1));
 
         var snapshots = await _db.MemberStatisticHistories.AsNoTracking()
@@ -611,7 +611,7 @@ public class DualTeamService : IDualTeamService
         for (var i = 0; i < months; i++)
         {
             var d         = earliest.AddMonths(i);
-            var isCurrent = d.Year == nowUtc.Year && d.Month == nowUtc.Month;
+            var isCurrent = d.Year == ahora.Year && d.Month == ahora.Month;
             decimal left = 0m, right = 0m;
             if (isCurrent && liveNode is not null)
             {

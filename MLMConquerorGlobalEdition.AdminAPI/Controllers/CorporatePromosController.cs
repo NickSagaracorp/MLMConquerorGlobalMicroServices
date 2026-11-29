@@ -240,7 +240,7 @@ public class CorporatePromosController : ControllerBase
             EligibleMembershipResidual = request.EligibleMembershipResidual,
             EligibleDailyResidual = request.EligibleDailyResidual,
             CreatedBy = User.Identity?.Name ?? "admin",
-            CreationDate = DateTime.UtcNow
+            CreationDate = HoraNuevaYork.Ahora
         };
 
         // Link to promo via navigation

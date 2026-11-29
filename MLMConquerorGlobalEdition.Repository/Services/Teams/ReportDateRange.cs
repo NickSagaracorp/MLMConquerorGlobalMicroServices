@@ -9,7 +9,7 @@ namespace MLMConquerorGlobalEdition.Repository.Services.Teams;
 ///   <item><b>Común</b> (la de <i>Cambios de estado</i>): como mucho <see cref="MaxDays"/> días.</item>
 ///   <item><b>Actividad por fechas</b> (corrección de Nick): además, el inicio no puede ser anterior
 ///   a hoy menos <see cref="ActivityLookbackMonths"/> meses y el fin no puede ser posterior a hoy.
-///   «Hoy» es la hora del SERVIDOR, que pasa quien llama.</item>
+///   «Hoy» es la hora de Nueva York, que pasa quien llama.</item>
 /// </list>
 /// </summary>
 public readonly record struct ReportDateRange(DateTime Start, DateTime End)
@@ -83,7 +83,7 @@ public readonly record struct ReportDateRange(DateTime Start, DateTime End)
     /// <summary>El primer día que admite <i>Actividad por fechas</i>: hoy menos tres meses.</summary>
     public static DateTime ActivityMinFrom(DateTime now) => now.Date.AddMonths(-ActivityLookbackMonths);
 
-    /// <summary>Valores por defecto según la hora del SERVIDOR: del día 1 del mes en curso a hoy.</summary>
+    /// <summary>Valores por defecto según la hora de Nueva York: del día 1 del mes en curso a hoy.</summary>
     public static ReportSetupView SetupFor(DateTime now) => new()
     {
         DefaultFrom     = new DateTime(now.Year, now.Month, 1),

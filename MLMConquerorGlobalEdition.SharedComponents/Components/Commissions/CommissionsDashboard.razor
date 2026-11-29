@@ -708,7 +708,7 @@
             if (resp?.Success == true && resp.Data is not null)
             {
                 _historyYears        = resp.Data;
-                _selectedHistoryYear = _historyYears.FirstOrDefault()?.Year ?? DateTime.UtcNow.Year;
+                _selectedHistoryYear = _historyYears.FirstOrDefault()?.Year ?? HoraNuevaYork.Ahora.Year;
             }
         }
         catch { /* silently degrade */ }

@@ -5,8 +5,8 @@ using MLMConquerorGlobalEdition.Billing.Services.Recurring.HighVolume;
 namespace MLMConquerorGlobalEdition.Billing.Jobs;
 
 /// <summary>
-/// HangFire recurring job — daily at <c>RecurringBilling:BatchStartTimeUtc</c>
-/// (default 05:00 UTC), queue "billing".
+/// HangFire recurring job — diario a las 01:00 hora de Nueva York (cron con HoraNuevaYork.Zona), queue "billing".
+/// "Hoy" es el dia de Nueva York. <c>RecurringBilling:BatchStartTimeUtc</c> solo fija la hora prevista anotada en el lote.
 ///
 /// Responsibilities:
 /// Stage 1 of the high-volume pipeline (§10.3):

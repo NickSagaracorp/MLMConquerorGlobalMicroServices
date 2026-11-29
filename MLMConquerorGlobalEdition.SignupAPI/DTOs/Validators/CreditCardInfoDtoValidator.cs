@@ -1,4 +1,5 @@
 using FluentValidation;
+using MLMConquerorGlobalEdition.SharedKernel;
 
 namespace MLMConquerorGlobalEdition.SignupAPI.DTOs.Validators;
 
@@ -40,7 +41,7 @@ public class CreditCardInfoDtoValidator : AbstractValidator<CreditCardInfoDto>
             .InclusiveBetween(1, 12);
 
         RuleFor(x => x.ExpiryYear)
-            .InclusiveBetween(DateTime.UtcNow.Year, DateTime.UtcNow.Year + 30);
+            .InclusiveBetween(HoraNuevaYork.Ahora.Year, HoraNuevaYork.Ahora.Year + 30);
 
         RuleFor(x => x.Gateway)
             .NotEmpty()

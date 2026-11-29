@@ -133,8 +133,8 @@
 
     // Filters
     private string _rankFilter = string.Empty;
-    private int _year = DateTime.UtcNow.Year;
-    private int _month = DateTime.UtcNow.Month;
+    private int _year = HoraNuevaYork.Ahora.Year;
+    private int _month = HoraNuevaYork.Ahora.Month;
 
     private readonly List<int> _years = new();
 
@@ -151,7 +151,7 @@
     protected override async Task OnInitializedAsync()
     {
         // Year dropdown: 2026 → current year (always include current year).
-        var current = DateTime.UtcNow.Year;
+        var current = HoraNuevaYork.Ahora.Year;
         var start = Math.Min(2026, current);
         for (var y = current; y >= start; y--) _years.Add(y);
 

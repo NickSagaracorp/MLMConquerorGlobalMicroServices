@@ -8,9 +8,9 @@ namespace MLMConquerorGlobalEdition.CommissionEngine.Jobs;
 /// <summary>
 /// HangFire recurring job — every 5 minutes.
 /// Checks the last <see cref="LookbackWeeks"/> completed ISO weeks and triggers
-/// the Boost Bonus calculation for any week that was missed (e.g., if the Sunday
-/// 3 AM job did not run).  The current in-progress week is intentionally skipped —
-/// it will be finalized by <see cref="BoostBonusJob"/> on Sunday.
+/// the Boost Bonus calculation for any week that was missed (e.g., if the Monday
+/// 02:00 NY job did not run). Semanas en hora de Nueva York. The current in-progress week is intentionally
+/// skipped — it will be finalized by <see cref="BoostBonusJob"/> on Monday.
 ///
 /// Idempotent: <see cref="CalculateBoostBonusHandler"/> returns ALREADY_CALCULATED
 /// when a week was already processed, so re-triggering a done week is always safe.

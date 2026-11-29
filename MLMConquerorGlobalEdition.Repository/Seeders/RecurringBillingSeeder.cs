@@ -5,6 +5,7 @@ using MLMConquerorGlobalEdition.Domain.Entities.General;
 using MLMConquerorGlobalEdition.Domain.Entities.Tokens;
 using MLMConquerorGlobalEdition.Domain.Enums;
 using MLMConquerorGlobalEdition.Repository.Context;
+using MLMConquerorGlobalEdition.SharedKernel;
 
 namespace MLMConquerorGlobalEdition.Repository.Seeders;
 
@@ -54,7 +55,7 @@ public static class RecurringBillingSeeder
 
     public static async Task SeedAsync(AppDbContext db, ILogger logger)
     {
-        var now = DateTime.UtcNow;
+        var now = HoraNuevaYork.Ahora;
 
         // 1. GlobalParameters (consolidation minimum + high-volume pipeline tunables)
         await SeedGlobalParameterAsync(db, logger, now);

@@ -6,7 +6,7 @@ using MLMConquerorGlobalEdition.CommissionEngine.Services;
 namespace MLMConquerorGlobalEdition.CommissionEngine.Jobs;
 
 /// <summary>
-/// HangFire recurring job — runs monthly on the 1st at 5:00 AM UTC.
+/// HangFire recurring job — corre el dia 1 a las 01:30 hora de Nueva York.
 /// Calculates Car Bonus for all qualifying ambassadors in the prior calendar month.
 /// </summary>
 [Queue("commissions")]
@@ -25,10 +25,10 @@ public class CarBonusJob
 
     public async Task ExecuteAsync(CancellationToken ct = default)
     {
-        _logger.LogInformation("CarBonusJob started at {Time}", DateTime.Now);
+        _logger.LogInformation("CarBonusJob started at {Time}", _dateTime.Now);
 
         // Calculate for the month that just ended
-        var priorMonth = _dateTime.Now.AddMonths(-1); // hora del servidor, como el calculo
+        var priorMonth = _dateTime.Now.AddMonths(-1); // hora de Nueva York, como el calculo
         var result = await _mediator.Send(new CalculateCarBonusCommand(priorMonth), ct);
 
         if (result.IsSuccess)
@@ -44,6 +44,6 @@ public class CarBonusJob
                 result.ErrorCode,
                 result.Error);
 
-        _logger.LogInformation("CarBonusJob completed at {Time}", DateTime.Now);
+        _logger.LogInformation("CarBonusJob completed at {Time}", _dateTime.Now);
     }
 }

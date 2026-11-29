@@ -71,7 +71,7 @@ public class AdminPayoutDefaultsController : ControllerBase
                 "DUPLICATE_COUNTRY",
                 $"Country '{iso}' already has a payout default. Use PUT /{{id}} to update it."));
 
-        var now    = DateTime.UtcNow;
+        var now    = HoraNuevaYork.Ahora;
         var entity = new CountryPayoutDefault
         {
             CountryIso2  = iso,
@@ -101,7 +101,7 @@ public class AdminPayoutDefaultsController : ControllerBase
         if (!Enum.TryParse<WalletType>(req.WalletType, ignoreCase: true, out var walletType))
             return BadRequest(ApiResponse<object>.Fail("INVALID_WALLET_TYPE", $"Unknown wallet type '{req.WalletType}'."));
 
-        var now    = DateTime.UtcNow;
+        var now    = HoraNuevaYork.Ahora;
         var actor  = User.Identity?.Name ?? "admin";
         var oldWalletType = entity.WalletType;
 

@@ -171,7 +171,7 @@
         _form = new CaptureForm
         {
             CeoChoice   = r.CeoCallMonth is not null ? MonthChoice : r.CeoCallOptionId is int c ? $"opt:{c}" : string.Empty,
-            CeoMonth    = r.CeoCallMonth ?? new DateTime(DateTime.Today.Year, DateTime.Today.Month, 1),
+            CeoMonth    = r.CeoCallMonth ?? new DateTime(HoraNuevaYork.Hoy.Year, HoraNuevaYork.Hoy.Month, 1),
             CeoReason   = r.CeoCallReason,
             EventChoice = r.EventId is not null ? $"evt:{r.EventId}" : r.EventOptionId is int e ? $"opt:{e}" : string.Empty,
             EventReason = r.EventReason,

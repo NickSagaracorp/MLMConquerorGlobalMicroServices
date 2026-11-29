@@ -5,6 +5,7 @@ using Microsoft.Extensions.Logging;
 using MLMConquerorGlobalEdition.Domain.Entities.Support;
 using MLMConquerorGlobalEdition.Repository.Context;
 using MLMConquerorGlobalEdition.TicketManagementSystem.Services;
+using MLMConquerorGlobalEdition.SharedKernel;
 
 namespace MLMConquerorGlobalEdition.TicketManagementSystem.Jobs;
 
@@ -30,7 +31,7 @@ public class SlaCheckerJob
         var db  = scope.ServiceProvider.GetRequiredService<AppDbContext>();
         var sla = scope.ServiceProvider.GetRequiredService<ISlaMonitorService>();
 
-        var now = DateTime.UtcNow;
+        var now = HoraNuevaYork.Ahora;
 
         var tickets = await db.Tickets
             .Where(t => !t.IsDeleted

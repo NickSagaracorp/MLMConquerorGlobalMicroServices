@@ -7,6 +7,7 @@ using MLMConquerorGlobalEdition.Domain.Entities.Tree;
 using MLMConquerorGlobalEdition.Domain.Enums;
 using MLMConquerorGlobalEdition.Repository.Context;
 using MLMConquerorGlobalEdition.Repository.Queries;
+using MLMConquerorGlobalEdition.SharedKernel;
 
 namespace MLMConquerorGlobalEdition.Repository.Services.Teams;
 
@@ -235,6 +236,8 @@ WHERE d.MemberId = {subtreeRootId} AND d.IsDeleted = 0 AND d.ParentMemberId IS N
                 cmd.Parameters.Add("@trozo", SqlDbType.Int).Value = options.UpdateChunk;
                 cmd.Parameters.Add("@hasta", SqlDbType.BigInt).Value = hasta;
                 cmd.Parameters.Add("@ultimo", SqlDbType.BigInt).Value = ultimo;
+                // Hora de Nueva York para DiscardedDate (GETDATE() seria la hora del servidor de base de datos).
+                cmd.Parameters.Add("@ahora", SqlDbType.DateTime2).Value = HoraNuevaYork.Ahora;
                 BatchResult r;
                 await using (var lector = await cmd.ExecuteReaderAsync(ct))
                 {
@@ -282,7 +285,7 @@ WHERE d.MemberId = {subtreeRootId} AND d.IsDeleted = 0 AND d.ParentMemberId IS N
             var apartados = await db.Database.ExecuteSqlInterpolatedAsync($@"
 DELETE q
 OUTPUT deleted.Id, deleted.StartMemberId, deleted.Side, deleted.Points, deleted.NodeCount, deleted.QualifiedCount,
-       deleted.OwnChange, deleted.Attempts, deleted.CreationDate, deleted.CreatedBy, GETDATE(), {motivo}
+       deleted.OwnChange, deleted.Attempts, deleted.CreationDate, deleted.CreatedBy, {HoraNuevaYork.Ahora}, {motivo}
 INTO DualLegDeltaDeadLetters (DeltaId, StartMemberId, Side, Points, NodeCount, QualifiedCount, OwnChange, Attempts,
                               CreationDate, CreatedBy, DiscardedDate, Reason)
 FROM DualLegDeltas q
@@ -336,7 +339,7 @@ SELECT v.StartMemberId, MIN(v.Id) AS Primero INTO #arr FROM #ventana v GROUP BY 
 -- Los deltas de pierna sin nodo vivo con clave (ya apartados arriba) salen de la cola.
 DELETE q
 OUTPUT deleted.Id, deleted.StartMemberId, deleted.Side, deleted.Points, deleted.NodeCount, deleted.QualifiedCount,
-       deleted.OwnChange, deleted.Attempts, deleted.CreationDate, deleted.CreatedBy, GETDATE(), N'sin-nodo'
+       deleted.OwnChange, deleted.Attempts, deleted.CreationDate, deleted.CreatedBy, @ahora, N'sin-nodo'
 INTO DualLegDeltaDeadLetters (DeltaId, StartMemberId, Side, Points, NodeCount, QualifiedCount, OwnChange, Attempts,
                               CreationDate, CreatedBy, DiscardedDate, Reason)
 FROM DualLegDeltas q
@@ -534,7 +537,7 @@ DROP TABLE IF EXISTS #ventana;";
                 {
                     DeltaId = q.Id, StartMemberId = q.StartMemberId, Side = q.Side, Points = q.Points, NodeCount = q.NodeCount,
                     QualifiedCount = q.QualifiedCount, OwnChange = q.OwnChange, Attempts = q.Attempts, CreationDate = q.CreationDate,
-                    CreatedBy = q.CreatedBy, DiscardedDate = DateTime.Now, Reason = "sin-nodo"
+                    CreatedBy = q.CreatedBy, DiscardedDate = HoraNuevaYork.Ahora, Reason = "sin-nodo"
                 });
                 db.DualLegDeltas.Remove(q);
                 continue;

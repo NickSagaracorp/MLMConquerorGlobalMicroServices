@@ -43,6 +43,6 @@ public class MemberStatsDto
     /// </summary>
     public int PlacementsLast24Hours { get; set; }
 
-    /// <summary>Hora del servidor en que se calcularon los contadores (se precalculan cada 5 minutos).</summary>
+    /// <summary>Hora de Nueva York en que se calcularon los contadores (se precalculan cada 5 minutos).</summary>
     public DateTime GeneratedAt { get; set; }
 }

@@ -28,7 +28,7 @@ public class AdminJobsController : ControllerBase
     {
         await job.ExecuteAsync(ct);
         return Ok(ApiResponse<object>.Ok(
-            new { triggeredAt = DateTime.UtcNow },
+            new { triggeredAt = HoraNuevaYork.Ahora },
             "Contest points sweep executed."));
     }
 
@@ -39,7 +39,7 @@ public class AdminJobsController : ControllerBase
     {
         await job.ExecuteAsync(ct);
         return Ok(ApiResponse<object>.Ok(
-            new { triggeredAt = DateTime.UtcNow },
+            new { triggeredAt = HoraNuevaYork.Ahora },
             "Builder bonus sweep executed."));
     }
 }

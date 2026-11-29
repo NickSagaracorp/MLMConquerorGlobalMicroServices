@@ -97,7 +97,7 @@ public class UpdateEmailHandler : IRequestHandler<UpdateEmailCommand, Result<boo
         if (member is not null)
         {
             member.Email          = newEmail;
-            member.LastUpdateDate = _dateTime.UtcNow;
+            member.LastUpdateDate = _dateTime.Now;
             member.LastUpdateBy   = _currentUser.UserId;
         }
 
@@ -109,7 +109,7 @@ public class UpdateEmailHandler : IRequestHandler<UpdateEmailCommand, Result<boo
             NewValue      = newEmail,
             IpAddress     = _httpContext.HttpContext?.Connection.RemoteIpAddress?.ToString(),
             UserAgent     = _httpContext.HttpContext?.Request.Headers.UserAgent.ToString(),
-            CreationDate  = _dateTime.UtcNow,
+            CreationDate  = _dateTime.Now,
             CreatedBy     = _currentUser.UserId
         });
 

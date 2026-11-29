@@ -9,6 +9,7 @@ using MLMConquerorGlobalEdition.Domain.Enums;
 using MLMConquerorGlobalEdition.Repository.Context;
 using MLMConquerorGlobalEdition.Repository.Identity;
 using MLMConquerorGlobalEdition.Repository.Queries;
+using MLMConquerorGlobalEdition.SharedKernel;
 
 namespace MLMConquerorGlobalEdition.Repository.Seeders;
 
@@ -51,7 +52,7 @@ public static class RootAmbassadorSeeder
             throw new InvalidOperationException(
                 "RootAmbassador:Password no esta configurada (secreto signupapi o variable de entorno RootAmbassador__Password).");
 
-        var now = DateTime.UtcNow;
+        var now = HoraNuevaYork.Ahora;
 
         var member = new MemberProfile
         {

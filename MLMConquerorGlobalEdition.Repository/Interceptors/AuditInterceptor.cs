@@ -1,6 +1,7 @@
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Diagnostics;
 using MLMConquerorGlobalEdition.Domain.Entities.General;
+using MLMConquerorGlobalEdition.SharedKernel;
 
 namespace MLMConquerorGlobalEdition.Repository.Interceptors;
 
@@ -25,7 +26,7 @@ public class AuditInterceptor : SaveChangesInterceptor
     {
         if (context is null) return;
 
-        var now = DateTime.Now;
+        var now = HoraNuevaYork.Ahora;
 
         foreach (var entry in context.ChangeTracker.Entries())
         {

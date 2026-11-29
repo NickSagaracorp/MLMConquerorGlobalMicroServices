@@ -131,7 +131,7 @@ public class UpdatePhotoHandler : IRequestHandler<UpdatePhotoCommand, Result<str
             publicUrl = $"/profile-photos/{memberId}.{extension}";
 
         member.ProfilePhotoUrl = publicUrl;
-        member.LastUpdateDate  = _dateTime.UtcNow;
+        member.LastUpdateDate  = _dateTime.Now;
         member.LastUpdateBy    = _currentUser.UserId;
 
         await _db.SaveChangesAsync(ct);

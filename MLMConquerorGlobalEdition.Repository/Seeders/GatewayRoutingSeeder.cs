@@ -3,6 +3,7 @@ using Microsoft.Extensions.Logging;
 using MLMConquerorGlobalEdition.Domain.Entities.Billing;
 using MLMConquerorGlobalEdition.Domain.Enums;
 using MLMConquerorGlobalEdition.Repository.Context;
+using MLMConquerorGlobalEdition.SharedKernel;
 
 namespace MLMConquerorGlobalEdition.Repository.Seeders;
 
@@ -37,7 +38,7 @@ public static class GatewayRoutingSeeder
     {
         if (await db.GatewayCatalog.AnyAsync()) return;
 
-        var now = DateTime.UtcNow;
+        var now = HoraNuevaYork.Ahora;
         var entries = new[]
         {
             new PaymentGatewayCatalog { Processor = CardProcessor.NmiSpreedly,   DisplayName = "NMI (Spreedly Vault)", IsActive = true, SupportsRefund = true,  SupportsRecurring = true,  CreatedBy = Actor, CreationDate = now },
@@ -60,7 +61,7 @@ public static class GatewayRoutingSeeder
     {
         if (await db.CountryGroups.AnyAsync()) return;
 
-        var now = DateTime.UtcNow;
+        var now = HoraNuevaYork.Ahora;
 
         // ── Europe ────────────────────────────────────────────────────────
         var europe = new CountryGroup { Code = "EUROPE", Name = "Europe", CreatedBy = Actor, CreationDate = now };
@@ -116,7 +117,7 @@ public static class GatewayRoutingSeeder
     {
         if (await db.CurrencyPolicies.AnyAsync()) return;
 
-        var now = DateTime.UtcNow;
+        var now = HoraNuevaYork.Ahora;
         var policies = new[]
         {
             new CurrencyPolicy { PresentmentCurrency = "EUR", MarkupPercent = 2m, IsActive = true, Description = "European Union presentment currency", CreatedBy = Actor, CreationDate = now },
@@ -136,7 +137,7 @@ public static class GatewayRoutingSeeder
     {
         if (await db.GatewayRoutingRules.AnyAsync()) return;
 
-        var now = DateTime.UtcNow;
+        var now = HoraNuevaYork.Ahora;
 
         // Load group/policy IDs seeded above
         var europeId  = (await db.CountryGroups.FirstAsync(x => x.Code == "EUROPE")).Id;
@@ -267,7 +268,7 @@ public static class GatewayRoutingSeeder
     {
         if (await db.GatewayFallbackRules.AnyAsync()) return;
 
-        var now = DateTime.UtcNow;
+        var now = HoraNuevaYork.Ahora;
         var rules = new List<GatewayFallbackRule>();
 
         void Add(BillingOperationType op, CardProcessor primary, int step, CardProcessor next, int delay, bool forceUsd) =>
@@ -349,7 +350,7 @@ public static class GatewayRoutingSeeder
     {
         if (await db.ApiCredentials.AnyAsync()) return;
 
-        var now = DateTime.UtcNow;
+        var now = HoraNuevaYork.Ahora;
         var placeholders = new[]
         {
             // ── Spreedly environment credential (the master API key) ──────────

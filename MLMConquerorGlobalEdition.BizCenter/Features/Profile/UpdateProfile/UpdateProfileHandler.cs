@@ -85,7 +85,7 @@ public class UpdateProfileHandler : IRequestHandler<UpdateProfileCommand, Result
         member.IsEmailPublic    = req.IsEmailPublic;
         member.IsPhonePublic    = req.IsPhonePublic;
 
-        member.LastUpdateDate = _dateTime.UtcNow;
+        member.LastUpdateDate = _dateTime.Now;
         member.LastUpdateBy   = _currentUser.UserId;
 
         // ── Address change → history row ──
@@ -114,7 +114,7 @@ public class UpdateProfileHandler : IRequestHandler<UpdateProfileCommand, Result
                 Reason          = req.AddressChangeReason,
                 IpAddress       = _httpContext.HttpContext?.Connection.RemoteIpAddress?.ToString(),
                 UserAgent       = _httpContext.HttpContext?.Request.Headers.UserAgent.ToString(),
-                CreationDate    = _dateTime.UtcNow,
+                CreationDate    = _dateTime.Now,
                 CreatedBy       = _currentUser.UserId
             });
         }

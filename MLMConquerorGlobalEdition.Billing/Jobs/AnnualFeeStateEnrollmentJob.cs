@@ -6,8 +6,8 @@ namespace MLMConquerorGlobalEdition.Billing.Jobs;
 
 /// <summary>
 /// Crea los estados de cuota anual que falten. Se registra APAGADO (Cron.Never) salvo que
-/// Billing:AnnualFee:EnrollmentJobEnabled sea true; entonces, diario a las 4:30 UTC, antes del
-/// planificador (5:00). Tras el primer despliegue se lanza a mano desde el panel de Hangfire ("Trigger now").
+/// Billing:AnnualFee:EnrollmentJobEnabled sea true; entonces, diario a las 00:30 hora de Nueva York, antes del
+/// planificador (01:00 NY). Tras el primer despliegue se lanza a mano desde el panel de Hangfire ("Trigger now").
 /// </summary>
 [Queue("billing")]
 public class AnnualFeeStateEnrollmentJob

@@ -35,7 +35,7 @@ public class GetDashboardStatsHandler : IRequestHandler<GetDashboardStatsQuery, 
         GetDashboardStatsQuery request, CancellationToken ct)
     {
         var memberId = _currentUser.MemberId;
-        var now      = _dateTime.UtcNow;
+        var now      = _dateTime.Now;
 
         // Total earnings
         var totalEarnings = await _db.CommissionEarnings

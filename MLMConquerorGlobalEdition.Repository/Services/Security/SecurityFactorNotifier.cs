@@ -89,7 +89,7 @@ public sealed class SecurityFactorNotifier : ISecurityFactorNotifier
                 variables:    new Dictionary<string, string>
                 {
                     ["Change"]    = Describe(change, language),
-                    // Hora de servidor, como la marca que acaba de sellarse.
+                    // Hora de Nueva York, como la marca que acaba de sellarse.
                     ["ChangedAt"] = _dateTime.Now.ToString("yyyy-MM-dd HH:mm", CultureInfo.InvariantCulture)
                 },
                 ct:           ct);
@@ -123,7 +123,7 @@ public sealed class SecurityFactorNotifier : ISecurityFactorNotifier
                 variables:    new Dictionary<string, string>
                 {
                     ["Action"]   = DescribeLockedAction(stepUp, language),
-                    // Hora de servidor, como el resto de marcas que ve el usuario.
+                    // Hora de Nueva York, como el resto de marcas que ve el usuario.
                     ["LockedAt"] = _dateTime.Now.ToString("yyyy-MM-dd HH:mm", CultureInfo.InvariantCulture)
                 },
                 ct:           ct);

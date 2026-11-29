@@ -6,8 +6,8 @@ namespace MLMConquerorGlobalEdition.CommissionEngine.Features.CalculateDailyResi
 
 /// <summary>
 /// Calculates the binary (Dual Team) daily residual for all active ambassadors.
-/// Triggered nightly at 2:00 AM UTC by HangFire.
-/// PeriodDate defaults to today if not provided.
+/// Lo lanza Hangfire cada noche a las 00:30 hora de Nueva York con PeriodDate = el dia que acaba de cerrar (ayer NY).
+/// Sin PeriodDate (corrida manual) calcula hoy (IDateTimeProvider.Now, hora de Nueva York).
 /// </summary>
 /// <param name="SoloFoto">
 /// Solo escribe la foto diaria de puntos, con el mismo calculo, sin crear pagos (para medir con datos reales sin

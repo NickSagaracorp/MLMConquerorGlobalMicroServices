@@ -3,6 +3,7 @@ using Microsoft.EntityFrameworkCore.ChangeTracking;
 using Microsoft.EntityFrameworkCore.Diagnostics;
 using MLMConquerorGlobalEdition.Domain.Entities.Member;
 using MLMConquerorGlobalEdition.Domain.Entities.Membership;
+using MLMConquerorGlobalEdition.SharedKernel;
 
 namespace MLMConquerorGlobalEdition.Repository.Interceptors;
 
@@ -30,7 +31,7 @@ namespace MLMConquerorGlobalEdition.Repository.Interceptors;
 ///
 /// NO VE ExecuteUpdate NI SQL CRUDO: quien cambie estados debe guardar por EF.
 ///
-/// HORA: DateTime.Now, hora de servidor, como AuditInterceptor; el interceptor se crea en
+/// HORA: HoraNuevaYork.Ahora, hora de Nueva York, como AuditInterceptor; el interceptor se crea en
 /// AppDbContext.OnConfiguring, sin contenedor.
 /// </remarks>
 public sealed class StatusHistoryInterceptor : SaveChangesInterceptor
@@ -40,8 +41,8 @@ public sealed class StatusHistoryInterceptor : SaveChangesInterceptor
 
     private readonly Func<DateTime> _now;
 
-    /// <param name="now">Solo para pruebas. Por defecto <see cref="DateTime.Now"/>.</param>
-    public StatusHistoryInterceptor(Func<DateTime>? now = null) => _now = now ?? (() => DateTime.Now);
+    /// <param name="now">Solo para pruebas. Por defecto <see cref="HoraNuevaYork.Ahora"/>.</param>
+    public StatusHistoryInterceptor(Func<DateTime>? now = null) => _now = now ?? (() => HoraNuevaYork.Ahora);
 
     public override InterceptionResult<int> SavingChanges(
         DbContextEventData eventData, InterceptionResult<int> result)

@@ -29,7 +29,7 @@ namespace MLMConquerorGlobalEdition.SignupAPI.Features.Auth.Commands.ChangePassw
 /// <c>memberId</c> y por tanto devuelve vacío aquí.
 ///
 /// LA FECHA NO SE PONE AQUÍ, y no es un olvido: <c>AuditInterceptor</c> sella
-/// <c>CreationDate</c> con la hora del servidor en todo lo que hereda de
+/// <c>CreationDate</c> con la hora de Nueva York en todo lo que hereda de
 /// <c>AuditChangesLongKey</c> justo antes de guardar, así que cualquier valor escrito en este
 /// manejador se perdería sin dejar rastro. Escribirlo igualmente —como hace el manejador de
 /// BizCenter, que además lo pone en UtcNow— es código muerto que hace creer que esa decisión se

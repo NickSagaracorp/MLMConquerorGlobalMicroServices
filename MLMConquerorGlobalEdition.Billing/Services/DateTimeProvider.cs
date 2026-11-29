@@ -2,7 +2,8 @@ namespace MLMConquerorGlobalEdition.Billing.Services;
 
 public class DateTimeProvider : IDateTimeProvider
 {
-    public DateTime Now => DateTime.Now;
+    /// <summary>Hora de Nueva York (HoraNuevaYork), sin depender de la zona del servidor.</summary>
+    public DateTime Now => MLMConquerorGlobalEdition.SharedKernel.HoraNuevaYork.Ahora;
 
     public DateTime UtcNow => DateTime.UtcNow;
 }

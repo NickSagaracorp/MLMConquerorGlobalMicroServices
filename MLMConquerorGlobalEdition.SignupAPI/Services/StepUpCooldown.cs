@@ -18,7 +18,7 @@ public static class StepUpCooldown
     public const int    DefaultHours = 24;
 
     /// <summary>
-    /// Hasta cuándo dura la espera, o null si no hay espera. Hora de servidor, igual que la marca.
+    /// Hasta cuándo dura la espera, o null si no hay espera. Hora de Nueva York, igual que la marca.
     /// </summary>
     /// <remarks>
     /// Un valor de configuración inválido, cero o negativo vuelve al de por defecto: apagar la

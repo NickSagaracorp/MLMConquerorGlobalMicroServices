@@ -239,7 +239,7 @@
 
     private async Task ChangePage(int p) { if (p < 1 || p > _totalPages) return; _page = p; await LoadAsync(); }
 
-    private void OpenCreate() { _editId = null; _form = new CorporateEventFormModel { EventDate = DateTime.Today }; _showForm = true; }
+    private void OpenCreate() { _editId = null; _form = new CorporateEventFormModel { EventDate = HoraNuevaYork.Hoy }; _showForm = true; }
 
     private void OpenEdit(CorporateEventDto ev)
     {
@@ -329,7 +329,7 @@
     {
         public string Title { get; set; } = string.Empty;
         public string? Description { get; set; }
-        public DateTime EventDate { get; set; } = DateTime.Today;
+        public DateTime EventDate { get; set; } = HoraNuevaYork.Hoy;
         public string? Location { get; set; }
         public string? ImageUrl { get; set; }
     }

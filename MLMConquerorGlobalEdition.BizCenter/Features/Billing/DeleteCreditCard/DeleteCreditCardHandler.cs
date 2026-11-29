@@ -31,9 +31,9 @@ public class DeleteCreditCardHandler : IRequestHandler<DeleteCreditCardCommand, 
 
         card.IsDefault = false;
         card.IsDeleted = true;
-        card.DeletedAt = _dateTime.UtcNow;
+        card.DeletedAt = _dateTime.Now;
         card.DeletedBy = _currentUser.UserId;
-        card.LastUpdateDate = _dateTime.UtcNow;
+        card.LastUpdateDate = _dateTime.Now;
         card.LastUpdateBy = _currentUser.UserId;
 
         await _db.SaveChangesAsync(ct);

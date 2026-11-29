@@ -36,7 +36,7 @@ public class EntraxPayment : AuditChangesStringKey
     /// <summary>Enlace https del QR. La imagen no se guarda (es grande y se puede pedir otra).</summary>
     public string? QrLink { get; set; }
 
-    /// <summary>Caducidad del QR en hora de servidor.</summary>
+    /// <summary>Caducidad del QR en hora de Nueva York.</summary>
     public DateTime? ExpiresAt { get; set; }
 
     public DateTime? PaidAt { get; set; }

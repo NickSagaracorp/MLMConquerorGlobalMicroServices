@@ -152,7 +152,7 @@ public class TokenTypesController : ControllerBase
         var existing = await _db.TokenTypeProducts.Where(x => x.TokenTypeId == id).ToListAsync(ct);
         _db.TokenTypeProducts.RemoveRange(existing);
 
-        var now    = DateTime.UtcNow;
+        var now    = HoraNuevaYork.Ahora;
         var actor  = User.Identity?.Name ?? "admin";
         var rows   = new List<TokenTypeProduct>();
 

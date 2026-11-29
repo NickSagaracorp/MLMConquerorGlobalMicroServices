@@ -122,7 +122,7 @@
     private int?     _total;
     private bool?    _lastIsWindow;
     private int      _days   = 180;
-    private DateTime _cutoff = DateTime.Today.AddDays(-1);
+    private DateTime _cutoff = HoraNuevaYork.Hoy.AddDays(-1);
     private bool     _exporting;
     private string?  _error;
     private DateTime? _foto;     // última foto semanal: el corte por defecto (null si todavía no hay)
@@ -133,7 +133,7 @@
     private bool DesdeLaFoto => _foto is { } f && Cutoff == f.Date && (!IsWindow || _days == 180);
     private DateTime CortePorDefecto => _foto?.Date ?? Today.AddDays(-1);
 
-    private static DateTime Today => DateTime.Today;   // hora de servidor
+    private static DateTime Today => HoraNuevaYork.Hoy;   // hora de Nueva York
 
     private bool   IsWindow => Nav.Uri.Contains("/earnings-window", StringComparison.OrdinalIgnoreCase);
     private string Title    => IsWindow ? $"Earnings {_days} Days" : "Earnings Lifetime";

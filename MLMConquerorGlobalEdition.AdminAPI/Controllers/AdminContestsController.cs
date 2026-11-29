@@ -87,7 +87,7 @@ public class AdminContestsController : ControllerBase
         if (req.StartDate >= req.EndDate)
             return BadRequest(ApiResponse<object>.Fail("INVALID_RANGE", "Start date must be before end date."));
 
-        var now = DateTime.UtcNow;
+        var now = HoraNuevaYork.Ahora;
         var entity = new CorporateContest
         {
             Name              = req.Name.Trim(),
@@ -127,7 +127,7 @@ public class AdminContestsController : ControllerBase
         entity.IsActive          = req.IsActive;
         entity.PointsBoxXPercent = ClampPct(req.PointsBoxXPercent);
         entity.PointsBoxYPercent = ClampPct(req.PointsBoxYPercent);
-        entity.LastUpdateDate    = DateTime.UtcNow;
+        entity.LastUpdateDate    = HoraNuevaYork.Ahora;
         entity.LastUpdateBy      = User.Identity?.Name ?? "admin";
         await _db.SaveChangesAsync(ct);
         return Ok(ApiResponse<object>.Ok(new { entity.Id }, "Contest updated."));
@@ -141,9 +141,9 @@ public class AdminContestsController : ControllerBase
         // Soft-delete preserves leaderboard history.
         entity.IsDeleted      = true;
         entity.IsActive       = false;
-        entity.DeletedAt      = DateTime.UtcNow;
+        entity.DeletedAt      = HoraNuevaYork.Ahora;
         entity.DeletedBy      = User.Identity?.Name ?? "admin";
-        entity.LastUpdateDate = DateTime.UtcNow;
+        entity.LastUpdateDate = HoraNuevaYork.Ahora;
         await _db.SaveChangesAsync(ct);
         return Ok(ApiResponse<object>.Ok(new { id }, "Contest archived."));
     }
@@ -166,7 +166,7 @@ public class AdminContestsController : ControllerBase
         var existing = await _db.CorporateContestTranslations
             .FirstOrDefaultAsync(t => t.ContestId == id && t.LanguageCode == lang, ct);
 
-        var now = DateTime.UtcNow;
+        var now = HoraNuevaYork.Ahora;
         if (existing is null)
         {
             existing = new CorporateContestTranslation

@@ -10,7 +10,7 @@ using MLMConquerorGlobalEdition.SignupAPI.Services;
 namespace MLMConquerorGlobalEdition.SignupAPI.Jobs;
 
 /// <summary>
-/// Nightly HangFire job (suggested schedule: 0 1 * * *  — 1:00 AM UTC).
+/// Nightly HangFire job (0 1 * * * — 01:00 hora de Nueva York; "hoy" es el dia de Nueva York).
 /// Finds subscriptions with a future CancellationDate that has now been reached
 /// and finalises the cancellation: flips status to Cancelled, marks the member
 /// Inactive, and reverses all MemberStatisticEntity values up the sponsor chain.

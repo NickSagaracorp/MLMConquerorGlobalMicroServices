@@ -11,7 +11,8 @@ using MLMConquerorGlobalEdition.SharedKernel.Interfaces;
 namespace MLMConquerorGlobalEdition.CommissionEngine.Jobs;
 
 /// <summary>
-/// HangFire recurring job — Weekly on Mondays at 4:00 AM UTC, queue "commissions".
+/// HangFire recurring job — los lunes a las 03:00 hora de Nueva York (despues del residual del domingo, 00:30),
+/// queue "commissions".
 ///
 /// For each member with pending DailyResidualEarning rows (set-based: one grouped query, then batches
 /// of members with a bulk insert of their credits and a single UPDATE of their rows):

@@ -40,7 +40,7 @@ public class TokenPurchase : AuditChangesStringKey
     public string IdempotencyKey { get; set; } = string.Empty;
 
     /// <summary>
-    /// yyyyMM del mes al que se imputa la compra (hora de servidor). Se fija al reservar y no cambia:
+    /// yyyyMM del mes al que se imputa la compra (hora de Nueva York). Se fija al reservar y no cambia:
     /// los tokens que emita después cuentan en este mes, no en el de la emisión.
     /// </summary>
     public int PeriodKey { get; set; }
@@ -131,7 +131,7 @@ public class TokenPurchase : AuditChangesStringKey
 
     /// <summary>
     /// Nadie la confirmó dentro del plazo (Billing:TokenPurchase:CryptoExpiryDays, contado desde
-    /// CreationDate en hora de servidor; lo filtra TokenPurchaseService.ExpireStaleCryptoAsync).
+    /// CreationDate en hora de Nueva York; lo filtra TokenPurchaseService.ExpireStaleCryptoAsync).
     /// </summary>
     public void Expire(DateTime now, string actor)
     {

@@ -43,7 +43,7 @@ public class S3FileService : IS3FileService
         {
             BucketName = _bucketName,
             Key = key,
-            Expires = DateTime.Now.Add(expiry),
+            Expires = DateTime.UtcNow.Add(expiry),
             Verb = HttpVerb.GET
         };
 

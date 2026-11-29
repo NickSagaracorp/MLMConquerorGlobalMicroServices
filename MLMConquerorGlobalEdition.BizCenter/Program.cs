@@ -1,4 +1,5 @@
 using MLMConquerorGlobalEdition.SharedKernel.Server.Hosting;
+using MLMConquerorGlobalEdition.SharedKernel;
 using MLMConquerorGlobalEdition.SharedKernel.Server.Middleware;
 using System.Security.Cryptography;
 using AspNetCoreRateLimit;
@@ -467,62 +468,64 @@ app.UseHangfireDashboard("/hangfire", new DashboardOptions
     AppPath       = "/health"
 });
 
+// Todos los crons de este servicio van en hora de Nueva York (HoraNuevaYork.Zona, con horario de verano).
+// Foto mensual de estadisticas ("la ultima del mes"): 23:30 NY diario, todavia dentro del dia y del mes que retrata;
+// asi la ultima foto de cada mes sale de su ultimo dia y no del primero del mes siguiente.
 RecurringJob.AddOrUpdate<MemberStatisticSnapshotJob>(
     "member-statistic-snapshot",
     job => job.ExecuteAsync(),
-    "0 1 * * *",
-    new RecurringJobOptions { TimeZone = TimeZoneInfo.Utc });
+    "30 23 * * *",
+    new RecurringJobOptions { TimeZone = HoraNuevaYork.Zona });
 
-// Reportes (Top Countries): foto del dia que cerro. 05:30 UTC = 01:30 en verano (UTC-4) y 00:30 en invierno (UTC-5):
-// siempre despues de la medianoche del servidor; el dia lo decide IDateTimeProvider.Now, no esta hora.
+// Reportes (Top Countries): foto del dia que cerro (ayer NY). 00:30 NY diario, despues de la medianoche de Nueva York.
 RecurringJob.AddOrUpdate<MemberCountrySnapshotJob>(
     "member-country-snapshot",
     job => job.ExecuteAsync(CancellationToken.None),
-    "30 5 * * *",
-    new RecurringJobOptions { TimeZone = TimeZoneInfo.Utc, QueueName = "bizcenter" });
+    "30 0 * * *",
+    new RecurringJobOptions { TimeZone = HoraNuevaYork.Zona, QueueName = "bizcenter" });
 
-// Club Recognition: dia que cerro (la primera vez, la carga historica). 05:45 UTC = 00:45 en invierno y 01:45 en verano,
-// 15 minutos despues de la foto de paises; el dia lo decide IDateTimeProvider.Now, no esta hora.
+// Club Recognition: dia que cerro (ayer NY; la primera vez, la carga historica). 00:45 NY diario, 15 minutos despues
+// de la foto de paises.
 RecurringJob.AddOrUpdate<ClubRecognitionJob>(
     "club-recognition",
     job => job.ExecuteAsync(CancellationToken.None),
-    "45 5 * * *",
-    new RecurringJobOptions { TimeZone = TimeZoneInfo.Utc, QueueName = "bizcenter" });
+    "45 0 * * *",
+    new RecurringJobOptions { TimeZone = HoraNuevaYork.Zona, QueueName = "bizcenter" });
 
-// Reportes de ganancias y de rango: foto semanal (como el CSV de los lunes del sistema anterior). Los lunes a las 06:15
-// UTC = 01:15 en invierno y 02:15 en verano, despues de Club Recognition; la semana la decide IDateTimeProvider.Now.
+// Reportes de ganancias y de rango: foto semanal (como el CSV de los lunes del sistema anterior) de la semana que cerro
+// el domingo. Los lunes a las 01:15 NY, despues de Club Recognition.
 // Si al arrancar falta la foto de la ultima semana cerrada, se arma una vez.
 RecurringJob.AddOrUpdate<ReportSnapshotJob>(
     "report-snapshot",
     job => job.ExecuteAsync(CancellationToken.None),
-    "15 6 * * 1",
-    new RecurringJobOptions { TimeZone = TimeZoneInfo.Utc, QueueName = "bizcenter" });
+    "15 1 * * 1",
+    new RecurringJobOptions { TimeZone = HoraNuevaYork.Zona, QueueName = "bizcenter" });
 BackgroundJob.Enqueue<ReportSnapshotJob>(job => job.ExecuteIfMissingAsync(CancellationToken.None));
 
 RecurringJob.AddOrUpdate<ExpiredTokenCleanupJob>(
     "expired-token-cleanup",
     job => job.ExecuteAsync(),
-    "0 5 * * *",
-    new RecurringJobOptions { TimeZone = TimeZoneInfo.Utc });
+    "0 1 * * *",                    // 01:00 NY diario: caduca tokens vencidos; sin periodo
+    new RecurringJobOptions { TimeZone = HoraNuevaYork.Zona });
 
 RecurringJob.AddOrUpdate<LoyaltyPointsMonthlyRollupJob>(
     "loyalty-points-monthly-rollup",
     job => job.ExecuteAsync(),
-    "30 2 1 * *",
-    new RecurringJobOptions { TimeZone = TimeZoneInfo.Utc });
+    "30 2 1 * *",                   // 02:30 NY el dia 1: desbloquea puntos de lealtad (por pagos cumplidos, sin periodo)
+    new RecurringJobOptions { TimeZone = HoraNuevaYork.Zona });
 
 RecurringJob.AddOrUpdate<AutoPlacementJob>(
     "auto-placement",
     job => job.ExecuteAsync(),
-    "0 */6 * * *",
-    new RecurringJobOptions { TimeZone = TimeZoneInfo.Utc });
+    "0 */6 * * *",                  // Cada 6 horas (00, 06, 12, 18 NY); sin periodo
+    new RecurringJobOptions { TimeZone = HoraNuevaYork.Zona });
 
 // Las piernas del binario se aplican desde la cola cada minuto.
 RecurringJob.AddOrUpdate<ApplyDualLegDeltasJob>(
     "apply-dual-leg-deltas",
     job => job.ExecuteAsync(CancellationToken.None),
     "* * * * *",
-    new RecurringJobOptions { TimeZone = TimeZoneInfo.Utc, QueueName = "bizcenter" });
+    new RecurringJobOptions { TimeZone = HoraNuevaYork.Zona, QueueName = "bizcenter" });
 
 app.MapGet("/health", async (AppDbContext db, CancellationToken ct) =>
 {

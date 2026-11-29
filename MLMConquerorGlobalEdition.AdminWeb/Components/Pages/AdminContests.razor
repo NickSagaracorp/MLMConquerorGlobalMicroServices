@@ -63,15 +63,15 @@
                     <GridColumn HeaderText="Status" Width="120">
                         <Template>
                             @{ var s = (ContestDto)context; }
-                            @if (s.IsActive && DateTime.UtcNow >= s.StartDate && DateTime.UtcNow <= s.EndDate)
+                            @if (s.IsActive && HoraNuevaYork.Ahora >= s.StartDate && HoraNuevaYork.Ahora <= s.EndDate)
                             {
                                 <span class="badge bg-success">Live</span>
                             }
-                            else if (s.IsActive && DateTime.UtcNow < s.StartDate)
+                            else if (s.IsActive && HoraNuevaYork.Ahora < s.StartDate)
                             {
                                 <span class="badge bg-info text-dark">Scheduled</span>
                             }
-                            else if (DateTime.UtcNow > s.EndDate)
+                            else if (HoraNuevaYork.Ahora > s.EndDate)
                             {
                                 <span class="badge bg-secondary">Ended</span>
                             }
@@ -407,8 +407,8 @@
         _editId = null;
         _form = new FormModel
         {
-            StartDate = DateTime.UtcNow,
-            EndDate   = DateTime.UtcNow.AddDays(30),
+            StartDate = HoraNuevaYork.Ahora,
+            EndDate   = HoraNuevaYork.Ahora.AddDays(30),
             TopX      = 10,
             IsActive  = true
         };
@@ -605,8 +605,8 @@
     {
         public string  Name        { get; set; } = string.Empty;
         public string? Description { get; set; }
-        public DateTime StartDate  { get; set; } = DateTime.UtcNow;
-        public DateTime EndDate    { get; set; } = DateTime.UtcNow.AddDays(30);
+        public DateTime StartDate  { get; set; } = HoraNuevaYork.Ahora;
+        public DateTime EndDate    { get; set; } = HoraNuevaYork.Ahora.AddDays(30);
         public string? BannerUrl   { get; set; }
         public string? RulesUrl    { get; set; }
         public int     TopX        { get; set; } = 10;

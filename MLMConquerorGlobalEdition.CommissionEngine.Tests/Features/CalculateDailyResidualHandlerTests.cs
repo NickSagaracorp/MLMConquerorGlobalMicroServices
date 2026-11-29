@@ -319,6 +319,37 @@ public class CalculateDailyResidualHandlerTests
     }
 
     [Fact]
+    public async Task El_dia_que_cerro_calculado_al_dia_siguiente_fecha_el_pago_dentro_de_ese_dia()
+    {
+        // El job corre a las 00:30 NY y calcula ayer: el pago y la foto van al dia que cerro, no al de la corrida.
+        await using var db = await EscenarioAsync(ramaB: 12, ramaC: 6);
+        var ayer = Ahora.Date.AddDays(-1);
+
+        var r = await Manejador(db).Handle(new CalculateDailyResidualCommand(ayer), CancellationToken.None);
+
+        r.IsSuccess.Should().BeTrue(r.ErrorCode);
+        r.Value!.PeriodDate.Should().Be(ayer);
+        var e = db.DailyResidualEarnings.Single(x => x.BeneficiaryMemberId == "A");
+        e.EarnedDate.Should().Be(ayer.AddDays(1).AddSeconds(-1), "el ultimo segundo del dia que paga");
+        db.DailyPointsSnapshots.Select(s => s.SnapshotDate).Distinct().Should().Equal(ayer);
+
+        // La guarda de doble corrida mira el mismo dia.
+        (await Manejador(db).Handle(new CalculateDailyResidualCommand(ayer), CancellationToken.None))
+            .ErrorCode.Should().Be("ALREADY_CALCULATED");
+        // Y hoy sigue libre.
+        (await Manejador(db).Handle(new CalculateDailyResidualCommand(Ahora.Date), CancellationToken.None))
+            .IsSuccess.Should().BeTrue();
+    }
+
+    [Fact]
+    public async Task Calculado_el_mismo_dia_fecha_el_pago_con_la_hora_de_la_corrida()
+    {
+        await using var db = await EscenarioAsync(ramaB: 12, ramaC: 6);
+
+        (await CalcularAsync(db)).Single().EarnedDate.Should().Be(Ahora);
+    }
+
+    [Fact]
     public async Task La_foto_de_un_dia_se_reemplaza_y_la_de_hace_mas_de_45_dias_sale()
     {
         await using var db = InMemoryDbHelper.Create();

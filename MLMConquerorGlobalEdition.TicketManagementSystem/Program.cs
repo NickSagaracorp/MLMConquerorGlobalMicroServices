@@ -1,4 +1,5 @@
 ﻿using MLMConquerorGlobalEdition.SharedKernel.Server.Hosting;
+using MLMConquerorGlobalEdition.SharedKernel;
 using MLMConquerorGlobalEdition.SharedKernel.Server.Middleware;
 using System.Security.Cryptography;
 using AspNetCoreRateLimit;
@@ -191,20 +192,24 @@ app.MapControllers();
 // Antes era Authorization = [], que dejaba el panel abierto a quien llegara al servicio.
 app.UseHangfireDashboard("/hangfire");
 
+// Todos los crons de este servicio van en hora de Nueva York (HoraNuevaYork.Zona, con horario de verano).
 RecurringJob.AddOrUpdate<SlaCheckerJob>(
     "sla-checker",
     job => job.ExecuteAsync(),
-    "*/5 * * * *");
+    "*/5 * * * *",                     // Cada 5 minutos; sin periodo
+    new RecurringJobOptions { TimeZone = HoraNuevaYork.Zona });
 
 RecurringJob.AddOrUpdate<AutoCloseJob>(
     "auto-close",
     job => job.ExecuteAsync(),
-    Cron.Hourly());
+    Cron.Hourly(),                     // Cada hora; sin periodo
+    new RecurringJobOptions { TimeZone = HoraNuevaYork.Zona });
 
 RecurringJob.AddOrUpdate<TicketMetricsAggregatorJob>(
     "metrics-aggregator",
     job => job.ExecuteAsync(),
-    "0 1 * * *");
+    "0 1 * * *",                       // 01:00 NY diario: metricas del dia que cerro (ayer NY)
+    new RecurringJobOptions { TimeZone = HoraNuevaYork.Zona });
 
 app.MapGet("/health", async (AppDbContext db, CancellationToken ct) =>
 {

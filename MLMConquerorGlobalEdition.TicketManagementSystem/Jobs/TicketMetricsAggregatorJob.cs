@@ -4,11 +4,12 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using MLMConquerorGlobalEdition.Domain.Entities.Support;
 using MLMConquerorGlobalEdition.Repository.Context;
+using MLMConquerorGlobalEdition.SharedKernel;
 
 namespace MLMConquerorGlobalEdition.TicketManagementSystem.Jobs;
 
 /// <summary>
-/// HangFire recurring job — runs nightly at 1:00 AM UTC.
+/// HangFire recurring job — corre cada noche a las 01:00 hora de Nueva York y agrega el dia que cerro (ayer NY).
 /// Aggregates daily metrics into TicketMetricsDaily (UPSERT by date — idempotent).
 /// </summary>
 [Queue("tickets")]
@@ -27,7 +28,7 @@ public class TicketMetricsAggregatorJob
     {
         using var scope = _scopeFactory.CreateScope();
         var db  = scope.ServiceProvider.GetRequiredService<AppDbContext>();
-        var targetDate = DateTime.UtcNow.Date.AddDays(-1);
+        var targetDate = HoraNuevaYork.Ahora.Date.AddDays(-1);
 
         _logger.LogInformation("TicketMetricsAggregatorJob: aggregating for {Date}", targetDate);
 
@@ -91,9 +92,9 @@ public class TicketMetricsAggregatorJob
             existing = new TicketMetricsDaily
             {
                 Date         = targetDate,
-                CreationDate = DateTime.UtcNow,
+                CreationDate = HoraNuevaYork.Ahora,
                 CreatedBy    = "system",
-                LastUpdateDate = DateTime.UtcNow,
+                LastUpdateDate = HoraNuevaYork.Ahora,
                 LastUpdateBy  = "system"
             };
             await db.TicketMetrics.AddAsync(existing);
@@ -114,7 +115,7 @@ public class TicketMetricsAggregatorJob
         existing.TicketsByCategoryJson      = System.Text.Json.JsonSerializer.Serialize(byCategory);
         existing.TicketsByChannelJson       = System.Text.Json.JsonSerializer.Serialize(byChannel);
         existing.TicketsByAgentJson         = System.Text.Json.JsonSerializer.Serialize(byAgent);
-        existing.LastUpdateDate             = DateTime.UtcNow;
+        existing.LastUpdateDate             = HoraNuevaYork.Ahora;
         existing.LastUpdateBy               = "system";
 
         await db.SaveChangesAsync();

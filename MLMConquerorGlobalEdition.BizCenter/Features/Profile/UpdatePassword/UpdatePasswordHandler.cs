@@ -76,7 +76,7 @@ public class UpdatePasswordHandler : IRequestHandler<UpdatePasswordCommand, Resu
             NewValue      = null,
             IpAddress     = _httpContext.HttpContext?.Connection.RemoteIpAddress?.ToString(),
             UserAgent     = _httpContext.HttpContext?.Request.Headers.UserAgent.ToString(),
-            CreationDate  = _dateTime.UtcNow,
+            CreationDate  = _dateTime.Now,
             CreatedBy     = _currentUser.UserId
         });
 

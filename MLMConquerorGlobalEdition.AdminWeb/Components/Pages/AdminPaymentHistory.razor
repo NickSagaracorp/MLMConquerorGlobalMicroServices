@@ -113,8 +113,8 @@
     private SfGrid<PaymentDto>? _grid;
     private string? _error;
     private bool _cargando;
-    private DateTime _dateFrom = DateTime.Today.AddDays(-2);
-    private DateTime _dateTo   = DateTime.Today;
+    private DateTime _dateFrom = HoraNuevaYork.Hoy.AddDays(-2);
+    private DateTime _dateTo   = HoraNuevaYork.Hoy;
     private string _statusFilter = string.Empty;
 
     // ServerGridAdaptor avisa al empezar y al terminar cada lectura; GridCargando tapa el grid mientras tanto.

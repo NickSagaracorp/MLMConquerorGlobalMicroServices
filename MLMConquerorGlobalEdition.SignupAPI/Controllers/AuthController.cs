@@ -511,7 +511,7 @@ public class AuthController : ControllerBase
             return BadRequest(ApiResponse<PersonalDataResponse>.Fail(result.ErrorCode!, result.Error!));
 
         var json = JsonSerializer.SerializeToUtf8Bytes(result.Value!, PersonalDataFileOptions);
-        var fileName = $"personal-data-{DateTime.UtcNow:yyyy-MM-dd}.json";
+        var fileName = $"personal-data-{HoraNuevaYork.Ahora:yyyy-MM-dd}.json";
 
         // File() pone Content-Disposition: attachment con este nombre.
         return File(json, "application/json", fileName);

@@ -39,7 +39,7 @@ public class AdminTicketCategoriesController : ControllerBase
             Name = dto.Name.Trim(),
             IsActive = dto.IsActive,
             CreatedBy = User.Identity?.Name ?? "admin",
-            CreationDate = DateTime.UtcNow
+            CreationDate = HoraNuevaYork.Ahora
         };
 
         await _db.TicketCategories.AddAsync(entity, ct);
@@ -59,7 +59,7 @@ public class AdminTicketCategoriesController : ControllerBase
         entity.Name = dto.Name.Trim();
         entity.IsActive = dto.IsActive;
         entity.LastUpdateBy = User.Identity?.Name ?? "admin";
-        entity.LastUpdateDate = DateTime.UtcNow;
+        entity.LastUpdateDate = HoraNuevaYork.Ahora;
 
         await _db.SaveChangesAsync(ct);
 

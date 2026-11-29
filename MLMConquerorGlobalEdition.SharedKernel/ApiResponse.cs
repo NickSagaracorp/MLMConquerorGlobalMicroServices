@@ -21,7 +21,7 @@ public class ApiResponse<T> : IApiResponseEnvelope
     public string? UserFriendlyMessage { get; set; }
 
     public string TraceId { get; set; } = string.Empty;
-    public DateTime Timestamp { get; set; } = DateTime.Now;
+    public DateTime Timestamp { get; set; } = HoraNuevaYork.Ahora;
 
     public static ApiResponse<T> Ok(T data, string? message = null) =>
         new() { Success = true, Data = data, Message = message };

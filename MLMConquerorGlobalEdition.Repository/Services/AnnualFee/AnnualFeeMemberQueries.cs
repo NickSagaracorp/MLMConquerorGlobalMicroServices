@@ -16,7 +16,7 @@ public static class AnnualFeeMemberQueries
     /// la suscripción no borrada más reciente por StartDate y luego CreationDate, la misma regla que
     /// QualificationService. Sin perfil: <see cref="AnnualFeeMemberFacts.Missing"/>.
     /// </summary>
-    /// <param name="now">Hora de servidor, para saber si una cancelación programada ya se cumplió.</param>
+    /// <param name="now">Hora de Nueva York, para saber si una cancelación programada ya se cumplió.</param>
     public static async Task<AnnualFeeMemberFacts> FactsAsync(
         AppDbContext db, string memberId, DateTime now, CancellationToken ct = default)
     {

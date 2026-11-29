@@ -278,7 +278,7 @@
         finally { _loading = false; }
     }
 
-    private void OpenCreate() { _editId = null; _form = new CorporatePromoFormModel { StartDate = DateTime.Now, EndDate = DateTime.Now.AddDays(30), IsActive = true }; _showForm = true; }
+    private void OpenCreate() { _editId = null; _form = new CorporatePromoFormModel { StartDate = HoraNuevaYork.Ahora, EndDate = HoraNuevaYork.Ahora.AddDays(30), IsActive = true }; _showForm = true; }
 
     private void OpenEdit(CorporatePromoDto p)
     {
@@ -408,8 +408,8 @@
     {
         public string    Title                       { get; set; } = string.Empty;
         public string?   Description                 { get; set; }
-        public DateTime  StartDate                   { get; set; } = DateTime.Now;
-        public DateTime  EndDate                     { get; set; } = DateTime.Now.AddDays(30);
+        public DateTime  StartDate                   { get; set; } = HoraNuevaYork.Ahora;
+        public DateTime  EndDate                     { get; set; } = HoraNuevaYork.Ahora.AddDays(30);
         public string?   BannerUrl                   { get; set; }
         public bool      IsActive                    { get; set; } = true;
         public int       SponsorBonusMultiplier      { get; set; } = 1;

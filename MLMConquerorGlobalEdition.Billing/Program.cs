@@ -1,4 +1,5 @@
 ﻿using MLMConquerorGlobalEdition.SharedKernel.Server.Hosting;
+using MLMConquerorGlobalEdition.SharedKernel;
 using MLMConquerorGlobalEdition.SharedKernel.Server.Middleware;
 using System.Text;
 using AspNetCoreRateLimit;
@@ -321,63 +322,64 @@ RecurringJob.RemoveIfExists("membership-auto-renewal");
 // Alta de los estados de cuota anual que falten. APAGADA por defecto: sin
 // Billing:AnnualFee:EnrollmentJobEnabled = true se registra con Cron.Never(), asi que no corre al
 // arrancar ni de madrugada, pero sale en el panel de Hangfire para lanzarla a mano. Encendida, diaria
-// a las 4:30 UTC, antes del planificador de las 5:00 UTC. El cron va en UTC como los demas trabajos
-// (Hangfire); las fechas de negocio que escribe el trabajo son de servidor (IDateTimeProvider.Now).
+// a las 00:30 NY, antes del planificador de las 01:00 NY. Todos los crons de este servicio van en hora de
+// Nueva York (HoraNuevaYork.Zona), igual que las fechas de negocio que escriben (IDateTimeProvider.Now).
 RecurringJob.AddOrUpdate<AnnualFeeStateEnrollmentJob>(
     "annual-fee-state-enrollment",
     job => job.ExecuteAsync(CancellationToken.None),
     app.Configuration.GetValue<bool>(AnnualFeeRules.EnrollmentJobEnabledConfigKey)
-        ? "30 4 * * *"              // Diario a las 4:30 UTC
+        ? "30 0 * * *"              // 00:30 NY diario
         : Cron.Never(),
-    new RecurringJobOptions { TimeZone = TimeZoneInfo.Utc });
+    new RecurringJobOptions { TimeZone = HoraNuevaYork.Zona });
 
 // Pagos de cuota anual que se quedaron Pending: a conciliar, nunca liberados. No mueve
 // dinero: solo cambia Pending a NeedsReconciliation para que tesorería lo mire.
 RecurringJob.AddOrUpdate<AnnualFeeStalePendingJob>(
     "annual-fee-stale-pending",
     job => job.ExecuteAsync(CancellationToken.None),
-    "45 * * * *",                   // Cada hora, a los 45 (no coincide con los de tokens)
-    new RecurringJobOptions { TimeZone = TimeZoneInfo.Utc });
+    "45 * * * *",                   // Cada hora, a los 45 (no coincide con los de tokens); sin periodo
+    new RecurringJobOptions { TimeZone = HoraNuevaYork.Zona });
 
 // Hourly exchange-rate refresh
 RecurringJob.AddOrUpdate<ExchangeRateRefreshJob>(
     "exchange-rate-refresh",
     job => job.ExecuteAsync(CancellationToken.None),
-    "0 * * * *",                    // Every hour
-    new RecurringJobOptions { TimeZone = TimeZoneInfo.Utc });
+    "0 * * * *",                    // Cada hora; sin periodo
+    new RecurringJobOptions { TimeZone = HoraNuevaYork.Zona });
 
 // High-volume pipeline Stage 1 — runs before RecurringBillingSweepJob.
-// BatchStartTimeUtc defaults to 05:00 UTC; can be changed via GlobalParameter.
+// Cobra lo que vence HOY en Nueva York (NextAttemptDate <= hoy NY). El parametro RecurringBilling:BatchStartTimeUtc
+// (05:00 por defecto) solo fija la hora prevista que se anota en el lote, no cuando corre este cron.
 RecurringJob.AddOrUpdate<RecurringBillingPlanningJob>(
     "recurring-billing-planning",
     job => job.ExecuteAsync(CancellationToken.None),
-    "0 5 * * *",                    // Daily 5:00 AM UTC
-    new RecurringJobOptions { TimeZone = TimeZoneInfo.Utc });
+    "0 1 * * *",                    // 01:00 NY diario: lo que vence hoy (NY)
+    new RecurringJobOptions { TimeZone = HoraNuevaYork.Zona });
 
 RecurringJob.AddOrUpdate<RecurringBillingSweepJob>(
     "recurring-billing-sweep",
     job => job.ExecuteAsync(CancellationToken.None),
-    "0 7 * * *",                    // Daily 7:00 AM UTC — safety-net fallback after high-volume pipeline
-    new RecurringJobOptions { TimeZone = TimeZoneInfo.Utc });
+    "0 3 * * *",                    // 03:00 NY diario: red de seguridad despues del planificador (hoy NY)
+    new RecurringJobOptions { TimeZone = HoraNuevaYork.Zona });
 
 RecurringJob.AddOrUpdate<ReceiptAnchorJob>(
     "receipt-anchor",
     job => job.ExecuteAsync(CancellationToken.None),
-    "0 5 * * *",                    // Daily 5:00 AM UTC
-    new RecurringJobOptions { TimeZone = TimeZoneInfo.Utc });
+    "30 1 * * *",                   // 01:30 NY diario: encadena los recibos pendientes; sin periodo
+    new RecurringJobOptions { TimeZone = HoraNuevaYork.Zona });
 
 // Segundas mitades retenidas: libera las recompras que entraron y vence las que pasaron la gracia.
 RecurringJob.AddOrUpdate<RebillHoldSweepJob>(
     "rebill-hold-sweep",
     job => job.ExecuteAsync(CancellationToken.None),
-    "15 * * * *",                   // Cada hora, al minuto 15
-    new RecurringJobOptions { TimeZone = TimeZoneInfo.Utc });
+    "15 * * * *",                   // Cada hora, al minuto 15; sin periodo
+    new RecurringJobOptions { TimeZone = HoraNuevaYork.Zona });
 
 RecurringJob.AddOrUpdate<PayoutReconciliationJob>(
     "payout-reconciliation",
     job => job.ExecuteAsync(CancellationToken.None),
-    "*/30 * * * *",                 // Every 30 minutes — recover crash-stuck Pending payouts
-    new RecurringJobOptions { TimeZone = TimeZoneInfo.Utc });
+    "*/30 * * * *",                 // Cada 30 minutos: payouts Pending atascados; sin periodo
+    new RecurringJobOptions { TimeZone = HoraNuevaYork.Zona });
 
 // Abre la cuenta del proveedor para quien ya gano su primera comision y todavia no tiene una.
 // Cada 15 minutos: la cuenta debe quedar lista con dias de margen antes de la corrida de
@@ -385,23 +387,23 @@ RecurringJob.AddOrUpdate<PayoutReconciliationJob>(
 RecurringJob.AddOrUpdate<DeferredPayoutAccountJob>(
     "deferred-payout-accounts",
     job => job.ExecuteAsync(CancellationToken.None),
-    "*/15 * * * *",
-    new RecurringJobOptions { TimeZone = TimeZoneInfo.Utc });
+    "*/15 * * * *",                 // Cada 15 minutos; sin periodo
+    new RecurringJobOptions { TimeZone = HoraNuevaYork.Zona });
 
 // Caduca las compras de tokens en cripto que nadie confirmó y libera su cupo.
 RecurringJob.AddOrUpdate<TokenPurchaseCryptoExpiryJob>(
     "token-purchase-crypto-expiry",
     job => job.ExecuteAsync(CancellationToken.None),
-    "0 * * * *",                    // Cada hora
-    new RecurringJobOptions { TimeZone = TimeZoneInfo.Utc });
+    "0 * * * *",                    // Cada hora; sin periodo
+    new RecurringJobOptions { TimeZone = HoraNuevaYork.Zona });
 
 // Pasa a conciliar las compras de tokens con tarjeta o eWallet que se quedaron en Pending (el proceso
 // murió entre el cobro y la emisión). Nunca las libera: el dinero pudo moverse.
 RecurringJob.AddOrUpdate<TokenPurchaseStalePendingJob>(
     "token-purchase-stale-pending",
     job => job.ExecuteAsync(CancellationToken.None),
-    "30 * * * *",                   // Cada hora, a la media para no coincidir con la caducidad
-    new RecurringJobOptions { TimeZone = TimeZoneInfo.Utc });
+    "30 * * * *",                   // Cada hora, a la media para no coincidir con la caducidad; sin periodo
+    new RecurringJobOptions { TimeZone = HoraNuevaYork.Zona });
 
 // Auto-payout disabled by business decision: PaymentDate on a CommissionEarning
 // is purely informational (= EarnedDate + N days for "when it becomes payable")
@@ -414,8 +416,8 @@ RecurringJob.RemoveIfExists("commission-payout");
 // RecurringJob.AddOrUpdate<CommissionPayoutJob>(
 //     "commission-payout",
 //     job => job.ExecuteAsync(CancellationToken.None),
-//     "0 8 * * 5",                    // Weekly Friday 8:00 AM UTC
-//     new RecurringJobOptions { TimeZone = TimeZoneInfo.Utc });
+//     "0 8 * * 5",                    // Viernes 08:00 NY si se reactiva
+//     new RecurringJobOptions { TimeZone = HoraNuevaYork.Zona });
 
 app.MapGet("/health", async (AppDbContext db, CancellationToken ct) =>
 {

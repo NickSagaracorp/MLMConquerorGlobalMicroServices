@@ -231,7 +231,7 @@
         {
             var url   = $"api/v1/admin/reports/ranks/export?{Query()}&search={Uri.EscapeDataString(_appliedSearch)}";
             var bytes = await Http.GetByteArrayAsync(url);
-            var file  = $"{(IsLifetime ? "lifetime" : "current")}-rank-{DateTime.Today:yyyy-MM-dd}.csv";
+            var file  = $"{(IsLifetime ? "lifetime" : "current")}-rank-{HoraNuevaYork.Hoy:yyyy-MM-dd}.csv";
             await Js.InvokeVoidAsync("mlmDownloadFile", file, "text/csv", Convert.ToBase64String(bytes));
         }
         catch (Exception ex)

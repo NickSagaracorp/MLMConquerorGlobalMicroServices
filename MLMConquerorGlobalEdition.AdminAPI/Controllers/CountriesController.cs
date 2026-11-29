@@ -98,7 +98,7 @@ public class CountriesController : ControllerBase
             IsActive = dto.IsActive,
             SortOrder = dto.SortOrder,
             CreatedBy = User.Identity?.Name ?? "admin",
-            CreationDate = DateTime.UtcNow
+            CreationDate = HoraNuevaYork.Ahora
         };
 
         await _db.Countries.AddAsync(entity, ct);
@@ -135,7 +135,7 @@ public class CountriesController : ControllerBase
         entity.IsActive = dto.IsActive;
         entity.SortOrder = dto.SortOrder;
         entity.LastUpdateBy = User.Identity?.Name ?? "admin";
-        entity.LastUpdateDate = DateTime.UtcNow;
+        entity.LastUpdateDate = HoraNuevaYork.Ahora;
 
         await _db.SaveChangesAsync(ct);
         await _cache.RemoveAsync(CacheKey, ct);
@@ -152,7 +152,7 @@ public class CountriesController : ControllerBase
 
         entity.IsActive = !entity.IsActive;
         entity.LastUpdateBy = User.Identity?.Name ?? "admin";
-        entity.LastUpdateDate = DateTime.UtcNow;
+        entity.LastUpdateDate = HoraNuevaYork.Ahora;
 
         await _db.SaveChangesAsync(ct);
         await _cache.RemoveAsync(CacheKey, ct);
@@ -220,7 +220,7 @@ public class CountriesController : ControllerBase
         _db.CountryProducts.RemoveRange(existing);
 
         // Add the new set
-        var now   = DateTime.UtcNow;
+        var now   = HoraNuevaYork.Ahora;
         var actor = User.Identity?.Name ?? "admin";
         var newMappings = productIds.Select(pid => new CountryProduct
         {
@@ -265,7 +265,7 @@ public class CountriesController : ControllerBase
             ProductId    = productId,
             IsActive     = true,
             CreatedBy    = User.Identity?.Name ?? "admin",
-            CreationDate = DateTime.UtcNow
+            CreationDate = HoraNuevaYork.Ahora
         };
 
         await _db.CountryProducts.AddAsync(mapping, ct);
@@ -318,7 +318,7 @@ public class CountriesController : ControllerBase
 
         entity.RegionId       = request.RegionId;
         entity.LastUpdateBy   = User.Identity?.Name ?? "admin";
-        entity.LastUpdateDate = DateTime.UtcNow;
+        entity.LastUpdateDate = HoraNuevaYork.Ahora;
 
         await _db.SaveChangesAsync(ct);
         await _cache.RemoveAsync(CacheKey, ct);

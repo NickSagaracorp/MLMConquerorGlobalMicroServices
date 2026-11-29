@@ -56,7 +56,7 @@ public class UpdateReplicateSiteHandler : IRequestHandler<UpdateReplicateSiteCom
             return Result<string>.Failure("MEMBER_NOT_FOUND", "Member profile not found.");
 
         member.ReplicateSiteSlug = slug;
-        member.LastUpdateDate    = _dateTime.UtcNow;
+        member.LastUpdateDate    = _dateTime.Now;
         member.LastUpdateBy      = _currentUser.UserId;
 
         await _db.SaveChangesAsync(ct);

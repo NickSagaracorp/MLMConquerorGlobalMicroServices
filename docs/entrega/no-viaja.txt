@@ -6,6 +6,7 @@
 *.Tests/
 docs/superpowers/
 docs/arquitectura/
+docs/tecnico/
 docs/presentations/
 docs/deployment/
 docs/marca/

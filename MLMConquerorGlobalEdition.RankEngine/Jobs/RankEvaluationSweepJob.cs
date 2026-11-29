@@ -7,11 +7,12 @@ using MLMConquerorGlobalEdition.Domain.Enums;
 using MLMConquerorGlobalEdition.Repository.Context;
 using MLMConquerorGlobalEdition.RankEngine.Features.EvaluateRank;
 using MLMConquerorGlobalEdition.Repository.Services.Teams;
+using MLMConquerorGlobalEdition.SharedKernel;
 
 namespace MLMConquerorGlobalEdition.RankEngine.Jobs;
 
 /// <summary>
-/// HangFire recurring job — Nightly 3:30 AM UTC.
+/// HangFire recurring job — cada noche a las 03:30 hora de Nueva York.
 ///
 /// Two-phase safety net:
 ///   Phase 1 — Re-evaluates any members with unprocessed or failed (RetryCount ≥ 3) queue entries
@@ -41,7 +42,7 @@ public class RankEvaluationSweepJob
 
     public async Task ExecuteAsync(CancellationToken ct = default)
     {
-        _logger.LogInformation("{Job}: starting at {Now}.", JobSource, DateTime.UtcNow);
+        _logger.LogInformation("{Job}: starting at {Now}.", JobSource, HoraNuevaYork.Ahora);
 
         // La evaluacion lee las piernas del binario (RankQualificationService).
         // El barrido evalua a todos los embajadores: vacia la cola ENTERA antes, con la misma espera de candado que las
@@ -52,7 +53,7 @@ public class RankEvaluationSweepJob
             _logger.LogInformation("{Job}: {Count} deltas de pierna aplicados antes de evaluar.", JobSource, aplicados);
 
         // ── Phase 1: recover missed/failed queue entries (past 48h) ──────────
-        var cutoff = DateTime.UtcNow.AddHours(-48);
+        var cutoff = HoraNuevaYork.Ahora.AddHours(-48);
 
         var stuckMemberIds = await _db.RankEvaluationQueue
             .AsNoTracking()
@@ -81,7 +82,7 @@ public class RankEvaluationSweepJob
                         .Where(e => !e.IsProcessed && e.EvaluateMemberId == memberId)
                         .ToListAsync(ct);
 
-                    var now = DateTime.UtcNow;
+                    var now = HoraNuevaYork.Ahora;
                     foreach (var entry in pending)
                     {
                         entry.IsProcessed  = true;

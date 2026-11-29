@@ -3,6 +3,7 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.ChangeTracking;
 using Microsoft.EntityFrameworkCore.Diagnostics;
 using MLMConquerorGlobalEdition.Repository.Identity;
+using MLMConquerorGlobalEdition.SharedKernel;
 
 namespace MLMConquerorGlobalEdition.Repository.Interceptors;
 
@@ -58,10 +59,10 @@ public sealed class SecurityFactorsInterceptor : SaveChangesInterceptor
     private readonly Func<DateTime> _now;
 
     /// <param name="now">
-    /// Solo para pruebas. Por defecto <see cref="DateTime.Now"/>: hora de servidor, igual que el
+    /// Solo para pruebas. Por defecto <see cref="HoraNuevaYork.Ahora"/>: hora de Nueva York, igual que el
     /// resto de marcas de negocio y que <see cref="AuditInterceptor"/>.
     /// </param>
-    public SecurityFactorsInterceptor(Func<DateTime>? now = null) => _now = now ?? (() => DateTime.Now);
+    public SecurityFactorsInterceptor(Func<DateTime>? now = null) => _now = now ?? (() => HoraNuevaYork.Ahora);
 
     public override InterceptionResult<int> SavingChanges(
         DbContextEventData eventData, InterceptionResult<int> result)

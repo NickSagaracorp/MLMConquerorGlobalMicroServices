@@ -33,8 +33,8 @@ public class GetSubscriptionStatsHandler : IRequestHandler<GetSubscriptionStatsQ
             if (cached is not null) return Result<SubscriptionStatsDto>.Success(cached);
         }
 
-        // Hora del servidor (no UTC): las fechas de fin se guardan en hora de negocio.
-        var limite = DateTime.Now.AddDays(7);
+        // Hora de Nueva York (no UTC): las fechas de fin se guardan en hora de negocio.
+        var limite = HoraNuevaYork.Ahora.AddDays(7);
         var subs   = _db.MembershipSubscriptions.AsNoTracking();
 
         var stats = new SubscriptionStatsDto

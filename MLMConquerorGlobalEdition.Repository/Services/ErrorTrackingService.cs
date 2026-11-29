@@ -3,6 +3,7 @@ using Microsoft.Extensions.DependencyInjection;
 using MLMConquerorGlobalEdition.Domain.Entities.General;
 using MLMConquerorGlobalEdition.Repository.Context;
 using MLMConquerorGlobalEdition.SharedKernel.Interfaces;
+using MLMConquerorGlobalEdition.SharedKernel;
 
 namespace MLMConquerorGlobalEdition.Repository.Services;
 
@@ -39,7 +40,7 @@ public class ErrorTrackingService : IErrorTrackingService
             await using var scope = _scopeFactory.CreateAsyncScope();
             var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
 
-            var now = DateTime.Now;
+            var now = HoraNuevaYork.Ahora;
             var log = new ErrorLog
             {
                 ApiName        = apiName,

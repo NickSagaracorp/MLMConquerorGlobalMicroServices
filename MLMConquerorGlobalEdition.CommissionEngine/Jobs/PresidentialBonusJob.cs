@@ -6,7 +6,8 @@ using MLMConquerorGlobalEdition.CommissionEngine.Services;
 namespace MLMConquerorGlobalEdition.CommissionEngine.Jobs;
 
 /// <summary>
-/// HangFire recurring job — runs monthly on the 1st at 4:00 AM UTC.
+/// HangFire recurring job — corre el dia 1 a las 01:00 hora de Nueva York y calcula el mes que acaba de cerrar.
+/// (A las 04:00 UTC del dia 1 en invierno eran las 23:00 del ultimo dia en Nueva York: calculaba el mes equivocado.)
 /// </summary>
 [Queue("commissions")]
 public class PresidentialBonusJob
@@ -24,7 +25,7 @@ public class PresidentialBonusJob
 
     public async Task ExecuteAsync(CancellationToken ct = default)
     {
-        _logger.LogInformation("PresidentialBonusJob started at {Time}", DateTime.Now);
+        _logger.LogInformation("PresidentialBonusJob started at {Time}", _dateTime.Now);
 
         // El mes que acaba de terminar. Antes, el dia 1 calculaba el mes que apenas empieza.
         var result = await _mediator.Send(new CalculatePresidentialBonusCommand(_dateTime.Now.AddMonths(-1)), ct);
@@ -34,6 +35,6 @@ public class PresidentialBonusJob
         else
             _logger.LogError("PresidentialBonus failed: {Error}", result.Error);
 
-        _logger.LogInformation("PresidentialBonusJob completed at {Time}", DateTime.Now);
+        _logger.LogInformation("PresidentialBonusJob completed at {Time}", _dateTime.Now);
     }
 }

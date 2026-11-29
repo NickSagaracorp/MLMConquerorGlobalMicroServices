@@ -46,7 +46,7 @@ public class ApplicationUser : IdentityUser
     public bool TwoFactorPhoneConfirmed { get; set; }
 
     /// <summary>
-    /// Última vez (hora de servidor, <c>Now</c>) que cambió por dónde se le puede mandar un código a
+    /// Última vez (hora de Nueva York, <c>Now</c>) que cambió por dónde se le puede mandar un código a
     /// esta cuenta: correo, teléfono de SMS, canal preferido o autenticador. Durante la espera
     /// configurada después de esa fecha no se emite ni se canjea un step-up.
     ///

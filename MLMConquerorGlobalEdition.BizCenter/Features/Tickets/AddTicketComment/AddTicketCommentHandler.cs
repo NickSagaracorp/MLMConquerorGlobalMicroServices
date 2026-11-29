@@ -31,7 +31,7 @@ public class AddTicketCommentHandler : IRequestHandler<AddTicketCommentCommand, 
     public async Task<Result<TicketCommentDto>> Handle(AddTicketCommentCommand command, CancellationToken ct)
     {
         var memberId = _currentUser.MemberId;
-        var now      = _dateTime.UtcNow;
+        var now      = _dateTime.Now;
 
         var ticket = await _db.Tickets
             .FirstOrDefaultAsync(t => t.Id == command.TicketId && t.MemberId == memberId && !t.IsDeleted, ct);

@@ -133,8 +133,8 @@ public class AdminPayoutsController : ControllerBase
         [FromBody] ProcessPayoutBody body,
         CancellationToken ct = default)
     {
-        // ProcessDate es la fecha que elige el admin; sin ella, la hora de servidor: las comisiones
-        // guardan PaymentDate en hora de servidor y comparar con UTC adelantaba o retrasaba el corte.
+        // ProcessDate es la fecha que elige el admin; sin ella, la hora de Nueva York: las comisiones
+        // guardan PaymentDate en hora de Nueva York y comparar con UTC adelantaba o retrasaba el corte.
         var processDate = body.ProcessDate ?? _clock.Now;
         var result = await _mediator.Send(new ProcessMemberPayoutCommand(memberId, processDate), ct);
 

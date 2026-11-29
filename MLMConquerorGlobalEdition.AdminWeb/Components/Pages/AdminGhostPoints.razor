@@ -208,7 +208,7 @@
                     Side: "—",
                     Notes: _form.Notes,
                     IsActive: true,
-                    CreationDate: DateTime.UtcNow
+                    CreationDate: HoraNuevaYork.Ahora
                 );
                 _sessionPoints.Insert(0, created);
                 _alertMsg = $"Ghost points added successfully for member {_form.MemberId}.";

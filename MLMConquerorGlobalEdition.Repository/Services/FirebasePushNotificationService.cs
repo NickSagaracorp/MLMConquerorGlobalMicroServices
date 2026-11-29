@@ -8,6 +8,7 @@ using Microsoft.Extensions.Logging;
 using MLMConquerorGlobalEdition.Domain.Entities.Member;
 using MLMConquerorGlobalEdition.Repository.Context;
 using MLMConquerorGlobalEdition.SharedKernel.Interfaces;
+using MLMConquerorGlobalEdition.SharedKernel;
 
 namespace MLMConquerorGlobalEdition.Repository.Services;
 
@@ -116,8 +117,8 @@ public class FirebasePushNotificationService : IPushNotificationService
                 Body              = body,
                 FirebaseMessageId = firebaseMessageId,
                 IsDelivered       = firebaseMessageId is not null,
-                DeliveredAt       = firebaseMessageId is not null ? DateTime.UtcNow : null,
-                CreationDate      = DateTime.UtcNow,
+                DeliveredAt       = firebaseMessageId is not null ? HoraNuevaYork.Ahora : null,
+                CreationDate      = HoraNuevaYork.Ahora,
                 CreatedBy         = "system"
             }, ct);
 

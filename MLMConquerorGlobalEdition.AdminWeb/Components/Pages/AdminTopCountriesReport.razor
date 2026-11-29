@@ -89,7 +89,7 @@
         <div class="d-flex flex-wrap gap-2 align-items-end mb-3">
             <div>
                 <label class="form-label small mb-1">Date</label>
-                <input type="date" class="form-control" max="@DateTime.Today.ToString("yyyy-MM-dd")"
+                <input type="date" class="form-control" max="@HoraNuevaYork.Hoy.ToString("yyyy-MM-dd")"
                        @bind="_tableDate" @bind:after="LoadTableAsync" />
             </div>
             @if (ViewContext.HasPermission(Permissions.Reports.Export))
@@ -167,11 +167,11 @@
 
     private readonly HashSet<string> _statuses = new(AllStatuses);
     private string   _frequency = "Monthly";
-    private DateTime _toMonth   = new(DateTime.Today.Year, DateTime.Today.Month, 1);
-    private DateTime _fromMonth = new DateTime(DateTime.Today.Year, DateTime.Today.Month, 1).AddMonths(-11);
-    private DateTime _weekMonth = new(DateTime.Today.Year, DateTime.Today.Month, 1);
-    private DateTime _weekDay   = DateTime.Today;
-    private DateTime _tableDate = DateTime.Today;
+    private DateTime _toMonth   = new(HoraNuevaYork.Hoy.Year, HoraNuevaYork.Hoy.Month, 1);
+    private DateTime _fromMonth = new DateTime(HoraNuevaYork.Hoy.Year, HoraNuevaYork.Hoy.Month, 1).AddMonths(-11);
+    private DateTime _weekMonth = new(HoraNuevaYork.Hoy.Year, HoraNuevaYork.Hoy.Month, 1);
+    private DateTime _weekDay   = HoraNuevaYork.Hoy;
+    private DateTime _tableDate = HoraNuevaYork.Hoy;
     private TableResp? _table;
     private List<ChartPoint> _points = new();
     private bool    _exporting;

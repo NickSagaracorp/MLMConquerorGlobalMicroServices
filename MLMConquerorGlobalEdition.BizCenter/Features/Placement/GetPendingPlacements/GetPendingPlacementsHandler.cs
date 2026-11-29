@@ -34,7 +34,7 @@ public class GetPendingPlacementsHandler
         GetPendingPlacementsQuery request, CancellationToken ct)
     {
         var sponsorMemberId = _currentUser.MemberId;
-        var now             = _clock.Now;   // hora del servidor, como EnrollDate
+        var now             = _clock.Now;   // hora de Nueva York, como EnrollDate
         var windowCutoff    = now.AddDays(-PlacementWindowDays);
 
         // All members directly sponsored (enrolled) by this ambassador

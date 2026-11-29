@@ -32,7 +32,7 @@ public class ContestsController : ControllerBase
     [HttpGet("active")]
     public async Task<IActionResult> Active(CancellationToken ct = default)
     {
-        var now      = DateTime.UtcNow;
+        var now      = HoraNuevaYork.Ahora;
         var memberId = _currentUser.MemberId;
         var langCode = CultureInfo.CurrentUICulture.TwoLetterISOLanguageName.ToLowerInvariant();
 

@@ -1,4 +1,5 @@
 ﻿using MLMConquerorGlobalEdition.SharedKernel.Server.Hosting;
+using MLMConquerorGlobalEdition.SharedKernel;
 using MLMConquerorGlobalEdition.SharedKernel.Server.Middleware;
 using System.Text;
 using Amazon.S3;
@@ -252,16 +253,17 @@ RecurringJob.AddOrUpdate<ProcessRankQueueJob>(
     "process-rank-queue",
     "rank",
     job => job.ExecuteAsync(CancellationToken.None),
-    "*/5 * * * *",
-    new RecurringJobOptions { TimeZone = TimeZoneInfo.Utc });
+    "*/5 * * * *",                  // Cada 5 minutos (crons en hora de Nueva York); sin periodo
+    new RecurringJobOptions { TimeZone = HoraNuevaYork.Zona });
 
-// Nightly safety net: Phase 1 = recover missed queue entries, Phase 2 = full ambassador sweep
+// Nightly safety net: Phase 1 = recover missed queue entries, Phase 2 = full ambassador sweep.
+// 03:30 NY diario: despues del residual (00:30) y de los mensuales del dia 1 (01:00-01:30); evalua el estado actual.
 RecurringJob.AddOrUpdate<RankEvaluationSweepJob>(
     "rank-evaluation-sweep",
     "rank",
     job => job.ExecuteAsync(CancellationToken.None),
-    "30 3 * * *",
-    new RecurringJobOptions { TimeZone = TimeZoneInfo.Utc });
+    "30 3 * * *",                   // 03:30 NY diario
+    new RecurringJobOptions { TimeZone = HoraNuevaYork.Zona });
 
 app.MapGet("/health", async (AppDbContext db, CancellationToken ct) =>
 {

@@ -1,5 +1,6 @@
 using FluentValidation;
 using MLMConquerorGlobalEdition.SignupAPI.DTOs;
+using MLMConquerorGlobalEdition.SharedKernel;
 
 namespace MLMConquerorGlobalEdition.SignupAPI.Features.Signups.Commands.SignupAmbassador;
 
@@ -18,7 +19,7 @@ public class SignupAmbassadorValidator : AbstractValidator<SignupAmbassadorComma
         // Age verification — no minors allowed by law
         RuleFor(x => x.Request.DateOfBirth)
             .NotEmpty()
-            .Must(dob => DateTime.Today.AddYears(-18) >= dob)
+            .Must(dob => HoraNuevaYork.Hoy.AddYears(-18) >= dob)
             .WithMessage("Applicant must be at least 18 years old.");
 
         RuleFor(x => x.Request.Phone)

@@ -6,7 +6,8 @@ using MLMConquerorGlobalEdition.CommissionEngine.Services;
 namespace MLMConquerorGlobalEdition.CommissionEngine.Jobs;
 
 /// <summary>
-/// HangFire recurring job — runs weekly on Sunday at 3:00 AM UTC.
+/// HangFire recurring job — corre los lunes a las 02:00 hora de Nueva York y calcula la semana lunes-domingo que
+/// cerro ayer (domingo).
 /// </summary>
 [Queue("commissions")]
 public class BoostBonusJob
@@ -24,10 +25,10 @@ public class BoostBonusJob
 
     public async Task ExecuteAsync(CancellationToken ct = default)
     {
-        _logger.LogInformation("BoostBonusJob started at {Time}", DateTime.Now);
+        _logger.LogInformation("BoostBonusJob started at {Time}", _dateTime.Now);
 
-        // La ultima semana completa (lunes a domingo). Antes calculaba la semana en curso el domingo a las
-        // 3 AM: las altas del resto del domingo no contaban y la semana ya quedaba como calculada.
+        // La ultima semana completa (lunes a domingo) en hora de Nueva York. Corriendo el lunes, es la que cerro ayer.
+        // Antes calculaba la semana en curso el domingo a las 3 AM: las altas del resto del domingo no contaban.
         var hoy = _dateTime.Now.Date;
         var lunesDeEstaSemana = hoy.AddDays(-(((int)hoy.DayOfWeek + 6) % 7));
         var result = await _mediator.Send(new CalculateBoostBonusCommand(lunesDeEstaSemana.AddDays(-7)), ct);
@@ -37,6 +38,6 @@ public class BoostBonusJob
         else
             if (result.ErrorCode != "ALREADY_CALCULATED") _logger.LogError("BoostBonus failed: {Error}", result.Error);
 
-        _logger.LogInformation("BoostBonusJob completed at {Time}", DateTime.Now);
+        _logger.LogInformation("BoostBonusJob completed at {Time}", _dateTime.Now);
     }
 }

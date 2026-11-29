@@ -4,6 +4,7 @@ using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.Extensions.Logging;
 using MLMConquerorGlobalEdition.ClientCore;
+using MLMConquerorGlobalEdition.SharedKernel;
 
 namespace MLMConquerorGlobalEdition.SharedComponents.Server.Services;
 
@@ -433,7 +434,7 @@ public static class AccountEndpoints
 
             var fileName = response.Content.Headers.ContentDisposition?.FileNameStar
                         ?? response.Content.Headers.ContentDisposition?.FileName?.Trim('"')
-                        ?? $"personal-data-{DateTime.UtcNow:yyyy-MM-dd}.json";
+                        ?? $"personal-data-{HoraNuevaYork.Ahora:yyyy-MM-dd}.json";
 
             return Results.File(bytes, "application/json", fileName);
         }

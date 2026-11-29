@@ -84,7 +84,7 @@ public class AdminRecurringBillingController : ControllerBase
             return BadRequest(ApiResponse<object>.Fail("INVALID_CADENCE", cadenceError));
 
         var actor = User.Identity?.Name ?? "admin";
-        var now   = DateTime.UtcNow;
+        var now   = HoraNuevaYork.Ahora;
 
         var entity = new RecurringBillingPlan
         {
@@ -134,7 +134,7 @@ public class AdminRecurringBillingController : ControllerBase
             return BadRequest(ApiResponse<object>.Fail("INVALID_CADENCE", cadenceError));
 
         var actor = User.Identity?.Name ?? "admin";
-        var now   = DateTime.UtcNow;
+        var now   = HoraNuevaYork.Ahora;
 
         entity.Name                         = request.Name;
         entity.CycleType                    = request.CycleType;
@@ -173,7 +173,7 @@ public class AdminRecurringBillingController : ControllerBase
 
         entity.IsActive       = false;
         entity.LastUpdateBy   = User.Identity?.Name ?? "admin";
-        entity.LastUpdateDate = DateTime.UtcNow;
+        entity.LastUpdateDate = HoraNuevaYork.Ahora;
         await _db.SaveChangesAsync(ct);
 
         return Ok(ApiResponse<object>.Ok(new { id, isActive = false }, "Plan deactivated."));
@@ -467,7 +467,7 @@ public class AdminRecurringBillingController : ControllerBase
             return BadRequest(ApiResponse<object>.Fail("INVALID_VALUE",
                 "DailyResidualConsolidationMinimum must be >= 0."));
 
-        var now   = DateTime.UtcNow;
+        var now   = HoraNuevaYork.Ahora;
         var actor = User.Identity?.Name ?? "admin";
 
         var param = await _db.GlobalParameters

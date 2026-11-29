@@ -140,6 +140,23 @@ public class PeriodoCalculadoTests
     }
 
     [Fact]
+    public async Task El_job_del_lunes_02_00_NY_calcula_la_semana_que_cerro_ayer()
+    {
+        DateTime? semana = null;
+        var mediator = new Mock<IMediator>();
+        mediator.Setup(m => m.Send(It.IsAny<CalculateBoostBonusCommand>(), It.IsAny<CancellationToken>()))
+            .Callback<IRequest<Result<CalculationResultResponse>>, CancellationToken>(
+                (req, _) => semana = ((CalculateBoostBonusCommand)req).PeriodDate)
+            .ReturnsAsync(Result<CalculationResultResponse>.Success(new CalculationResultResponse()));
+        var (reloj, _) = Contexto(new DateTime(2026, 3, 30, 2, 0, 0)); // lunes 02:00 NY, su cron
+
+        await new BoostBonusJob(mediator.Object, Mock.Of<ILogger<BoostBonusJob>>(), reloj.Object)
+            .ExecuteAsync(CancellationToken.None);
+
+        semana.Should().Be(new DateTime(2026, 3, 23), "la semana del 23 al 29 cerro el domingo");
+    }
+
+    [Fact]
     public async Task Presidential_un_mes_pasado_sin_pagos_queda_marcado_y_el_mes_en_curso_no()
     {
         await using var db = InMemoryDbHelper.Create();

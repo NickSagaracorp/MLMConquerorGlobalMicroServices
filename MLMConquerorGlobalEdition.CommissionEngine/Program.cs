@@ -1,4 +1,5 @@
-﻿using MLMConquerorGlobalEdition.SharedKernel.Server.Hosting;
+﻿using MLMConquerorGlobalEdition.SharedKernel;
+using MLMConquerorGlobalEdition.SharedKernel.Server.Hosting;
 using MLMConquerorGlobalEdition.SharedKernel.Server.Middleware;
 using System.Text;
 using AspNetCoreRateLimit;
@@ -203,48 +204,49 @@ app.MapControllers();
 var dashboardPath = builder.Configuration["Hangfire:DashboardPath"] ?? "/hangfire";
 app.UseHangfireDashboard(dashboardPath);
 
-// Register recurring jobs
+// Register recurring jobs. Todos en hora de Nueva York (HoraNuevaYork.Zona, con horario de verano): los periodos
+// cerrados (dia, semana, mes) se calculan despues de la medianoche de Nueva York del dia siguiente al cierre.
 RecurringJob.AddOrUpdate<DailyResidualJob>(
     "daily-residual",
     job => job.ExecuteAsync(CancellationToken.None),
-    "0 2 * * *",          // 2:00 AM UTC daily
-    new RecurringJobOptions { TimeZone = TimeZoneInfo.Utc });
+    "30 0 * * *",         // 00:30 NY diario: residual, Matching y Rank Achievement del dia que acaba de cerrar (ayer)
+    new RecurringJobOptions { TimeZone = HoraNuevaYork.Zona });
 
 RecurringJob.AddOrUpdate<BoostBonusJob>(
     "boost-bonus",
     job => job.ExecuteAsync(CancellationToken.None),
-    "0 3 * * 0",          // 3:00 AM UTC every Sunday
-    new RecurringJobOptions { TimeZone = TimeZoneInfo.Utc });
+    "0 2 * * 1",          // 02:00 NY los lunes: la semana lunes-domingo que cerro ayer
+    new RecurringJobOptions { TimeZone = HoraNuevaYork.Zona });
 
 RecurringJob.AddOrUpdate<BoostBonusSweepJob>(
     "boost-bonus-sweep",
     job => job.ExecuteAsync(CancellationToken.None),
-    "*/5 * * * *",        // every 5 minutes — backfills any missed past weeks
-    new RecurringJobOptions { TimeZone = TimeZoneInfo.Utc });
+    "*/5 * * * *",        // cada 5 minutos: recupera semanas cerradas (NY) que falten
+    new RecurringJobOptions { TimeZone = HoraNuevaYork.Zona });
 
 RecurringJob.AddOrUpdate<PresidentialBonusJob>(
     "presidential-bonus",
     job => job.ExecuteAsync(CancellationToken.None),
-    "0 4 1 * *",          // 4:00 AM UTC on the 1st of each month
-    new RecurringJobOptions { TimeZone = TimeZoneInfo.Utc });
+    "0 1 1 * *",          // 01:00 NY el dia 1: el mes que cerro
+    new RecurringJobOptions { TimeZone = HoraNuevaYork.Zona });
 
 RecurringJob.AddOrUpdate<CarBonusJob>(
     "car-bonus",
     job => job.ExecuteAsync(CancellationToken.None),
-    "0 5 1 * *",          // 5:00 AM UTC on the 1st of each month
-    new RecurringJobOptions { TimeZone = TimeZoneInfo.Utc });
+    "30 1 1 * *",         // 01:30 NY el dia 1: el mes que cerro
+    new RecurringJobOptions { TimeZone = HoraNuevaYork.Zona });
 
 RecurringJob.AddOrUpdate<CarBonusSweepJob>(
     "car-bonus-sweep",
     job => job.ExecuteAsync(CancellationToken.None),
-    "0 6 * * *",          // 6:00 AM UTC daily — reconciliation backfill
-    new RecurringJobOptions { TimeZone = TimeZoneInfo.Utc });
+    "30 2 * * *",         // 02:30 NY diario: recupera meses cerrados (NY) que falten
+    new RecurringJobOptions { TimeZone = HoraNuevaYork.Zona });
 
 RecurringJob.AddOrUpdate<DailyResidualConsolidationJob>(
     "daily-residual-consolidation",
     job => job.ExecuteAsync(CancellationToken.None),
-    "0 4 * * 1",          // Weekly Mondays 4:00 AM UTC
-    new RecurringJobOptions { TimeZone = TimeZoneInfo.Utc });
+    "0 3 * * 1",          // 03:00 NY los lunes: despues del residual del domingo (00:30), consolida lo pendiente
+    new RecurringJobOptions { TimeZone = HoraNuevaYork.Zona });
 
 app.MapGet("/health", async (AppDbContext db, CancellationToken ct) =>
 {

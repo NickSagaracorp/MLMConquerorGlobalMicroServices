@@ -15,7 +15,8 @@ RUN dotnet publish "${PROJECT}/${PROJECT}.csproj" -c Release -o /out -p:UseAppHo
 
 FROM mcr.microsoft.com/dotnet/aspnet:10.0 AS final
 USER root
-# tzdata: el negocio usa la hora del servidor (TZ=America/New_York en el despliegue).
+# tzdata: el negocio usa la hora de Nueva York (HoraNuevaYork resuelve America/New_York con estos datos;
+# no depende de TZ, que se deja en America/New_York solo para que los logs del sistema coincidan).
 RUN apt-get update \
  && apt-get install -y --no-install-recommends tzdata ca-certificates \
  && rm -rf /var/lib/apt/lists/*

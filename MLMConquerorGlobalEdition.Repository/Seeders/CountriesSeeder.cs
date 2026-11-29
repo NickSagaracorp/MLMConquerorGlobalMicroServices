@@ -2,6 +2,7 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging;
 using MLMConquerorGlobalEdition.Domain.Entities.General;
 using MLMConquerorGlobalEdition.Repository.Context;
+using MLMConquerorGlobalEdition.SharedKernel;
 
 namespace MLMConquerorGlobalEdition.Repository.Seeders;
 
@@ -15,7 +16,7 @@ public static class CountriesSeeder
             return;
         }
 
-        var now = DateTime.UtcNow;
+        var now = HoraNuevaYork.Ahora;
         var countries = new List<Country>
         {
             new Country { Iso2="AF", Iso3="AFG", NameEn="Afghanistan", NameNative="افغانستان", DefaultLanguageCode="fa", FlagEmoji="🇦🇫", PhoneCode="+93", IsActive=false, SortOrder=0, CreatedBy="system", CreationDate=now },

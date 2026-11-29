@@ -6,7 +6,7 @@ using MLMConquerorGlobalEdition.CommissionEngine.Services;
 namespace MLMConquerorGlobalEdition.CommissionEngine.Jobs;
 
 /// <summary>
-/// HangFire reconciliation job — runs daily at 6:00 AM UTC.
+/// HangFire reconciliation job — corre cada dia a las 02:30 hora de Nueva York (meses cerrados en NY).
 /// Looks back <see cref="LookbackMonths"/> completed months and triggers Car Bonus
 /// calculation for any month that was missed or skipped.
 /// The current in-progress month is intentionally excluded — it will be finalized

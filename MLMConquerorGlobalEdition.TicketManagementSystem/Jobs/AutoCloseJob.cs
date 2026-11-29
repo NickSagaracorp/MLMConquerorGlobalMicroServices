@@ -4,6 +4,7 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using MLMConquerorGlobalEdition.Domain.Entities.Support;
 using MLMConquerorGlobalEdition.Repository.Context;
+using MLMConquerorGlobalEdition.SharedKernel;
 
 namespace MLMConquerorGlobalEdition.TicketManagementSystem.Jobs;
 
@@ -28,7 +29,7 @@ public class AutoCloseJob
     {
         using var scope = _scopeFactory.CreateScope();
         var db  = scope.ServiceProvider.GetRequiredService<AppDbContext>();
-        var now = DateTime.UtcNow;
+        var now = HoraNuevaYork.Ahora;
 
         await AutoCloseResolvedTicketsAsync(db, now);
         await SendFollowUpRemindersAsync(db, now);

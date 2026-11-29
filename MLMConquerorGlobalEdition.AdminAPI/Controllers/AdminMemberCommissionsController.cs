@@ -233,7 +233,7 @@ public class AdminMemberCommissionsController : ControllerBase
         [FromQuery] int? window = null,
         CancellationToken ct    = default)
     {
-        var now = DateTime.UtcNow;
+        var now = HoraNuevaYork.Ahora;
 
         // 1. Resolve UserId for countdown lookup
         var memberUserId = await _db.MemberProfiles

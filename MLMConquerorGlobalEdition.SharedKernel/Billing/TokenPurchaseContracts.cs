@@ -7,7 +7,7 @@ namespace MLMConquerorGlobalEdition.SharedKernel.Billing;
 /// </summary>
 public static class TokenPurchaseRules
 {
-    /// <summary>Tokens que un miembro puede comprar por mes calendario, en hora de servidor.</summary>
+    /// <summary>Tokens que un miembro puede comprar por mes calendario, en hora de Nueva York.</summary>
     public const int MonthlyLimit = 50;
 
     public const int IdempotencyKeyMaxLength = 64;

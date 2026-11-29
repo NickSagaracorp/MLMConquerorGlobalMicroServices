@@ -32,7 +32,7 @@ public class RemovePlacementHandler : IRequestHandler<RemovePlacementCommand, Re
     public async Task<Result<RemovePlacementResult>> Handle(
         RemovePlacementCommand command, CancellationToken ct)
     {
-        // Hora del servidor (la regla del proyecto), como FirstPlacementDate.
+        // Hora de Nueva York (la regla del proyecto), como FirstPlacementDate.
         var now     = _clock.Now;
         var isAdmin = _currentUser.IsAdmin;
 

@@ -6,6 +6,7 @@ using MLMConquerorGlobalEdition.Repository.Context;
 using MLMConquerorGlobalEdition.Repository.Queries;
 using MLMConquerorGlobalEdition.Repository.Services.Teams;
 using MLMConquerorGlobalEdition.RankEngine.Features.EvaluateRank;
+using MLMConquerorGlobalEdition.SharedKernel;
 
 namespace MLMConquerorGlobalEdition.RankEngine.Jobs;
 
@@ -91,7 +92,7 @@ public class ProcessRankQueueJob
             {
                 var result = await _mediator.Send(new EvaluateRankCommand(memberId), ct);
 
-                var now = DateTime.UtcNow;
+                var now = HoraNuevaYork.Ahora;
                 foreach (var entry in memberEntries)
                 {
                     entry.IsProcessed  = true;

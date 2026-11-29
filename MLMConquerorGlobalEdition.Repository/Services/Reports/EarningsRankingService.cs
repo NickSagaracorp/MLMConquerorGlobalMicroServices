@@ -28,7 +28,7 @@ public interface IEarningsRankingService
 /// la posición entre todos.
 /// <para>Los resultados pueden estar desfasados hasta 10 minutos: una comisión nueva o el cambio del indicador de cuenta
 /// corporativa invalida todo con <see cref="InvalidateAll"/>.</para>
-/// <para>El corte se acota a la fecha de hoy (hora de servidor): un corte futuro se trata como hoy.</para>
+/// <para>El corte se acota a la fecha de hoy (hora de Nueva York): un corte futuro se trata como hoy.</para>
 /// <para>Los pedidos simultáneos en frío para la misma clave se serializan: se calcula una sola vez y el resto lee la
 /// entrada ya guardada.</para>
 /// </summary>

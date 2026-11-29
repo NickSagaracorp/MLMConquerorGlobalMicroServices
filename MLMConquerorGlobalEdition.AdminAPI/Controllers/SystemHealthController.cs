@@ -78,7 +78,7 @@ public class SystemHealthController : ControllerBase
         {
             Overall   = overallStatus,
             Services  = all.ToDictionary(r => r.Service),
-            CheckedAt = DateTime.UtcNow
+            CheckedAt = HoraNuevaYork.Ahora
         };
 
         return Ok(ApiResponse<SystemHealthResponse>.Ok(data));

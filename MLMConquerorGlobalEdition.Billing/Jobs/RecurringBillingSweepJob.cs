@@ -8,7 +8,7 @@ using MLMConquerorGlobalEdition.Repository.Context;
 namespace MLMConquerorGlobalEdition.Billing.Jobs;
 
 /// <summary>
-/// HangFire recurring job — Daily 7:00 AM UTC, queue "billing".
+/// HangFire recurring job — diario a las 03:00 hora de Nueva York, queue "billing".
 ///
 /// Acts as the safety-net fallback for the high-volume pipeline.
 ///

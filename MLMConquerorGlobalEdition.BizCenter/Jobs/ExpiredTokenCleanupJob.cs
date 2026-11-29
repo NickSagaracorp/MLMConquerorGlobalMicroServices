@@ -9,7 +9,7 @@ using MLMConquerorGlobalEdition.SharedKernel.Interfaces;
 namespace MLMConquerorGlobalEdition.BizCenter.Jobs;
 
 /// <summary>
-/// HangFire recurring job — Daily 5:00 AM UTC.
+/// HangFire recurring job — diario a las 01:00 hora de Nueva York.
 /// Marks TokenTransaction records as Expired when the global validity window
 /// has passed and the token has never been used, distributed, or already expired.
 ///

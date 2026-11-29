@@ -31,7 +31,7 @@ public class TeamReportsController : ControllerBase
 
     /// <summary>
     /// GET /api/v1/bizcenter/team/reports/setup — rango por defecto (día 1 del mes a hoy), tope de
-    /// días de la regla común y primer día admitido en Actividad, con la hora del servidor.
+    /// días de la regla común y primer día admitido en Actividad, con la hora de Nueva York.
     /// </summary>
     [HttpGet("reports/setup")]
     public IActionResult GetSetup() =>

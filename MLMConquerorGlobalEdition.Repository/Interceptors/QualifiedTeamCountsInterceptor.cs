@@ -1,13 +1,14 @@
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Diagnostics;
 using MLMConquerorGlobalEdition.Repository.Services.Teams;
+using MLMConquerorGlobalEdition.SharedKernel;
 
 namespace MLMConquerorGlobalEdition.Repository.Interceptors;
 
 /// <summary>
 /// Al guardar, los cambios de suscripciones hacia o desde Active encolan los deltas de calificados
 /// (QualifiedTeamDeltas) y los puntos del producto (MembershipPointsDeltas). Va en AppDbContext.OnConfiguring, como StatusHistoryInterceptor, para que ningun anfitrion lo
-/// olvide. Hora de servidor (DateTime.Now).
+/// olvide. Hora de Nueva York (HoraNuevaYork.Ahora).
 /// Las lecturas de MembershipPointsDeltas son asincronas; el SaveChanges sincrono (que casi nadie
 /// usa) las espera en el acto. Es aceptable porque toda la cadena (MembershipPointsDeltas,
 /// MemberPointsLocks y EF) espera con ConfigureAwait(false), asi que nada vuelve al contexto de sincronizacion bloqueado.
@@ -16,7 +17,7 @@ public sealed class QualifiedTeamCountsInterceptor : SaveChangesInterceptor
 {
     private readonly Func<DateTime> _now;
 
-    public QualifiedTeamCountsInterceptor(Func<DateTime>? now = null) => _now = now ?? (() => DateTime.Now);
+    public QualifiedTeamCountsInterceptor(Func<DateTime>? now = null) => _now = now ?? (() => HoraNuevaYork.Ahora);
 
     public override InterceptionResult<int> SavingChanges(DbContextEventData eventData, InterceptionResult<int> result)
     {

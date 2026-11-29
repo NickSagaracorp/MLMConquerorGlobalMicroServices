@@ -63,7 +63,7 @@ public class AdminBillingGatewayController : ControllerBase
         entity.SupportsRefund   = request.SupportsRefund ?? entity.SupportsRefund;
         entity.SupportsRecurring = request.SupportsRecurring ?? entity.SupportsRecurring;
         entity.LastUpdateBy     = User.Identity?.Name ?? "admin";
-        entity.LastUpdateDate   = DateTime.UtcNow;
+        entity.LastUpdateDate   = HoraNuevaYork.Ahora;
 
         await _db.SaveChangesAsync(ct);
         return Ok(ApiResponse<object>.Ok(new { id, entity.IsActive }));
@@ -129,7 +129,7 @@ public class AdminBillingGatewayController : ControllerBase
             CurrencyPolicyId = request.CurrencyPolicyId,
             IsActive         = request.IsActive,
             CreatedBy        = User.Identity?.Name ?? "admin",
-            CreationDate     = DateTime.UtcNow
+            CreationDate     = HoraNuevaYork.Ahora
         };
 
         foreach (var s in request.Splits)
@@ -139,7 +139,7 @@ public class AdminBillingGatewayController : ControllerBase
                 WeightPercent = s.WeightPercent,
                 SortOrder     = s.SortOrder,
                 CreatedBy     = User.Identity?.Name ?? "admin",
-                CreationDate  = DateTime.UtcNow
+                CreationDate  = HoraNuevaYork.Ahora
             });
 
         _db.GatewayRoutingRules.Add(entity);
@@ -172,7 +172,7 @@ public class AdminBillingGatewayController : ControllerBase
         entity.CurrencyPolicyId = request.CurrencyPolicyId;
         entity.IsActive         = request.IsActive;
         entity.LastUpdateBy     = User.Identity?.Name ?? "admin";
-        entity.LastUpdateDate   = DateTime.UtcNow;
+        entity.LastUpdateDate   = HoraNuevaYork.Ahora;
 
         _db.GatewayRoutingRuleSplits.RemoveRange(entity.Splits);
         entity.Splits.Clear();
@@ -183,7 +183,7 @@ public class AdminBillingGatewayController : ControllerBase
                 WeightPercent = s.WeightPercent,
                 SortOrder     = s.SortOrder,
                 CreatedBy     = User.Identity?.Name ?? "admin",
-                CreationDate  = DateTime.UtcNow
+                CreationDate  = HoraNuevaYork.Ahora
             });
 
         await _db.SaveChangesAsync(ct);
@@ -202,7 +202,7 @@ public class AdminBillingGatewayController : ControllerBase
 
         entity.IsActive       = false;
         entity.LastUpdateBy   = User.Identity?.Name ?? "admin";
-        entity.LastUpdateDate = DateTime.UtcNow;
+        entity.LastUpdateDate = HoraNuevaYork.Ahora;
         await _db.SaveChangesAsync(ct);
 
         return Ok(ApiResponse<object>.Ok(new { id, isActive = false }, "Routing rule deactivated."));
@@ -245,7 +245,7 @@ public class AdminBillingGatewayController : ControllerBase
     public async Task<IActionResult> CreateCountryGroup(
         [FromBody] CountryGroupFormRequest request, CancellationToken ct = default)
     {
-        var now = DateTime.UtcNow;
+        var now = HoraNuevaYork.Ahora;
         var actor = User.Identity?.Name ?? "admin";
 
         var entity = new CountryGroup
@@ -283,7 +283,7 @@ public class AdminBillingGatewayController : ControllerBase
         if (entity is null)
             return NotFound(ApiResponse<object>.Fail("GROUP_NOT_FOUND", $"Country group {id} not found."));
 
-        var now = DateTime.UtcNow;
+        var now = HoraNuevaYork.Ahora;
         var actor = User.Identity?.Name ?? "admin";
 
         entity.Code           = request.Code.Trim().ToUpperInvariant();
@@ -354,7 +354,7 @@ public class AdminBillingGatewayController : ControllerBase
             IsActive            = request.IsActive,
             Description         = request.Description,
             CreatedBy           = User.Identity?.Name ?? "admin",
-            CreationDate        = DateTime.UtcNow
+            CreationDate        = HoraNuevaYork.Ahora
         };
 
         _db.CurrencyPolicies.Add(entity);
@@ -378,7 +378,7 @@ public class AdminBillingGatewayController : ControllerBase
         entity.IsActive            = request.IsActive;
         entity.Description         = request.Description;
         entity.LastUpdateBy        = User.Identity?.Name ?? "admin";
-        entity.LastUpdateDate      = DateTime.UtcNow;
+        entity.LastUpdateDate      = HoraNuevaYork.Ahora;
 
         await _db.SaveChangesAsync(ct);
 
@@ -467,7 +467,7 @@ public class AdminBillingGatewayController : ControllerBase
             string.IsNullOrWhiteSpace(plaintext) ? null : _crypto.Encrypt(plaintext);
 
 
-        var now   = DateTime.UtcNow;
+        var now   = HoraNuevaYork.Ahora;
         var actor = User.Identity?.Name ?? "admin";
 
         // El Environment del body es parte de la IDENTIDAD de la credencial, no un atributo

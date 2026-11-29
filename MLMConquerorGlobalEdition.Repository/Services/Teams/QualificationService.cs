@@ -9,7 +9,7 @@ namespace MLMConquerorGlobalEdition.Repository.Services.Teams;
 /// «Calificado» en un único sitio (corrección de Nick): la membresía
 /// actual está activa Y además se cumple una de tres:
 /// <list type="bullet">
-///   <item>(a) se inscribió hace menos de 12 meses (hora de servidor, borde estricto);</item>
+///   <item>(a) se inscribió hace menos de 12 meses (hora de Nueva York, borde estricto);</item>
 ///   <item>(b) pagó su anualidad en curso (<see cref="IAnnualFeeStatus"/>; hoy nunca);</item>
 ///   <item>(c) tiene la marca <c>MemberProfile.KeepQualified</c>.</item>
 /// </list>

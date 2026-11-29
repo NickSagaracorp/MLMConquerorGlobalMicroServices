@@ -49,7 +49,7 @@ public static class MembershipBillingStops
 
     /// <summary>
     /// Null si la suscripción se puede cobrar; si no, el motivo. Cancelada, con la cancelación programada
-    /// ya cumplida (IsAutoRenew apagado y CancellationDate hoy o antes, en hora de servidor) o gratuita.
+    /// ya cumplida (IsAutoRenew apagado y CancellationDate hoy o antes, en hora de Nueva York) o gratuita.
     /// IsAutoRenew apagado sin fecha de cancelación NO para: muchas filas lo tienen así por defecto.
     /// </summary>
     public static string? WhyNotBillable(MembershipSubscription subscription, DateTime now)
@@ -86,7 +86,7 @@ public static class MembershipBillingStops
 
     /// <summary>
     /// ¿Está cancelada? Cancelled, o la cancelación programada ya cumplida (IsAutoRenew apagado y
-    /// CancellationDate hoy o antes, en hora de servidor). La misma regla para el motor y para la cuota.
+    /// CancellationDate hoy o antes, en hora de Nueva York). La misma regla para el motor y para la cuota.
     /// </summary>
     public static bool IsCancelled(MembershipStatus status, bool isAutoRenew, DateTime? cancellationDate, DateTime now) =>
         status == MembershipStatus.Cancelled

@@ -7,9 +7,9 @@ namespace MLMConquerorGlobalEdition.BizCenter.Jobs;
 
 /// <summary>
 /// Foto diaria de miembros por pais (reporte Top Countries del admin). Cada noche escribe el dia que acaba de cerrar
-/// (ayer en hora del servidor, IDateTimeProvider.Now) con el estado de ese momento; repetirlo reemplaza las filas del dia.
-/// Se programa a las 05:30 UTC: con el servidor en UTC-4 (verano) son las 01:30 y en UTC-5 (invierno) las 00:30, siempre
-/// despues de la medianoche local. El dia no sale de la hora del cron sino del reloj del servidor. Para relanzarlo:
+/// (ayer en hora de Nueva York, IDateTimeProvider.Now) con el estado de ese momento; repetirlo reemplaza las filas del dia.
+/// Se programa a las 00:30 hora de Nueva York (cron con HoraNuevaYork.Zona), despues de la medianoche de Nueva York.
+/// Para relanzarlo:
 /// panel de Hangfire del BizCenter (/hangfire) -> Recurring jobs -> member-country-snapshot -> Trigger now.
 /// </summary>
 [Queue("bizcenter")]

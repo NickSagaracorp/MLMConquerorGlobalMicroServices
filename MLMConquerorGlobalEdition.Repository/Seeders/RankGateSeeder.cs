@@ -3,6 +3,7 @@ using Microsoft.Extensions.Logging;
 using MLMConquerorGlobalEdition.Domain.Entities.General;
 using MLMConquerorGlobalEdition.Repository.Context;
 using MLMConquerorGlobalEdition.Repository.Services.Ranks;
+using MLMConquerorGlobalEdition.SharedKernel;
 
 namespace MLMConquerorGlobalEdition.Repository.Seeders;
 
@@ -26,7 +27,7 @@ public static class RankGateSeeder
                 "Universal rank gate: minimum Personal Customer Points when below the sponsored-member threshold."),
         };
 
-        var now = DateTime.UtcNow;
+        var now = HoraNuevaYork.Ahora;
         var added = 0;
         foreach (var (key, value, description) in rows)
         {

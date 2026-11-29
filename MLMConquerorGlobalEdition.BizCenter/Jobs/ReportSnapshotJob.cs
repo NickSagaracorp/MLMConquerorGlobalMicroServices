@@ -7,8 +7,8 @@ namespace MLMConquerorGlobalEdition.BizCenter.Jobs;
 
 /// <summary>
 /// Foto semanal de los reportes del admin Earnings 180 Days, Earnings Lifetime, Lifetime Rank y Current Rank, como el CSV
-/// de los lunes del sistema anterior: cada lunes de madrugada escribe la semana que cerró (el domingo, en hora del
-/// servidor) y la pantalla la lee sin recalcular. Al arrancar el BizCenter, si falta la foto de la última semana cerrada
+/// de los lunes del sistema anterior: cada lunes de madrugada escribe la semana que cerró (el domingo, en hora de
+/// Nueva York; corre los lunes a las 01:15 NY) y la pantalla la lee sin recalcular. Al arrancar el BizCenter, si falta la foto de la última semana cerrada
 /// (primer despliegue o un lunes perdido), se encola una vez con <see cref="ExecuteIfMissingAsync"/>.
 /// Para relanzarlo: panel de Hangfire del BizCenter (/hangfire) -> Recurring jobs -> report-snapshot -> Trigger now.
 /// </summary>

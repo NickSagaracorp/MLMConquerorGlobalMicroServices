@@ -1,5 +1,6 @@
 using FluentValidation;
 using MLMConquerorGlobalEdition.BizCenter.DTOs.Validation;
+using MLMConquerorGlobalEdition.SharedKernel;
 
 namespace MLMConquerorGlobalEdition.BizCenter.DTOs.Billing.Validators;
 
@@ -19,7 +20,7 @@ public class AddCreditCardRequestValidator : AbstractValidator<AddCreditCardRequ
                 .WithMessage("CardholderName must start with a letter and contain only letters, spaces, hyphens, apostrophes or periods.");
 
         RuleFor(x => x.ExpiryMonth).InclusiveBetween(1, 12);
-        RuleFor(x => x.ExpiryYear).InclusiveBetween(DateTime.UtcNow.Year, DateTime.UtcNow.Year + 30);
+        RuleFor(x => x.ExpiryYear).InclusiveBetween(HoraNuevaYork.Ahora.Year, HoraNuevaYork.Ahora.Year + 30);
 
         RuleFor(x => x.Cvv)
             .NotEmpty()

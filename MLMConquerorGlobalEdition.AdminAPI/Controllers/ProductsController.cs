@@ -112,7 +112,7 @@ public class ProductsController : ControllerBase
             return NotFound(ApiResponse<object>.Fail("PRODUCT_NOT_FOUND", $"Product '{id}' not found."));
 
         entity.IsDeleted = true;
-        entity.DeletedAt = DateTime.Now;
+        entity.DeletedAt = HoraNuevaYork.Ahora;
         entity.DeletedBy = User.Identity?.Name ?? "admin";
         await _db.SaveChangesAsync(ct);
         return Ok(ApiResponse<object>.Ok(new { }, "Product deleted."));

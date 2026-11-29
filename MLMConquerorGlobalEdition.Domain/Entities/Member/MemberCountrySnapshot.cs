@@ -10,7 +10,7 @@ namespace MLMConquerorGlobalEdition.Domain.Entities.Member;
 /// </summary>
 public class MemberCountrySnapshot : AuditChangesLongKey
 {
-    /// <summary>El día de la foto (columna date, hora del servidor).</summary>
+    /// <summary>El día de la foto (columna date, hora de Nueva York).</summary>
     public DateTime SnapshotDate { get; set; }
 
     /// <summary>El mismo valor que MemberProfile.Country.</summary>

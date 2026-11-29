@@ -745,13 +745,13 @@ else if (_data is not null)
             <div class="panel-card">
                 <div class="panel-header">
                     <div class="kpi-icon teal" style="width:28px;height:28px;font-size:.9rem;border-radius:7px;"><i class="ri-bar-chart-2-line"></i></div>
-                    <h6>New Members by Membership Level &amp; Status — @DateTime.UtcNow.Year</h6>
+                    <h6>New Members by Membership Level &amp; Status — @HoraNuevaYork.Ahora.Year</h6>
                 </div>
                 <div class="panel-body">
                     @{
                         var allLevels   = _data.MonthlySignups.Select(x => x.MembershipLevel).Distinct().OrderBy(x => x).ToList();
                         var allStatuses = _data.MonthlySignups.Select(x => x.Status).Distinct().OrderBy(x => x).ToList();
-                        var currentMonth = DateTime.UtcNow.Month;
+                        var currentMonth = HoraNuevaYork.Ahora.Month;
                         string[] chartColors = ["#00BFA5","#2563eb","#d97706","#dc2626","#7c3aed","#8695AA","#0dcaf0","#fd7e14"];
                         string[] statusPatterns = ["1","0.6","0.35"]; // opacity per status
 
@@ -773,7 +773,7 @@ else if (_data is not null)
 
                     @if (!_data.MonthlySignups.Any())
                     {
-                        <p class="text-muted text-center py-4">No signup data for @DateTime.UtcNow.Year yet.</p>
+                        <p class="text-muted text-center py-4">No signup data for @HoraNuevaYork.Ahora.Year yet.</p>
                     }
                     else
                     {
@@ -795,7 +795,7 @@ else if (_data is not null)
                             <div class="d-flex align-items-end gap-2" style="min-width:600px;height:220px;padding-bottom:24px;">
                                 @for (int mo = 1; mo <= currentMonth; mo++)
                                 {
-                                    var monthName = new DateTime(DateTime.UtcNow.Year, mo, 1).ToString("MMM");
+                                    var monthName = new DateTime(HoraNuevaYork.Ahora.Year, mo, 1).ToString("MMM");
                                     <div class="d-flex flex-column align-items-center flex-grow-1" style="min-width:36px;">
                                         <!-- Bars group -->
                                         <div class="d-flex align-items-end gap-1 w-100 justify-content-center" style="height:190px;">
@@ -856,7 +856,7 @@ else if (_data is not null)
                                         <th>Level / Status</th>
                                         @for (int mo = 1; mo <= currentMonth; mo++)
                                         {
-                                            <th class="text-center">@(new DateTime(DateTime.UtcNow.Year, mo, 1).ToString("MMM"))</th>
+                                            <th class="text-center">@(new DateTime(HoraNuevaYork.Ahora.Year, mo, 1).ToString("MMM"))</th>
                                         }
                                         <th class="text-center fw-bold">Total</th>
                                     </tr>
@@ -1084,8 +1084,8 @@ else if (_data is not null)
     private bool _finLoading;
     private string? _finError;
     // Default window: first of the current month → today (inclusive).
-    private DateTime? _finFrom = new DateTime(DateTime.UtcNow.Year, DateTime.UtcNow.Month, 1);
-    private DateTime? _finTo = DateTime.UtcNow.Date;
+    private DateTime? _finFrom = new DateTime(HoraNuevaYork.Ahora.Year, HoraNuevaYork.Ahora.Month, 1);
+    private DateTime? _finTo = HoraNuevaYork.Ahora.Date;
 
     // Commission/Revenue health colors — business goal is a ratio ≤ 60%.
     private string RatioColor => _fin is null ? "#94a3b8"

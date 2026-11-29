@@ -75,7 +75,7 @@
 
     private string FormatTimeAgo(DateTime dt)
     {
-        var diff = DateTime.UtcNow - dt;
+        var diff = HoraNuevaYork.Ahora - dt;
         if (diff.TotalDays >= 30)  return $"{(int)(diff.TotalDays / 30)}{L["ActivityFeed.MonthSuffix"]}";
         if (diff.TotalDays >= 1)   return $"{(int)diff.TotalDays}{L["ActivityFeed.DaySuffix"]}";
         if (diff.TotalHours >= 1)  return $"{(int)diff.TotalHours}{L["ActivityFeed.HourSuffix"]}";

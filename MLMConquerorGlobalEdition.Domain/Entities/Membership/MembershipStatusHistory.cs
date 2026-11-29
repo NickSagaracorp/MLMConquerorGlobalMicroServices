@@ -21,6 +21,6 @@ public class MembershipStatusHistory : AuditChangesLongKey
 
     public MembershipStatus NewStatus { get; set; }
 
-    /// <summary>Hora de servidor.</summary>
+    /// <summary>Hora de Nueva York.</summary>
     public DateTime ChangedAt { get; set; }
 }

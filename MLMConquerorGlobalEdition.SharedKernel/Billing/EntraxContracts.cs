@@ -43,7 +43,7 @@ public sealed class EntraxSignupPaymentDto
     public decimal AmountRub    { get; set; }
     public decimal ExchangeRate { get; set; }
 
-    /// <summary>Hora de servidor. Informativa: la cuenta atrás usa <see cref="SecondsRemaining"/>.</summary>
+    /// <summary>Hora de Nueva York. Informativa: la cuenta atrás usa <see cref="SecondsRemaining"/>.</summary>
     public DateTime? ExpiresAt { get; set; }
 
     /// <summary>Segundos hasta que caduca el QR, calculados en el servidor.</summary>

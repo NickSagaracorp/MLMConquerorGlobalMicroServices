@@ -18,6 +18,7 @@ using MLMConquerorGlobalEdition.Repository.Context;
 using MLMConquerorGlobalEdition.Repository.Services.Commissions;
 using MLMConquerorGlobalEdition.Repository.Services.Ranks;
 using MLMConquerorGlobalEdition.Repository.Services.Teams;
+using MLMConquerorGlobalEdition.SharedKernel;
 
 // ─────────────────────────────────────────────────────────────────────────────────────────────────
 // Emulacion de recompras (plan p. 4 y 8) y del Rank Achievement Bonus (p. 6 y 12).
@@ -62,7 +63,7 @@ await using var db = new AppDbContext(new DbContextOptionsBuilder<AppDbContext>(
 await using var tx = await db.Database.BeginTransactionAsync();
 
 var azar = new Random(o.Semilla);
-var hoy = DateTime.Now.Date;
+var hoy = HoraNuevaYork.Ahora.Date;
 Console.WriteLine($"Base: {(o.Escala ? "ESCALA" : "local")} · semilla {o.Semilla} · exito {o.Exito:P0} · tarde {o.Tarde:P0} · {(o.Guardar ? "GUARDA" : "se deshace al final")}");
 Console.WriteLine();
 
@@ -260,7 +261,7 @@ if (o.Medir)
     }
     string R<T>(MLMConquerorGlobalEdition.SharedKernel.Result<T> r) where T : MLMConquerorGlobalEdition.CommissionEngine.DTOs.CalculationResultResponse
         => r.IsSuccess ? $"{r.Value!.RecordsCreated,9:N0}  {r.Value.TotalAmountCalculated:C}" : $"{"-",9}  {r.ErrorCode}";
-    var ahora = DateTime.Now;
+    var ahora = HoraNuevaYork.Ahora;
     var relojM = new Reloj(ahora);
     var calif = new RankQualificationService(db, new EnrollmentTeamPointsService(db), new PersonalCustomerPointsService(db));
     var lunes = ahora.Date.AddDays(-(((int)ahora.DayOfWeek + 6) % 7)).AddDays(-7);
@@ -327,7 +328,7 @@ if (o.Medir)
 if (o.MedirFsb)
 {
     Console.WriteLine();
-    var ahoraF = DateTime.Now;
+    var ahoraF = HoraNuevaYork.Ahora;
     var relojF = new Reloj(ahoraF);
     async Task<string> Pagado()
     {
@@ -364,7 +365,7 @@ if (args.Contains("--medir-barridos"))
 {
     Console.WriteLine();
     Console.WriteLine($"{"Barrido",-34}{"Tiempo",10}{"Viajes",10}  Resultado por periodo");
-    var ahoraB = DateTime.Now;
+    var ahoraB = HoraNuevaYork.Ahora;
     var relojB = new Reloj(ahoraB);
     var lunesActual = ahoraB.Date.AddDays(-(((int)ahoraB.DayOfWeek + 6) % 7));
     var mesActual = new DateTime(ahoraB.Year, ahoraB.Month, 1);
@@ -412,7 +413,7 @@ if (args.Contains("--medir-barridos"))
 if (args.Contains("--medir-pantallas"))
 {
     Console.WriteLine();
-    var ahoraP = DateTime.Now;
+    var ahoraP = HoraNuevaYork.Ahora;
     var servicio = new CommissionsService(db, new RelojDePantalla(ahoraP));
     var mesAnterior = new DateTime(ahoraP.Year, ahoraP.Month, 1).AddMonths(-1);
     var semanaAnterior = ahoraP.Date.AddDays(-(((int)ahoraP.DayOfWeek + 6) % 7) - 7);
@@ -449,7 +450,7 @@ if (args.Contains("--medir-pantallas"))
 if (args.Contains("--medir-foto"))
 {
     Console.WriteLine();
-    var ahoraF = DateTime.Now;
+    var ahoraF = HoraNuevaYork.Ahora;
     var ayer = ahoraF.Date.AddDays(-1);
     var califF = new RankQualificationService(db, new EnrollmentTeamPointsService(db), new PersonalCustomerPointsService(db));
     var historial = new DailyPointsHistoryService(db, califF, new RelojDePantalla(ahoraF));
@@ -617,7 +618,7 @@ sealed record Opciones(int Fsb, int Boost, double Exito, double Tarde, int Semil
 sealed class Reloj(DateTime ahora) : IDateTimeProvider
 {
     public DateTime Now => ahora;
-    public DateTime UtcNow => ahora;
+    public DateTime UtcNow => HoraNuevaYork.AUtc(ahora);
     public DateTime Today => ahora.Date;
 }
 
@@ -648,7 +649,7 @@ sealed class Viajes : DbCommandInterceptor
 sealed class RelojDePantalla(DateTime ahora) : MLMConquerorGlobalEdition.SharedKernel.Interfaces.IDateTimeProvider
 {
     public DateTime Now => ahora;
-    public DateTime UtcNow => ahora.ToUniversalTime();
+    public DateTime UtcNow => HoraNuevaYork.AUtc(ahora);
 }
 
 sealed class Usuario : ICurrentUserService

@@ -3,6 +3,7 @@ using Microsoft.Extensions.Logging;
 using MLMConquerorGlobalEdition.Domain.Entities.General;
 using MLMConquerorGlobalEdition.Repository.Configurations;
 using MLMConquerorGlobalEdition.Repository.Context;
+using MLMConquerorGlobalEdition.SharedKernel;
 
 namespace MLMConquerorGlobalEdition.Repository.Seeders;
 
@@ -131,7 +132,7 @@ public static class CountryProductDefaultSeeder
         var countriesWithMappingsSet = new HashSet<int>(countriesWithMappings);
 
         var newMappings = new List<CountryProduct>();
-        var now   = DateTime.UtcNow;
+        var now   = HoraNuevaYork.Ahora;
         const string actor = "seeder";
 
         foreach (var country in activeCountries)

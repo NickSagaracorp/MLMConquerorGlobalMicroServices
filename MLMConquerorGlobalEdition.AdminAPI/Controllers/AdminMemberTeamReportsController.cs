@@ -22,7 +22,7 @@ public class AdminMemberTeamReportsController : ControllerBase
 
     public AdminMemberTeamReportsController(IDateTimeProvider clock) => _clock = clock;
 
-    /// <summary>GET .../team/reports/setup — rango por defecto, tope de días y primer día de Actividad (hora del servidor).</summary>
+    /// <summary>GET .../team/reports/setup — rango por defecto, tope de días y primer día de Actividad (hora de Nueva York).</summary>
     [HttpGet("reports/setup")]
     public IActionResult GetSetup(string memberId) =>
         Ok(ApiResponse<ReportSetupView>.Ok(ReportDateRange.SetupFor(_clock.Now)));

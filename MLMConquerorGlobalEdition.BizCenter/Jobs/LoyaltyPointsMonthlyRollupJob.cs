@@ -7,7 +7,7 @@ using MLMConquerorGlobalEdition.SharedKernel.Interfaces;
 namespace MLMConquerorGlobalEdition.BizCenter.Jobs;
 
 /// <summary>
-/// HangFire recurring job — Monthly 1st 2:30 AM UTC.
+/// HangFire recurring job — el dia 1 a las 02:30 hora de Nueva York.
 /// Unlocks LoyaltyPoints records where:
 ///   - IsLocked = true
 ///   - MissedPayment = false

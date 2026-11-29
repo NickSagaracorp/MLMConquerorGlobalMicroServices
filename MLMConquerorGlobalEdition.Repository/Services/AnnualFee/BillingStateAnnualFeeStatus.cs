@@ -8,7 +8,7 @@ namespace MLMConquerorGlobalEdition.Repository.Services.AnnualFee;
 
 /// <summary>
 /// «¿Pagó su anualidad?» de verdad: el estado de cuota anual del miembro está al día, es
-/// decir, su siguiente vencimiento es posterior a hoy (hora de servidor) y no está parado. Un estado
+/// decir, su siguiente vencimiento es posterior a hoy (hora de Nueva York) y no está parado. Un estado
 /// vencido sin pagar, parado o con el pago a conciliar (el estado no avanzó) no está al día. Sustituye a
 /// AnnualFeeNotModeled, que siempre decía que no.
 /// </summary>

@@ -81,7 +81,7 @@ public class RegionsController : ControllerBase
             IsActive    = dto.IsActive,
             SortOrder   = dto.SortOrder,
             CreatedBy   = User.Identity?.Name ?? "admin",
-            CreationDate = DateTime.UtcNow
+            CreationDate = HoraNuevaYork.Ahora
         };
 
         await _db.Regions.AddAsync(entity, ct);
@@ -110,7 +110,7 @@ public class RegionsController : ControllerBase
         entity.IsActive    = dto.IsActive;
         entity.SortOrder   = dto.SortOrder;
         entity.LastUpdateBy   = User.Identity?.Name ?? "admin";
-        entity.LastUpdateDate = DateTime.UtcNow;
+        entity.LastUpdateDate = HoraNuevaYork.Ahora;
 
         await _db.SaveChangesAsync(ct);
         await _cache.RemoveAsync(CacheKey, ct);
@@ -127,7 +127,7 @@ public class RegionsController : ControllerBase
 
         entity.IsActive       = !entity.IsActive;
         entity.LastUpdateBy   = User.Identity?.Name ?? "admin";
-        entity.LastUpdateDate = DateTime.UtcNow;
+        entity.LastUpdateDate = HoraNuevaYork.Ahora;
 
         await _db.SaveChangesAsync(ct);
         await _cache.RemoveAsync(CacheKey, ct);
@@ -170,7 +170,7 @@ public class RegionsController : ControllerBase
         _db.RegionGateways.RemoveRange(existing);
 
         // Add the new set (de-duplicate by GatewayType)
-        var now   = DateTime.UtcNow;
+        var now   = HoraNuevaYork.Ahora;
         var actor = User.Identity?.Name ?? "admin";
         var seen  = new HashSet<WalletType>();
         var newGateways = new List<RegionGateway>();

@@ -49,7 +49,7 @@ public class PlaceMemberHandler : IRequestHandler<PlaceMemberCommand, Result<Pla
     public async Task<Result<PlaceMemberResult>> Handle(
         PlaceMemberCommand command, CancellationToken ct)
     {
-        // Hora del servidor (la regla del proyecto): la ventana se compara con EnrollDate, guardada igual.
+        // Hora de Nueva York (la regla del proyecto): la ventana se compara con EnrollDate, guardada igual.
         var now      = _clock.Now;
         var isAdmin  = _currentUser.IsAdmin;
         var side     = Enum.Parse<TreeSide>(command.Side);

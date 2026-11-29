@@ -46,6 +46,11 @@ public class CalculateDailyResidualHandler
 
         var now = _dateTime.Now;
         var periodDate = (command.PeriodDate ?? now).Date;
+        // El pago se fecha DENTRO del dia que paga: el job corre a las 00:30 NY del dia siguiente y fecharlo con la hora
+        // de la corrida lo pondria en el dia nuevo (la guarda de doble corrida, el Matching y las pantallas leen el dia
+        // por EarnedDate). Para un dia ya cerrado es su ultimo segundo; para hoy, la hora de la corrida.
+        var finDelDia  = periodDate.AddDays(1).AddSeconds(-1);
+        var earnedDate = now < finDelDia ? now : finDelDia;
 
         // Load active residual commission types (binary, not paid on signup)
         var residualTypes = await _db.CommissionTypes
@@ -197,7 +202,7 @@ public class CalculateDailyResidualHandler
             {
                 BeneficiaryMemberId          = m.MemberId,
                 Amount                       = amount,
-                EarnedDate                   = now,
+                EarnedDate                   = earnedDate,
                 Status                       = CommissionEarningStatus.Pending,
                 Notes                        = $"Daily residual — period {periodDate:yyyy-MM-dd}",
                 CreatedBy                    = userId,

@@ -10,7 +10,7 @@ using MLMConquerorGlobalEdition.Repository.Context;
 namespace MLMConquerorGlobalEdition.Billing.Jobs;
 
 /// <summary>
-/// HangFire recurring job — Weekly Friday 8:00 AM UTC (currently disabled; invoked on demand).
+/// HangFire recurring job — viernes 08:00 hora de Nueva York si se reactiva (currently disabled; invoked on demand).
 /// For each member with Pending commission earnings where PaymentDate &lt;= today,
 /// dispatches a PayoutCommand which disburses the grouped earnings through the member's
 /// preferred external payout gateway and, on gateway confirmation, marks them Paid.

@@ -306,10 +306,10 @@
             return win.Amount > 0 ? NumeroCorto.Monto(win.Amount) : L["Fsb.Completed"].Value;
 
         if (win.State == FsbState.Active && win.EndDate.HasValue)
-            return FmtDHMS(win.EndDate.Value - DateTime.UtcNow);
+            return FmtDHMS(win.EndDate.Value - HoraNuevaYork.Ahora);
 
         if (win.State == FsbState.Locked && win.StartDate.HasValue)
-            return FmtDHMS(win.StartDate.Value - DateTime.UtcNow);
+            return FmtDHMS(win.StartDate.Value - HoraNuevaYork.Ahora);
 
         return "--D --H --M --S";
     }

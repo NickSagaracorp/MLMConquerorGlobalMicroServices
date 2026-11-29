@@ -43,7 +43,7 @@ public class ReorderCreditCardsHandler : IRequestHandler<ReorderCreditCardsComma
             return Result<bool>.Failure("UNKNOWN_CARD",
                 "One or more cards in the submitted order do not belong to you.");
 
-        var now = _dateTime.UtcNow;
+        var now = _dateTime.Now;
         for (var i = 0; i < ordered.Count; i++)
         {
             var card = cards.First(c => c.Id == ordered[i]);

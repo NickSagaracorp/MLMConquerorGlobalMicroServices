@@ -42,7 +42,7 @@ public class SetDefaultCreditCardHandler : IRequestHandler<SetDefaultCreditCardC
             .Where(c => c.MemberId == memberId && !c.IsDeleted && c.IsDefault)
             .ToListAsync(ct);
 
-        var now = _dateTime.UtcNow;
+        var now = _dateTime.Now;
         foreach (var s in siblings)
         {
             s.IsDefault      = false;

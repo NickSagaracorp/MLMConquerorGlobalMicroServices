@@ -233,7 +233,7 @@
         {
             var url   = $"api/v1/admin/reports/club-recognition/export?{Query()}&search={Uri.EscapeDataString(_appliedSearch)}";
             var bytes = await Http.GetByteArrayAsync(url);
-            var file  = $"club-recognition-{Current.Slug}-{DateTime.Today:yyyy-MM-dd}.csv";
+            var file  = $"club-recognition-{Current.Slug}-{HoraNuevaYork.Hoy:yyyy-MM-dd}.csv";
             await Js.InvokeVoidAsync("mlmDownloadFile", file, "text/csv", Convert.ToBase64String(bytes));
         }
         catch (Exception ex)

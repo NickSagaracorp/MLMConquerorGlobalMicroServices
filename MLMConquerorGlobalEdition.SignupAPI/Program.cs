@@ -1,4 +1,5 @@
 ﻿using MLMConquerorGlobalEdition.SharedKernel.Server.Hosting;
+using MLMConquerorGlobalEdition.SharedKernel;
 using MLMConquerorGlobalEdition.SharedKernel.Server.Middleware;
 using System.Security.Cryptography;
 using System.Text.Json.Serialization;
@@ -440,19 +441,19 @@ app.MapGet(MLMConquerorGlobalEdition.Authn.Services.JwksDocument.Route, (HttpCon
     return Results.Content(jwksJson, "application/json");
 }).AllowAnonymous();
 
-// HangFire
+// HangFire. Todos los crons de este servicio van en hora de Nueva York (HoraNuevaYork.Zona, con horario de verano).
 app.UseHangfireDashboard("/hangfire");
 RecurringJob.AddOrUpdate<ProcessScheduledCancellationsJob>(
     "process-scheduled-cancellations",
     job => job.ExecuteAsync(CancellationToken.None),
-    "0 1 * * *",
-    new RecurringJobOptions { TimeZone = TimeZoneInfo.Utc, QueueName = "signups" });
+    "0 1 * * *",                       // 01:00 NY diario: cancelaciones con fecha de hoy o antes (NY)
+    new RecurringJobOptions { TimeZone = HoraNuevaYork.Zona, QueueName = "signups" });
 
 RecurringJob.AddOrUpdate<FastStartBonusSweepJob>(
     "fsb-sweep",
     job => job.ExecuteAsync(CancellationToken.None),
-    "*/5 * * * *",
-    new RecurringJobOptions { TimeZone = TimeZoneInfo.Utc, QueueName = "signups" });
+    "*/5 * * * *",                     // Cada 5 minutos: ventanas de Fast Start vencidas (hora NY)
+    new RecurringJobOptions { TimeZone = HoraNuevaYork.Zona, QueueName = "signups" });
 
 // QueueName must be set explicitly. Without it Hangfire stamps the
 // recurring-job entry with Queue=default — and SignupAPI's Hangfire server
@@ -463,22 +464,22 @@ RecurringJob.AddOrUpdate<FastStartBonusSweepJob>(
 RecurringJob.AddOrUpdate<BuilderBonusSweepJob>(
     "builder-bonus-sweep",
     job => job.ExecuteAsync(CancellationToken.None),
-    "*/10 * * * *",
-    new RecurringJobOptions { TimeZone = TimeZoneInfo.Utc, QueueName = "signups" });
+    "*/10 * * * *",                    // Cada 10 minutos (hora NY)
+    new RecurringJobOptions { TimeZone = HoraNuevaYork.Zona, QueueName = "signups" });
 
 RecurringJob.AddOrUpdate<ContestPointsSweepJob>(
     "contest-points-sweep",
     job => job.ExecuteAsync(CancellationToken.None),
-    "*/10 * * * *",                    // every 10 minutes
-    new RecurringJobOptions { TimeZone = TimeZoneInfo.Utc, QueueName = "signups" });
+    "*/10 * * * *",                    // Cada 10 minutos (hora NY)
+    new RecurringJobOptions { TimeZone = HoraNuevaYork.Zona, QueueName = "signups" });
 
 // Entrax: liquida los pagos del alta que ni el callback ni la pantalla liquidaron, y mira
 // los QR caducados hace poco por si se pagaron tarde. Corre aunque Entrax esté apagado.
 RecurringJob.AddOrUpdate<EntraxSignupSweepJob>(
     EntraxSignupSweepJob.RecurringJobId,
     job => job.ExecuteAsync(CancellationToken.None),
-    EntraxSignupSweepJob.Cron,
-    new RecurringJobOptions { TimeZone = TimeZoneInfo.Utc, QueueName = "signups" });
+    EntraxSignupSweepJob.Cron,         // Cada 2 minutos; sin periodo
+    new RecurringJobOptions { TimeZone = HoraNuevaYork.Zona, QueueName = "signups" });
 
 // Sprint-16 — drains MemberStatisticDeltas into MemberStatistics. Phase-3 of
 // CompleteSignup enqueues 1 delta per ancestor (76 per signup at the deep end
@@ -488,8 +489,8 @@ RecurringJob.AddOrUpdate<EntraxSignupSweepJob>(
 RecurringJob.AddOrUpdate<ApplyMemberStatisticDeltasJob>(
     "apply-member-statistic-deltas",
     job => job.ExecuteAsync(CancellationToken.None),
-    "* * * * *",
-    new RecurringJobOptions { TimeZone = TimeZoneInfo.Utc, QueueName = "signups" });
+    "* * * * *",                       // Cada minuto; sin periodo
+    new RecurringJobOptions { TimeZone = HoraNuevaYork.Zona, QueueName = "signups" });
 
 // Dev-only: drain the MemberStatisticDelta queue on-demand, in SignupAPI's own process so
 // the job type resolves (the shared Hangfire recurring scheduler on sibling services cannot

@@ -1,5 +1,6 @@
 using FluentValidation;
 using MLMConquerorGlobalEdition.SignupAPI.DTOs.Validation;
+using MLMConquerorGlobalEdition.SharedKernel;
 
 namespace MLMConquerorGlobalEdition.SignupAPI.DTOs.Validators;
 
@@ -133,7 +134,7 @@ public class AmbassadorSignupRequestValidator : AbstractValidator<AmbassadorSign
     private static bool BeAValidAge(DateTime dob)
     {
         if (dob == default) return false;
-        var today = DateTime.Today;
+        var today = HoraNuevaYork.Hoy;
         if (dob > today) return false;
         var age = today.Year - dob.Year;
         if (dob.Date > today.AddYears(-age)) age--;

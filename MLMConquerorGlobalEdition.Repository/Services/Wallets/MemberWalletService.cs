@@ -66,7 +66,7 @@ public class MemberWalletService : IMemberWalletService
                                    && w.WalletType == request.WalletType
                                    && !w.IsDeleted, ct);
 
-        var now = DateTime.UtcNow;
+        var now = HoraNuevaYork.Ahora;
 
         // Si el admin asignó un UserID de eWallet DISTINTO al MemberId del perfil, significa
         // que otro ambassador paga esa membresía y le está apuntando el eWallet de ese otro.
@@ -269,7 +269,7 @@ public class MemberWalletService : IMemberWalletService
                       $"method cannot be made the default yet. The provider reported: {lastFailure}");
         }
 
-        var now    = DateTime.UtcNow;
+        var now    = HoraNuevaYork.Ahora;
         var others = await _db.Wallets
             .Where(w => w.MemberId == memberId && w.IsPreferred && !w.IsDeleted && w.Id != target.Id)
             .ToListAsync(ct);
@@ -413,7 +413,7 @@ public class MemberWalletService : IMemberWalletService
             NewIsPreferred       = newDefault,
             ChangeReason         = reason,
             CreatedBy            = actor,
-            CreationDate         = DateTime.UtcNow
+            CreationDate         = HoraNuevaYork.Ahora
         }, ct);
     }
 
@@ -588,7 +588,7 @@ public class MemberWalletService : IMemberWalletService
             Success        = result.Success,
             ErrorMessage   = result.Success ? null : result.GatewayMessage,
             DurationMs     = (int)result.DurationMs,
-            CreationDate   = DateTime.UtcNow,
+            CreationDate   = HoraNuevaYork.Ahora,
             CreatedBy      = "system"
         };
 
@@ -598,7 +598,7 @@ public class MemberWalletService : IMemberWalletService
             result.AssignedAccountIdentifier,
             // Sólo se considera creada si el proveedor efectivamente respondió que sí.
             // Crypto no abre cuenta, así que no marca fecha.
-            result.Success && !result.Skipped ? DateTime.UtcNow : null);
+            result.Success && !result.Skipped ? HoraNuevaYork.Ahora : null);
     }
 
     /// <summary>
@@ -626,7 +626,7 @@ public class MemberWalletService : IMemberWalletService
                 Success        = true,
                 ErrorMessage   = null,
                 DurationMs     = 0,
-                CreationDate   = DateTime.UtcNow,
+                CreationDate   = HoraNuevaYork.Ahora,
                 CreatedBy      = "system"
             },
             WalletStatus.Approved,

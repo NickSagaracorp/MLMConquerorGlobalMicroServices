@@ -6,10 +6,10 @@ using MLMConquerorGlobalEdition.SharedKernel.Interfaces;
 namespace MLMConquerorGlobalEdition.BizCenter.Jobs;
 
 /// <summary>
-/// Club Recognition: cada noche evalúa el día que acaba de cerrar (ayer en hora del servidor, IDateTimeProvider.Now). La
+/// Club Recognition: cada noche evalúa el día que acaba de cerrar (ayer en hora de Nueva York, IDateTimeProvider.Now). La
 /// primera vez, sin el marcador ClubRecognition.HistoryLoadedThrough, hace la carga histórica hasta ese día (Reached = día
 /// en que se cruzó el umbral); a partir de ahí, la detección nocturna (Reached = el día que cerró). Se programa a las
-/// 05:45 UTC (00:45 en invierno, 01:45 en verano), 15 minutos después de la foto de países para no recorrer dos tablas
+/// 00:45 hora de Nueva York, 15 minutos después de la foto de países para no recorrer dos tablas
 /// grandes a la vez. Relanzar: panel de Hangfire del BizCenter (/hangfire) -> Recurring jobs -> club-recognition ->
 /// Trigger now. Es idempotente. Si faltaron noches, se pone al dia desde el marcador (hasta 31 dias por corrida).
 /// </summary>

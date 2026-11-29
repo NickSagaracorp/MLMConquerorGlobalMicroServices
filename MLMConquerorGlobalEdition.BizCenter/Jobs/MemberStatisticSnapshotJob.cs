@@ -10,7 +10,7 @@ using MLMConquerorGlobalEdition.Repository.Services.Teams;
 namespace MLMConquerorGlobalEdition.BizCenter.Jobs;
 
 /// <summary>
-/// HangFire recurring job — Nightly 1:00 AM UTC.
+/// HangFire recurring job — cada noche a las 23:30 hora de Nueva York (todavia dentro del dia y del mes que retrata).
 ///
 /// Responsibilities:
 ///   1. Refresh QualifiedSponsoredMembers in MemberStatisticEntity from live

@@ -25,7 +25,7 @@ public class CreateTicketHandler : IRequestHandler<CreateTicketCommand, Result<T
     {
         var memberId = _currentUser.MemberId;
         var req = command.Request;
-        var now = _dateTime.UtcNow;
+        var now = _dateTime.Now;
 
         // Validate category
         var category = await _db.TicketCategories

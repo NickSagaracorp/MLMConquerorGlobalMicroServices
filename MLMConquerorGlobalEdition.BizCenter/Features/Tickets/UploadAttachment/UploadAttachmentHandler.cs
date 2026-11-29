@@ -46,7 +46,7 @@ public class UploadAttachmentHandler : IRequestHandler<UploadAttachmentCommand, 
         if (ticket is null)
             return Result<TicketAttachmentDto>.Failure("TICKET_NOT_FOUND", "Ticket not found.");
 
-        var now = _dateTime.UtcNow;
+        var now = _dateTime.Now;
 
         // En disco va un Guid con una extension de la lista; el nombre original solo se muestra.
         // La ruta final se comprueba contra la carpeta antes de escribir.

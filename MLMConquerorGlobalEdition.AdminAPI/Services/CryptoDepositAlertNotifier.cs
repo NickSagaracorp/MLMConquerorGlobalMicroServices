@@ -63,7 +63,7 @@ public sealed class CryptoDepositAlertNotifier : ICryptoDepositAlertNotifier
             ["OldAddress"] = oldValue ?? string.Empty,
             ["NewAddress"] = newValue,
             ["ChangedBy"]  = actor,
-            // Hora de servidor, la misma que sella el historial.
+            // Hora de Nueva York, la misma que sella el historial.
             ["ChangedAt"]  = _clock.Now.ToString("yyyy-MM-dd HH:mm", CultureInfo.InvariantCulture)
         };
 

@@ -46,7 +46,7 @@ public class AddCreditCardHandler : IRequestHandler<AddCreditCardCommand, Result
             return Result<CreditCardDto>.Failure("INVALID_EXPIRY_MONTH",
                 "Expiry month must be between 1 and 12.");
 
-        var now       = _dateTime.UtcNow;
+        var now       = _dateTime.Now;
         var isExpired = req.ExpiryYear < now.Year ||
                         (req.ExpiryYear == now.Year && req.ExpiryMonth < now.Month);
 

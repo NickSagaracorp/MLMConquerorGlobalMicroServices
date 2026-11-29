@@ -74,12 +74,12 @@
         }
         if (Window.IsActive && Window.EndDate.HasValue)
         {
-            _timerDisplay = FmtDHMS(Window.EndDate.Value - DateTime.UtcNow);
+            _timerDisplay = FmtDHMS(Window.EndDate.Value - HoraNuevaYork.Ahora);
             return;
         }
         if (!Window.IsCompleted && !Window.IsActive && Window.StartDate.HasValue)
         {
-            _timerDisplay = FmtDHMS(Window.StartDate.Value - DateTime.UtcNow);
+            _timerDisplay = FmtDHMS(Window.StartDate.Value - HoraNuevaYork.Ahora);
             return;
         }
         _timerDisplay = "--D --H --M --S";

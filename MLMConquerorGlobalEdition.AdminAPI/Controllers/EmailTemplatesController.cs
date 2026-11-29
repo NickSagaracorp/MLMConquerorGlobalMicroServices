@@ -64,7 +64,7 @@ public class EmailTemplatesController : ControllerBase
     public async Task<IActionResult> Create([FromBody] CreateEmailTemplateDto dto, CancellationToken ct = default)
     {
         var admin = User.Identity?.Name ?? "admin";
-        var now = DateTime.UtcNow;
+        var now = HoraNuevaYork.Ahora;
 
         var entity = new EmailTemplate
         {
@@ -113,7 +113,7 @@ public class EmailTemplatesController : ControllerBase
         entity.Description = dto.Description?.Trim();
         entity.IsActive = dto.IsActive;
         entity.LastUpdateBy = User.Identity?.Name ?? "admin";
-        entity.LastUpdateDate = DateTime.UtcNow;
+        entity.LastUpdateDate = HoraNuevaYork.Ahora;
 
         await _db.SaveChangesAsync(ct);
         await _cache.RemoveAsync($"{CacheKeyPrefix}{id}", ct);
@@ -130,7 +130,7 @@ public class EmailTemplatesController : ControllerBase
 
         entity.IsActive = false;
         entity.LastUpdateBy = User.Identity?.Name ?? "admin";
-        entity.LastUpdateDate = DateTime.UtcNow;
+        entity.LastUpdateDate = HoraNuevaYork.Ahora;
 
         await _db.SaveChangesAsync(ct);
         await _cache.RemoveAsync($"{CacheKeyPrefix}{id}", ct);
@@ -150,7 +150,7 @@ public class EmailTemplatesController : ControllerBase
 
         var langCode = dto.LanguageCode.Trim().ToLowerInvariant();
         var admin = User.Identity?.Name ?? "admin";
-        var now = DateTime.UtcNow;
+        var now = HoraNuevaYork.Ahora;
 
         var existing = await _db.EmailTemplateLocalizations
             .FirstOrDefaultAsync(x => x.EmailTemplateId == id && x.LanguageCode == langCode, ct);
@@ -224,7 +224,7 @@ public class EmailTemplatesController : ControllerBase
             Description = dto.Description?.Trim(),
             IsRequired = dto.IsRequired,
             CreatedBy = User.Identity?.Name ?? "admin",
-            CreationDate = DateTime.UtcNow
+            CreationDate = HoraNuevaYork.Ahora
         };
 
         await _db.EmailTemplateVariables.AddAsync(variable, ct);
@@ -247,7 +247,7 @@ public class EmailTemplatesController : ControllerBase
         entity.Description = dto.Description?.Trim();
         entity.IsRequired = dto.IsRequired;
         entity.LastUpdateBy = User.Identity?.Name ?? "admin";
-        entity.LastUpdateDate = DateTime.UtcNow;
+        entity.LastUpdateDate = HoraNuevaYork.Ahora;
 
         await _db.SaveChangesAsync(ct);
 

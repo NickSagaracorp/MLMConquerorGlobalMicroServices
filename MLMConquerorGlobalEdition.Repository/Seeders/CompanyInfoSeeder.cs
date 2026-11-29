@@ -2,6 +2,7 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging;
 using MLMConquerorGlobalEdition.Domain.Entities.General;
 using MLMConquerorGlobalEdition.Repository.Context;
+using MLMConquerorGlobalEdition.SharedKernel;
 
 namespace MLMConquerorGlobalEdition.Repository.Seeders;
 
@@ -22,7 +23,7 @@ public static class CompanyInfoSeeder
             WebsiteUrl     = "https://www.mlmconqueror.com",
             LogoUrl        = null,
             CreatedBy      = "seed",
-            CreationDate   = DateTime.UtcNow
+            CreationDate   = HoraNuevaYork.Ahora
         });
 
         await db.SaveChangesAsync();

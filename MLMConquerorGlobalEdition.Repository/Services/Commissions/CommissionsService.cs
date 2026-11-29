@@ -27,7 +27,7 @@ public class CommissionsService : ICommissionsService
     private readonly AppDbContext      _db;
     private readonly IDateTimeProvider _clock;
 
-    /// <param name="clock">Hora de servidor: el "ahora" de todo el servicio sale de aquí.</param>
+    /// <param name="clock">Hora de Nueva York: el "ahora" de todo el servicio sale de aquí.</param>
     public CommissionsService(AppDbContext db, IDateTimeProvider clock)
     {
         _db    = db;
@@ -303,7 +303,7 @@ public class CommissionsService : ICommissionsService
 
         // El gráfico lee DailyResidualEarnings, que es lo que escribe el motor de residuales.
         // CommissionEarnings de la categoría 3 mezcla débitos negativos y consolidaciones.
-        // Ancla en el día 1 del mes en curso según la hora del SERVIDOR; la ventana va hacia atrás
+        // Ancla en el día 1 del mes en curso según la hora de Nueva York; la ventana va hacia atrás
         // para que el último punto sea siempre el mes en curso, aunque no haya actividad.
         var now       = _clock.Now;
         var anchor    = new DateTime(now.Year, now.Month, 1);
