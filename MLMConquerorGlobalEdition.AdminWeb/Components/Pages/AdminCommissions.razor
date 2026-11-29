@@ -123,8 +123,8 @@
                         @if (((CommissionDto)context).Status == "Pending")
                         {
                             <text>
-                                <button class="btn btn-sm btn-outline-success py-0 me-1"
-                                        @onclick="() => MarkPaid((CommissionDto)context)">
+                                <button class="btn btn-sm btn-outline-success py-0 me-1" title="Mark as paid without a payout (SuperAdmin)"
+                                        @onclick="() => ConfirmMarkPaid((CommissionDto)context)">
                                     <i class="ri-check-line"></i> Paid
                                 </button>
                                 <button class="btn btn-sm btn-outline-danger py-0"
@@ -208,8 +208,41 @@
     </div>
 }
 
+@if (_payTarget is not null)
+{
+    <div class="modal d-block" tabindex="-1" style="background:rgba(0,0,0,.45)">
+        <div class="modal-dialog">
+            <div class="modal-content border-0 rounded-3 shadow">
+                <div class="modal-header">
+                    <h5 class="modal-title fw-bold">Mark as paid without a payout</h5>
+                    <button type="button" class="btn-close" @onclick="() => _payTarget = null"></button>
+                </div>
+                <div class="modal-body">
+                    <p class="mb-2">
+                        Mark <strong>@NumeroCorto.Monto(_payTarget.Amount)</strong> for member <code>@_payTarget.BeneficiaryMemberId</code> as paid.
+                        <strong>No money is sent</strong>: it only changes the status, and it is recorded in the audit log.
+                    </p>
+                    <label class="form-label fw-semibold">Reason <span class="text-danger">*</span></label>
+                    <textarea class="form-control" rows="3" maxlength="1000" @bind="_payReason" @bind:event="oninput"
+                              placeholder="Why is it marked as paid without a payout (at least 10 characters)"></textarea>
+                </div>
+                <div class="modal-footer">
+                    <button class="btn btn-secondary" @onclick="() => _payTarget = null">Back</button>
+                    <button class="btn btn-success" @onclick="MarkPaid" disabled="@(_saving || (_payReason?.Trim().Length ?? 0) < 10)">
+                        @if (_saving) { <span class="spinner-border spinner-border-sm me-1"></span> }
+                        Mark as paid
+                    </button>
+                </div>
+            </div>
+        </div>
+    </div>
+}
+
 @code {
     private SfGrid<CommissionDto>? _grid;
+    // Marcar pagado sin desembolso: solo SuperAdmin, con motivo (el API lo exige y lo audita).
+    private CommissionDto? _payTarget;
+    private string? _payReason;
     private bool _saving;
     private string? _alertMsg;
     private bool _alertIsError;
@@ -311,14 +344,24 @@
         finally { _saving = false; }
     }
 
-    private async Task MarkPaid(CommissionDto dto)
+    private void ConfirmMarkPaid(CommissionDto dto) { _payTarget = dto; _payReason = null; }
+
+    private async Task MarkPaid()
     {
+        if (_payTarget is not { } dto) return;
         _saving = true;
         try
         {
-            var response = await Http.PostAsJsonAsync("api/v1/admin/commissions/pay", new { CommissionIds = new[] { dto.Id } });
-            if (response.IsSuccessStatusCode) { _alertMsg = "Commission marked as paid."; _alertIsError = false; await RefreshAsync(); }
-            else { _alertMsg = $"Pay failed ({response.StatusCode})."; _alertIsError = true; }
+            var response = await Http.PostAsJsonAsync("api/v1/admin/commissions/pay",
+                new { CommissionIds = new[] { dto.Id }, Reason = _payReason?.Trim() });
+            if (response.IsSuccessStatusCode) { _alertMsg = "Commission marked as paid."; _alertIsError = false; _payTarget = null; await RefreshAsync(); }
+            else
+            {
+                _alertMsg = response.StatusCode == System.Net.HttpStatusCode.Forbidden
+                    ? "Only a SuperAdmin can mark a commission as paid without a payout."
+                    : $"Pay failed ({response.StatusCode}).";
+                _alertIsError = true;
+            }
         }
         catch (Exception ex) { _alertMsg = $"Error: {ex.Message}"; _alertIsError = true; }
         finally { _saving = false; }

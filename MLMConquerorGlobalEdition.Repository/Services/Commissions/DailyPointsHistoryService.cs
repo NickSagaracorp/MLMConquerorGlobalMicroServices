@@ -32,9 +32,19 @@ public interface IDailyPointsHistoryService
     /// <summary>Las piernas del miembro en <paramref name="day"/>; null si no tiene foto ese dia.</summary>
     Task<(int Left, int Right)?> GetLegsAsync(string memberId, DateTime day, CancellationToken ct = default);
 
+    /// <summary>
+    /// Las piernas del miembro en <paramref name="day"/> con el tope por pierna del rango que perseguia ESE dia
+    /// (<c>PursuedRankId</c> de la foto), no el de hoy. Sin foto ese dia: piernas en 0 y sin tope. Lo usan el BizCenter
+    /// y el admin, asi los dos muestran lo mismo.
+    /// </summary>
+    Task<PiernasDelDia> GetLegsWithCapAsync(string memberId, DateTime day, CancellationToken ct = default);
+
     /// <summary>Pone en los hijos del visualizador de inscripcion sus puntos y su estado en <paramref name="day"/>.</summary>
     Task ApplyToVisualizerAsync(IReadOnlyList<EnrollmentVisualizerChildView> children, DateTime day, CancellationToken ct = default);
 }
+
+/// <summary>Piernas de un dia pasado y el tope por pierna (0 = no aplica) del rango que se perseguia ese dia.</summary>
+public sealed record PiernasDelDia(int Left, int Right, int NextRankLegCap, string? NextRankName);
 
 public sealed class DailyPointsHistoryView
 {
@@ -201,6 +211,25 @@ public sealed class DailyPointsHistoryService : IDailyPointsHistoryService
             .Select(s => new { s.LeftLegPoints, s.RightLegPoints })
             .FirstOrDefaultAsync(ct);
         return f is null ? null : (f.LeftLegPoints, f.RightLegPoints);
+    }
+
+    public async Task<PiernasDelDia> GetLegsWithCapAsync(string memberId, DateTime day, CancellationToken ct = default)
+    {
+        var d = day.Date;
+        var f = await _db.DailyPointsSnapshots.AsNoTracking()
+            .Where(s => s.MemberId == memberId && s.SnapshotDate == d)
+            .Select(s => new { s.LeftLegPoints, s.RightLegPoints, s.PursuedRankId })
+            .FirstOrDefaultAsync(ct);
+        if (f is null) return new PiernasDelDia(0, 0, 0, null);
+        if (f.PursuedRankId is not int rangoId) return new PiernasDelDia(f.LeftLegPoints, f.RightLegPoints, 0, null);
+
+        // El tope con el requisito del rango que perseguia (la misma cuenta que la calificacion: RankCaps).
+        var rango = await _db.RankDefinitions.AsNoTracking()
+            .Where(r => r.Id == rangoId)
+            .Select(r => new { r.Name, Req = r.Requirements.OrderBy(q => q.LevelNo).FirstOrDefault() })
+            .FirstOrDefaultAsync(ct);
+        var tope = rango?.Req is { } req ? RankCaps.DualTeamLegCap(req) : 0;
+        return new PiernasDelDia(f.LeftLegPoints, f.RightLegPoints, tope, tope > 0 ? rango!.Name : null);
     }
 
     public async Task ApplyToVisualizerAsync(

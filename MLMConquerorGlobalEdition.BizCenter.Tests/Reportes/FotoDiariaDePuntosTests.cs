@@ -94,6 +94,36 @@ public class FotoDiariaDePuntosTests
     }
 
     [Fact]
+    public async Task Las_piernas_de_un_dia_pasado_traen_el_tope_del_rango_que_perseguia_ese_dia_igual_en_los_dos_portales()
+    {
+        // R perseguia Titanium ayer (tope 175 por pierna); hoy persigue otro: el tope del dia pasado es el de ayer.
+        await using var db = ReportesDb.Nueva();
+        var ayer = Hoy.AddDays(-1);
+        db.RankDefinitions.Add(new RankDefinition { Id = 4, Name = "Titanium", SortOrder = 4, Status = RankDefinitionStatus.Active, CreatedBy = "t" });
+        db.RankRequirements.Add(new RankRequirement
+        {
+            RankDefinitionId = 4, LevelNo = 1, TeamPoints = 350, MaxTeamPointsPerBranch = 0.5, EnrollmentTeam = 175,
+            MaxEnrollmentTeamPointsPerBranch = 0.5, RankDescription = "T", CurrentRankDescription = "T", CreatedBy = "t"
+        });
+        var foto = Foto("R", ayer, izquierda: 100, derecha: 80);
+        foto.PursuedRankId = 4;
+        db.DailyPointsSnapshots.AddRange(foto, Foto("S", ayer, izquierda: 3, derecha: 2));
+        await db.SaveChangesAsync();
+
+        (await Servicio(db).GetLegsWithCapAsync("R", ayer)).Should().Be(new PiernasDelDia(100, 80, 175, "Titanium"));
+        (await Servicio(db).GetLegsWithCapAsync("S", ayer)).Should().Be(new PiernasDelDia(3, 2, 0, null), "sin rango perseguido, sin tope");
+        (await Servicio(db).GetLegsWithCapAsync("R", Hoy.AddDays(-3))).Should().Be(new PiernasDelDia(0, 0, 0, null), "sin foto ese dia");
+
+        // El BizCenter devuelve lo mismo que el admin para un dia pasado (antes, sin tope; el admin, con el de hoy).
+        var dual = new Mock<IDualTeamService>(MockBehavior.Strict);
+        var stats = await new MLMConquerorGlobalEdition.BizCenter.Features.Teams.GetDualTreeStats.GetDualTreeStatsHandler(
+                dual.Object, Mock.Of<MLMConquerorGlobalEdition.SharedKernel.Interfaces.ICacheService>(), Servicio(db))
+            .Handle(new MLMConquerorGlobalEdition.BizCenter.Features.Teams.GetDualTreeStats.GetDualTreeStatsQuery("R", ayer), CancellationToken.None);
+        (stats.Value!.LeftLegPoints, stats.Value.RightLegPoints, stats.Value.NextRankLegCap, stats.Value.NextRankName)
+            .Should().Be((100m, 80m, 175, "Titanium"));
+    }
+
+    [Fact]
     public async Task El_visualizador_de_un_dia_pasado_muestra_los_puntos_de_inscripcion_de_ese_dia()
     {
         await using var db = ReportesDb.Nueva();

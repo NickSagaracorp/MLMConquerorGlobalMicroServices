@@ -1,4 +1,5 @@
 ﻿using Microsoft.EntityFrameworkCore;
+using MLMConquerorGlobalEdition.Domain.Constants;
 using MLMConquerorGlobalEdition.Domain.Entities.Commission;
 using MLMConquerorGlobalEdition.Domain.Entities.Membership;
 using MLMConquerorGlobalEdition.Domain.Entities.Orders;
@@ -19,10 +20,7 @@ public class CommissionsService : ICommissionsService
     private const int PresidentialBonusCategoryId = 4;
     private const int BoostBonusCategoryId        = 4;
     private const int CarBonusCategoryId          = 4; // BizCenter handler uses 4 + name "Car"
-    private const int CarBonusTypeId              = 85;
-
-    // Comp plan: Elite=6 pts, Turbo=6 pts, VIP=1 pt per active subscription.
-    private static readonly Dictionary<int, int> LevelPoints = new() { [2] = 1, [3] = 6, [4] = 6 };
+    private const int CarBonusTypeId              = CarBonus.TypeId;
 
     private readonly AppDbContext      _db;
     private readonly IDateTimeProvider _clock;
@@ -879,8 +877,8 @@ public class CommissionsService : ICommissionsService
             .Where(t => t.Id == CarBonusTypeId && t.IsActive)
             .FirstOrDefaultAsync(ct);
 
-        int teamPointsTarget     = carBonusType?.TeamPoints ?? 1000;
-        int personalPointsTarget = carBonusType?.PersonalPoints ?? 6;
+        int teamPointsTarget     = carBonusType?.TeamPoints ?? CarBonus.DefaultTeamPoints;
+        int personalPointsTarget = carBonusType?.PersonalPoints ?? CarBonus.DefaultPersonalPoints;
 
         var activas = ActivasAlCierreDe(mes);
 
@@ -901,7 +899,7 @@ public class CommissionsService : ICommissionsService
             .Sum(g =>
             {
                 var levelId = g.OrderByDescending(s => s.CreationDate).First().MembershipLevelId;
-                return LevelPoints.TryGetValue(levelId, out var pts) ? pts : 0;
+                return CarBonus.PuntosDelNivel(levelId);
             });
 
         // Igual que el motor: embajador es quien tiene una suscripcion Elite o Turbo activa, y sus puntos
@@ -910,8 +908,8 @@ public class CommissionsService : ICommissionsService
             .Select(s => new { s.MembershipLevelId, s.CreationDate })
             .ToListAsync(ct);
         var reciente       = propias.OrderByDescending(s => s.CreationDate).FirstOrDefault();
-        var personalPoints = reciente is not null && LevelPoints.TryGetValue(reciente.MembershipLevelId, out var pp) ? pp : 0;
-        var embajador      = propias.Any(s => s.MembershipLevelId is 3 or 4);
+        var personalPoints = reciente is not null ? CarBonus.PuntosDelNivel(reciente.MembershipLevelId) : 0;
+        var embajador      = propias.Any(s => CarBonus.EsEmbajador(s.MembershipLevelId));
 
         var eligiblePoints  = totalPoints;
         var progressPercent = teamPointsTarget > 0
@@ -977,7 +975,7 @@ public class CommissionsService : ICommissionsService
             {
                 var first   = g.First();
                 var levelId = g.OrderByDescending(s => s.CreationDate).First().MembershipLevelId;
-                var pts     = LevelPoints.TryGetValue(levelId, out var p) ? p : 0;
+                var pts     = CarBonus.PuntosDelNivel(levelId);
                 return new CarBonusAmbassadorView
                 {
                     MemberId       = first.MemberId,
@@ -1033,7 +1031,7 @@ public class CommissionsService : ICommissionsService
         var members = byMember
             .Select(s =>
             {
-                var pts       = LevelPoints.TryGetValue(s.MembershipLevelId, out var p) ? p : 0;
+                var pts       = CarBonus.PuntosDelNivel(s.MembershipLevelId);
                 var levelName = levels.TryGetValue(s.MembershipLevelId, out var ln) ? ln : "—";
                 var orderNo   = s.LastOrderId != null && orderNos.TryGetValue(s.LastOrderId, out var on) ? on : "—";
                 return new CarBonusBranchMemberView

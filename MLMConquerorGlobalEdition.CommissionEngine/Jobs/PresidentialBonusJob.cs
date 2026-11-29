@@ -32,8 +32,14 @@ public class PresidentialBonusJob
         if (result.IsSuccess)
             _logger.LogInformation("PresidentialBonus: {Count} records, ${Total:F2}",
                 result.Value!.RecordsCreated, result.Value.TotalAmountCalculated);
+        else if (ResultadoDelJob.EsError(result, "CALCULATION_IN_PROGRESS"))
+        {
+            // Un error real: el job falla para que Hangfire lo reintente y quede a la vista en el panel.
+            _logger.LogError("PresidentialBonus failed: [{Code}] {Error}", result.ErrorCode, result.Error);
+            throw new CalculoFallidoException("PresidentialBonus", result.ErrorCode, result.Error);
+        }
         else
-            _logger.LogError("PresidentialBonus failed: {Error}", result.Error);
+            _logger.LogInformation("PresidentialBonus: {Code}", result.ErrorCode);
 
         _logger.LogInformation("PresidentialBonusJob completed at {Time}", _dateTime.Now);
     }

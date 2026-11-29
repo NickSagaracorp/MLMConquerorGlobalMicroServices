@@ -45,16 +45,15 @@ public class SqlServerVaciarAntesDeLeerTests
             CreationDate = DateTime.Now, CreatedBy = "plan-q-prueba"
         });
         await db.SaveChangesAsync();
-        // Dentro de la transaccion, que se deshace: sin tipos activos el manejador termina justo despues de vaciar.
-        await db.Database.ExecuteSqlRawAsync("UPDATE CommissionTypes SET IsActive = 0 WHERE IsActive = 1");
-
+        // Un dia que ya no se puede calcular (2000-01-01): el manejador vacia la cola y despues lo rechaza, sin leer ni
+        // escribir nada mas (ni la foto ni pagos).
         var r = await new CalculateDailyResidualHandler(db, new Reloj(), new SinUsuario(),
                 new MLMConquerorGlobalEdition.Repository.Services.Ranks.RankQualificationService(db,
                     new MLMConquerorGlobalEdition.Repository.Services.Ranks.EnrollmentTeamPointsService(db),
                     new MLMConquerorGlobalEdition.Repository.Services.Ranks.PersonalCustomerPointsService(db)))
             .Handle(new CalculateDailyResidualCommand(new DateTime(2000, 1, 1)), CancellationToken.None);
 
-        r.ErrorCode.Should().Be("NO_RESIDUAL_TYPES");
+        r.ErrorCode.Should().Be("PERIOD_NOT_RECOMPUTABLE");
         (await db.DualLegDeltas.CountAsync(d => d.StartMemberId == arranque))
             .Should().Be(0, "el manejador vacia la cola de piernas antes de leer DualTeamPoints");
         var l = await db.DualTeamTree.AsNoTracking().SingleAsync(d => d.MemberId == arranque);

@@ -35,8 +35,12 @@ public class BoostBonusJob
         if (result.IsSuccess)
             _logger.LogInformation("BoostBonus: {Count} records, ${Total:F2}",
                 result.Value!.RecordsCreated, result.Value.TotalAmountCalculated);
-        else
-            if (result.ErrorCode != "ALREADY_CALCULATED") _logger.LogError("BoostBonus failed: {Error}", result.Error);
+        else if (ResultadoDelJob.EsError(result))
+        {
+            // Un error real: el job falla para que Hangfire lo reintente y quede a la vista en el panel.
+            _logger.LogError("BoostBonus failed: [{Code}] {Error}", result.ErrorCode, result.Error);
+            throw new CalculoFallidoException("BoostBonus", result.ErrorCode, result.Error);
+        }
 
         _logger.LogInformation("BoostBonusJob completed at {Time}", _dateTime.Now);
     }

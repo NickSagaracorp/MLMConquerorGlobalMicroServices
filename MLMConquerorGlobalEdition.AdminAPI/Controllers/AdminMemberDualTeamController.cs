@@ -323,12 +323,15 @@ public class AdminMemberDualTeamController : ControllerBase
             NextRankLegCap = v.NextRankLegCap,
             NextRankName   = v.NextRankName
         };
-        // Un dia pasado: las piernas de la foto diaria de ese dia (el tope es el del siguiente rango de hoy).
+        // Un dia pasado: las piernas de la foto diaria de ese dia y el tope del rango que perseguia ESE dia (no el de
+        // hoy), el mismo servicio que el BizCenter.
         if (day is DateTime dia)
         {
-            var piernas = await foto.GetLegsAsync(statsId, dia, ct);
-            dto.LeftLegPoints  = piernas?.Left  ?? 0;
-            dto.RightLegPoints = piernas?.Right ?? 0;
+            var piernas = await foto.GetLegsWithCapAsync(statsId, dia, ct);
+            dto.LeftLegPoints  = piernas.Left;
+            dto.RightLegPoints = piernas.Right;
+            dto.NextRankLegCap = piernas.NextRankLegCap;
+            dto.NextRankName   = piernas.NextRankName;
         }
 
         return Ok(ApiResponse<DualTreeStatsDto>.Ok(dto));

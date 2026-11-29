@@ -27,18 +27,18 @@ public class DatosDelPeriodoTests
     private static readonly DateTime Ahora   = new(2026, 3, 25, 12, 0, 0); // miercoles
     private static readonly DateTime Febrero = new(2026, 2, 1);
 
-    private static (Mock<IDateTimeProvider>, Mock<ICurrentUserService>) Contexto()
+    private static (Mock<IDateTimeProvider>, Mock<ICurrentUserService>) Contexto(DateTime? ahora = null)
     {
         var reloj = new Mock<IDateTimeProvider>();
-        reloj.Setup(r => r.Now).Returns(Ahora);
+        reloj.Setup(r => r.Now).Returns(ahora ?? Ahora);
         var usuario = new Mock<ICurrentUserService>();
         usuario.Setup(u => u.UserId).Returns("system");
         return (reloj, usuario);
     }
 
-    private static CalculateCarBonusHandler Car(Repository.Context.AppDbContext db)
+    private static CalculateCarBonusHandler Car(Repository.Context.AppDbContext db, DateTime? ahora = null)
     {
-        var (reloj, usuario) = Contexto();
+        var (reloj, usuario) = Contexto(ahora);
         return new CalculateCarBonusHandler(db, reloj.Object, usuario.Object);
     }
 
@@ -117,7 +117,9 @@ public class DatosDelPeriodoTests
         await CambiarEstadoAsync(db, e, MembershipStatus.Active, new DateTime(2026, 3, 3));
 
         var febrero = await Car(db).Handle(new CalculateCarBonusCommand(Febrero), CancellationToken.None);
-        var marzo   = await Car(db).Handle(new CalculateCarBonusCommand(new DateTime(2026, 3, 1)), CancellationToken.None);
+        // Marzo se calcula cuando cierra (el job del 1 de abril): el mes en curso no se calcula.
+        var marzo   = await Car(db, new DateTime(2026, 4, 1, 1, 30, 0))
+            .Handle(new CalculateCarBonusCommand(new DateTime(2026, 3, 1)), CancellationToken.None);
 
         febrero.Value!.RecordsCreated.Should().Be(0, "en febrero solo B estaba activo bajo A (6 de 12)");
         febrero.Value.SkippedReasons.Should().Contain(s => s.StartsWith("A: team points 6"));

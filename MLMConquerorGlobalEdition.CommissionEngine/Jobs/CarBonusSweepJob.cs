@@ -53,13 +53,15 @@ public class CarBonusSweepJob
                         result.Value.RecordsCreated,
                         result.Value.TotalAmountCalculated);
             }
-            else if (result.ErrorCode is not ("ALREADY_CALCULATED" or "NO_CAR_BONUS_TYPE"))
+            else if (ResultadoDelJob.EsError(result, "CALCULATION_IN_PROGRESS"))
             {
-                _logger.LogWarning(
+                // Un error real: el barrido falla para que Hangfire lo reintente y quede a la vista en el panel.
+                _logger.LogError(
                     "CarBonusSweep: {Period} failed — [{Code}] {Error}",
                     targetMonth.ToString("yyyy-MM"),
                     result.ErrorCode,
                     result.Error);
+                throw new CalculoFallidoException("CarBonusSweep", result.ErrorCode, result.Error);
             }
         }
     }

@@ -1,6 +1,9 @@
 ﻿using MediatR;
 using Microsoft.EntityFrameworkCore;
 using MLMConquerorGlobalEdition.CommissionEngine.DTOs;
+using MLMConquerorGlobalEdition.CommissionEngine.Features.Comun;
+using MLMConquerorGlobalEdition.Domain.Constants;
+using MLMConquerorGlobalEdition.Repository.Services.Commissions;
 using MLMConquerorGlobalEdition.CommissionEngine.Services;
 using MLMConquerorGlobalEdition.Domain.Entities.Commission;
 using MLMConquerorGlobalEdition.Domain.Entities.Membership;
@@ -13,11 +16,9 @@ namespace MLMConquerorGlobalEdition.CommissionEngine.Features.CalculateCarBonus;
 
 public class CalculateCarBonusHandler : IRequestHandler<CalculateCarBonusCommand, Result<CalculationResultResponse>>
 {
-    // Comp plan: Elite=6 pts, Turbo=6 pts, VIP=1 pt per active subscription
-    private static readonly Dictionary<int, int> LevelPoints = new() { [2] = 1, [3] = 6, [4] = 6 };
-
-    private const int CarBonusTypeId     = 85;
-    private const int CarBonusCategoryId = 4;
+    // Puntos por nivel, quien es embajador, Id y categoria: una sola fuente con las pantallas (Domain.Constants.CarBonus).
+    private const int CarBonusTypeId     = CarBonus.TypeId;
+    private const int CarBonusCategoryId = CarBonus.CategoryId;
 
     private readonly AppDbContext        _db;
     private readonly IDateTimeProvider   _dateTime;
@@ -35,11 +36,14 @@ public class CalculateCarBonusHandler : IRequestHandler<CalculateCarBonusCommand
     {
         var now = _dateTime.Now;
 
-        // Resolve the period: first day of the target month
-        var periodDate = command.PeriodDate.HasValue
-            ? new DateTime(command.PeriodDate.Value.Year, command.PeriodDate.Value.Month, 1)
-            : new DateTime(now.Year, now.Month, 1);
+        // Resolve the period: first day of the target month. Sin fecha, el mes que acaba de cerrar (NY), como el job.
+        var periodDate = ReglasDePeriodo.PrimeroDe(command.PeriodDate ?? ReglasDePeriodo.MesCerrado(now));
         var monthEnd = periodDate.AddMonths(1);
+
+        // Solo meses cerrados: el mes en curso se calificaria con el estado de hoy y sus pagos lo bloquearian para
+        // siempre al cerrarse (la idempotencia mira los pagos del mes).
+        if (ReglasDePeriodo.ValidarMesCerrado(periodDate, now) is { } fueraDePeriodo)
+            return fueraDePeriodo;
 
         // Load Car Bonus commission type
         var carBonusType = await _db.CommissionTypes
@@ -50,6 +54,12 @@ public class CalculateCarBonusHandler : IRequestHandler<CalculateCarBonusCommand
         if (carBonusType is null)
             return Result<CalculationResultResponse>.Failure(
                 "NO_CAR_BONUS_TYPE", "No active Car Bonus commission type configured (ID 85).");
+
+        // Una corrida a la vez (job del dia 1 y barrido diario).
+        await using var candado = await CandadoDeCalculo.TomarAsync(_db, CommissionPeriodRun.Car, ct);
+        if (candado is null)
+            return Result<CalculationResultResponse>.Failure(ReglasDePeriodo.CalculoEnCurso,
+                "Another Car Bonus calculation is running; try again when it finishes.");
 
         // Idempotency: skip if already calculated for this month
         var alreadyRan = await _db.CommissionEarnings
@@ -65,12 +75,12 @@ public class CalculateCarBonusHandler : IRequestHandler<CalculateCarBonusCommand
 
         if (alreadyRan)
             return Result<CalculationResultResponse>.Failure(
-                "ALREADY_CALCULATED",
+                ReglasDePeriodo.YaCalculado,
                 $"Car Bonus for {periodDate:yyyy-MM} was already calculated.");
 
         // El mes se califica con los datos de ese mes, no con los de hoy: cuentan las suscripciones que estaban
         // activas al cierre del mes (dia 1 del siguiente), con su estado de entonces (SuscripcionesAlCorte). Un mes
-        // en curso se cierra en el futuro, asi que cuenta el estado de hoy.
+        // en curso no se calcula (arriba).
         var activasAlCierre = _db.MembershipSubscriptions.AsNoTracking()
             .ActivasAl(_db.MembershipStatusHistories.AsNoTracking(), monthEnd);
 
@@ -87,7 +97,7 @@ public class CalculateCarBonusHandler : IRequestHandler<CalculateCarBonusCommand
 
         // Resolve all active ambassadors (membership level 3 or 4 = Elite/Turbo)
         var ambassadors = subs
-            .Where(s => s.MembershipLevelId == 3 || s.MembershipLevelId == 4)
+            .Where(s => CarBonus.EsEmbajador(s.MembershipLevelId))
             .Select(s => s.MemberId)
             .Distinct(StringComparer.Ordinal)
             .ToList();
@@ -123,7 +133,7 @@ public class CalculateCarBonusHandler : IRequestHandler<CalculateCarBonusCommand
             {
                 var ultima = grupo.OrderByDescending(a => a.CreationDate).First();
                 return (ultima.MemberId, Node: ultima.Node!,
-                        Puntos: LevelPoints.TryGetValue(ultima.MembershipLevelId, out var p) ? p : 0);
+                        Puntos: CarBonus.PuntosDelNivel(ultima.MembershipLevelId));
             })
             .OrderBy(x => x.Node)
             .ToList();
@@ -146,13 +156,14 @@ public class CalculateCarBonusHandler : IRequestHandler<CalculateCarBonusCommand
 
         var skipped   = new List<string>();
         var earnings  = new List<CommissionEarning>();
-        var payDate   = new DateTime(periodDate.AddMonths(1).Year, periodDate.AddMonths(1).Month, 15);
+        // PaymentDelayDays dias despues del ultimo dia del mes (con 15, el dia 15 del mes siguiente), como el Presidential.
+        var payDate   = ReglasDePeriodo.FechaDePagoMensual(periodDate, carBonusType.PaymentDelayDays);
 
         foreach (var ambassadorId in ambassadors)
         {
             // Verify ambassador's own personal points (su suscripcion activa mas reciente)
             var personalPoints = nivelActual.TryGetValue(ambassadorId, out var propia)
-                && LevelPoints.TryGetValue(propia.Nivel, out var pp) ? pp : 0;
+                ? CarBonus.PuntosDelNivel(propia.Nivel) : 0;
 
             if (personalPoints < carBonusType.PersonalPoints)
             {
@@ -181,7 +192,7 @@ public class CalculateCarBonusHandler : IRequestHandler<CalculateCarBonusCommand
                 continue;
             }
 
-            var amount = carBonusType.ActiveAmount ?? 500m;
+            var amount = carBonusType.ActiveAmount ?? CarBonus.DefaultAmount;
             if (amount <= 0)
             {
                 skipped.Add($"{ambassadorId}: Car Bonus amount is 0.");
@@ -221,13 +232,12 @@ public class CalculateCarBonusHandler : IRequestHandler<CalculateCarBonusCommand
     }
 
     /// <summary>
-    /// Deja la marca de que el periodo ya se calculo, solo si ya termino (un periodo en curso todavia puede
-    /// cambiar). Con <paramref name="guardar"/> en false la deja en el contexto para el guardado de los pagos.
+    /// Deja la marca de que el periodo ya se calculo (solo se calculan meses cerrados). Con <paramref name="guardar"/>
+    /// en false la deja en el contexto para el guardado de los pagos.
     /// </summary>
     private async Task MarcarPeriodoAsync(DateTime inicio, DateTime fin, int registros, decimal total,
         DateTime now, CancellationToken ct, bool guardar = true)
     {
-        if (fin > now) return;
         _db.CommissionPeriodRuns.Add(new CommissionPeriodRun
         {
             Bonus          = CommissionPeriodRun.Car,

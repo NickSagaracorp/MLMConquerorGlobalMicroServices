@@ -111,8 +111,10 @@ public class BoostBonusSweepJobTests
             });
 
         var job = new BoostBonusSweepJob(mediator.Object, Clock().Object, Logger().Object);
-        await job.ExecuteAsync(CancellationToken.None);
+        var act = () => job.ExecuteAsync(CancellationToken.None);
 
+        // Despues de intentar todas, el barrido falla para que Hangfire lo reintente y el error quede a la vista.
+        await act.Should().ThrowAsync<CalculoFallidoException>().WithMessage("*SOME_ERROR*");
         // All 4 weeks sent despite one failure
         mediator.Verify(
             m => m.Send(It.IsAny<CalculateBoostBonusCommand>(), It.IsAny<CancellationToken>()),

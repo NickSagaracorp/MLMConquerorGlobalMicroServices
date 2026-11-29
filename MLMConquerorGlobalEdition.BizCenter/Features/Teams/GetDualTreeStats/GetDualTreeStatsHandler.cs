@@ -32,14 +32,17 @@ public class GetDualTreeStatsHandler : IRequestHandler<GetDualTreeStatsQuery, Re
     {
         var memberId = request.NodeMemberId;
 
-        // Un dia pasado sale de la foto diaria (una lectura por la clave): no se guarda en cache.
+        // Un dia pasado sale de la foto diaria (una lectura por la clave): no se guarda en cache. El tope es el del rango
+        // que se perseguia ese dia, igual que en el admin (el mismo servicio).
         if (request.Day is DateTime dia)
         {
-            var piernas = await _foto.GetLegsAsync(memberId, dia, ct);
+            var piernas = await _foto.GetLegsWithCapAsync(memberId, dia, ct);
             return Result<DualTreeStatsDto>.Success(new DualTreeStatsDto
             {
-                LeftLegPoints  = piernas?.Left  ?? 0,
-                RightLegPoints = piernas?.Right ?? 0
+                LeftLegPoints  = piernas.Left,
+                RightLegPoints = piernas.Right,
+                NextRankLegCap = piernas.NextRankLegCap,
+                NextRankName   = piernas.NextRankName
             });
         }
         var cacheKey = CacheKeys.DualTreeStats(memberId);
@@ -52,7 +55,9 @@ public class GetDualTreeStatsHandler : IRequestHandler<GetDualTreeStatsQuery, Re
         var dto   = new DualTreeStatsDto
         {
             LeftLegPoints  = stats.LeftLegPoints,
-            RightLegPoints = stats.RightLegPoints
+            RightLegPoints = stats.RightLegPoints,
+            NextRankLegCap = stats.NextRankLegCap,
+            NextRankName   = stats.NextRankName
         };
 
         await _cache.SetAsync(cacheKey, dto, CacheKeys.DualTreeStatsTtl, ct);

@@ -266,7 +266,11 @@ if (o.Medir)
     var calif = new RankQualificationService(db, new EnrollmentTeamPointsService(db), new PersonalCustomerPointsService(db));
     var lunes = ahora.Date.AddDays(-(((int)ahora.DayOfWeek + 6) % 7)).AddDays(-7);
 
-    await Medir("Residual diario", async () => R(await new CalculateDailyResidualHandler(db, relojM, new Usuario(), calif)
+    // Los calculos solo aceptan periodos cerrados: se mide como si el job corriera al cerrar el periodo de hoy (reloj de
+    // manana 00:30 para el dia de hoy, del dia 1 siguiente 01:00 para el mes en curso), que nunca esta calculado.
+    var relojCierreDia = new Reloj(ahora.Date.AddDays(1).AddMinutes(30));
+    var relojCierreMes = new Reloj(new DateTime(ahora.Year, ahora.Month, 1).AddMonths(1).AddHours(1));
+    await Medir("Residual diario", async () => R(await new CalculateDailyResidualHandler(db, relojCierreDia, new Usuario(), calif)
         .Handle(new CalculateDailyResidualCommand(ahora.Date), CancellationToken.None)));
     await Medir("Rank Achievement (cierre)", async () => R(await new EvaluateRankAchievementsHandler(db, relojM, new Usuario(), calif)
         .Handle(new EvaluateRankAchievementsCommand(ahora.Date), CancellationToken.None)));
@@ -292,10 +296,10 @@ if (o.Medir)
     });
     await Medir($"Boost semana {lunes:dd-MMM}", async () => R(await new CalculateBoostBonusHandler(db, relojM, new Usuario())
         .Handle(new CalculateBoostBonusCommand(lunes), CancellationToken.None)));
-    await Medir("Presidential (mes)", async () => R(await new CalculatePresidentialBonusHandler(db, relojM, new Usuario())
-        .Handle(new CalculatePresidentialBonusCommand(ahora.Date.AddMonths(1)), CancellationToken.None)));
-    await Medir("Car Bonus (mes)", async () => R(await new CalculateCarBonusHandler(db, relojM, new Usuario())
-        .Handle(new CalculateCarBonusCommand(ahora.Date.AddMonths(1)), CancellationToken.None)));
+    await Medir("Presidential (mes)", async () => R(await new CalculatePresidentialBonusHandler(db, relojCierreMes, new Usuario())
+        .Handle(new CalculatePresidentialBonusCommand(ahora.Date), CancellationToken.None)));
+    await Medir("Car Bonus (mes)", async () => R(await new CalculateCarBonusHandler(db, relojCierreMes, new Usuario())
+        .Handle(new CalculateCarBonusCommand(ahora.Date), CancellationToken.None)));
     // Lecturas del barrido del Builder (cada 10 min), sin escribir: como era y como queda.
     var desdeB = (await db.Orders.AsNoTracking().MaxAsync(x => (DateTime?)x.CreationDate) ?? ahora).AddDays(-7);
     int[] elegibles = [2, 3, 4];

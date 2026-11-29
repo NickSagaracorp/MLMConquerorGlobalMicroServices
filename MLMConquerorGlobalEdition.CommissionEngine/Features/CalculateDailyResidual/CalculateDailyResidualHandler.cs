@@ -6,6 +6,7 @@ using MLMConquerorGlobalEdition.Domain.Entities.Rank;
 using MLMConquerorGlobalEdition.Domain.Enums;
 using MLMConquerorGlobalEdition.Repository.Context;
 using MLMConquerorGlobalEdition.CommissionEngine.DTOs;
+using MLMConquerorGlobalEdition.CommissionEngine.Features.Comun;
 using MLMConquerorGlobalEdition.CommissionEngine.Services;
 using MLMConquerorGlobalEdition.SharedKernel;
 using MLMConquerorGlobalEdition.Repository.Services.Commissions;
@@ -45,32 +46,42 @@ public class CalculateDailyResidualHandler
         await LegPointMaintenance.DrainAsync(_db, ct: ct, lockTimeoutMs: 120_000);
 
         var now = _dateTime.Now;
-        var periodDate = (command.PeriodDate ?? now).Date;
-        // El pago se fecha DENTRO del dia que paga: el job corre a las 00:30 NY del dia siguiente y fecharlo con la hora
-        // de la corrida lo pondria en el dia nuevo (la guarda de doble corrida, el Matching y las pantallas leen el dia
-        // por EarnedDate). Para un dia ya cerrado es su ultimo segundo; para hoy, la hora de la corrida.
-        var finDelDia  = periodDate.AddDays(1).AddSeconds(-1);
-        var earnedDate = now < finDelDia ? now : finDelDia;
+        // Sin fecha, el dia que acaba de cerrar (ayer NY), igual que el job.
+        var periodDate = (command.PeriodDate ?? ReglasDePeriodo.DiaCerrado(now)).Date;
 
-        // Load active residual commission types (binary, not paid on signup)
-        var residualTypes = await _db.CommissionTypes
-            .AsNoTracking()
-            .Where(t => t.IsActive && t.ResidualBased && !t.IsPaidOnSignup)
+        // Solo el dia que acaba de cerrar: el calculo lee el estado de hoy. Un dia futuro (que ademas borraria la foto
+        // real con la limpieza de 45 dias), el de hoy (sin cerrar) o uno anterior a ayer (se pagaria con datos de hoy)
+        // se rechazan, tambien en el modo SoloFoto.
+        if (ReglasDePeriodo.ValidarDiaDelResidual(periodDate, now) is { } fueraDePeriodo)
+            return fueraDePeriodo;
+
+        // Una corrida a la vez (job y endpoint): sin el candado las dos podian pagar y pisarse la tabla de carga.
+        await using var candado = await CandadoDeCalculo.TomarAsync(_db, CommissionPeriodRun.DailyResidual, ct);
+        if (candado is null)
+            return Result<CalculationResultResponse>.Failure(ReglasDePeriodo.CalculoEnCurso,
+                "Another daily residual calculation is running; try again when it finishes.");
+
+        // Ya calculado: la marca del dia (tambien un dia sin pagos) o, para los dias anteriores a la marca, algun pago
+        // fechado ese dia. SoloFoto tampoco reescribe la foto de un dia ya calculado: esa foto es la que justifico el pago.
+        if (await YaCalculadoAsync(periodDate, ct))
+            return Result<CalculationResultResponse>.Failure(ReglasDePeriodo.YaCalculado,
+                $"Daily residual for period {periodDate:yyyy-MM-dd} was already calculated.");
+
+        // El pago se fecha DENTRO del dia que paga: el job corre a las 00:30 NY del dia siguiente y fecharlo con la hora
+        // de la corrida lo pondria en el dia nuevo (el Matching y las pantallas leen el dia por EarnedDate).
+        var earnedDate = ReglasDePeriodo.FinDelDia(periodDate);
+
+        // Los tipos DTR activos (no los de Matching, que tambien son ResidualBased). Apagarlos todos apaga los pagos,
+        // no la foto: el dia se calcula igual, se escribe la foto sin pagos y queda marcado.
+        var residualTypes = await TiposDelResidual.Dtr(_db.CommissionTypes.AsNoTracking())
+            .Where(t => t.IsActive)
             .ToListAsync(ct);
 
-        if (residualTypes.Count == 0)
-            return Result<CalculationResultResponse>.Failure(
-                "NO_RESIDUAL_TYPES", "No active residual commission types configured.");
-
-        // Guard against double-run for the same period
-        // Now checks DailyResidualEarning (new table) instead of CommissionEarning.
-        var alreadyRan = await _db.DailyResidualEarnings
-            .AnyAsync(e => e.EarnedDate.Date == periodDate, ct);
-
-        if (alreadyRan && !command.SoloFoto)
-            return Result<CalculationResultResponse>.Failure(
-                "ALREADY_CALCULATED",
-                $"Daily residual for period {periodDate:yyyy-MM-dd} was already calculated.");
+        // Un tipo de residual por rango (CommissionType.CurrentRank = SortOrder del rango). Dos tipos activos con el
+        // mismo rango no tienen orden correcto: es un error de configuracion y el dia no se calcula hasta corregirlo.
+        var (typeByRank, conflicto) = TiposDelResidual.PorRango(residualTypes);
+        if (conflicto is not null)
+            return Result<CalculationResultResponse>.Failure(TiposDelResidual.ConfiguracionAmbigua, conflicto);
 
         // Todos los miembros del arbol, activos o no: la foto del dia lleva a todos (una pierna cancelada sigue
         // teniendo puntos debajo). Sin estadistica cuentan con 0.
@@ -118,12 +129,6 @@ public class CalculateDailyResidualHandler
         // desde Titanium; y la foto guardaba como rango el de por vida. Ahora el rango sale de la misma
         // calificacion que usa el motor de rangos, con las fotos cargadas en bloque.
         var ranks = await RangoActual.RangosAsync(_db, ct);
-
-        // Un tipo de residual por rango (CommissionType.CurrentRank = SortOrder del rango).
-        var typeByRank = residualTypes
-            .Where(t => t.CurrentRank > 0)
-            .GroupBy(t => t.CurrentRank)
-            .ToDictionary(g => g.Key, g => g.First());
 
         var inputs = await _qualification.GetQualificationInputsForManyAsync(miembros.Select(m => m.MemberId).ToList(), ct);
         var userId = _currentUser.UserId;
@@ -244,20 +249,45 @@ public class CalculateDailyResidualHandler
                 SkippedReasons        = new()
             });
 
-        if (earnings.Count > 0)
+        // Pagos y marca del dia en un solo guardado (una transaccion): o queda todo o nada. La marca se escribe aunque
+        // nadie cobre, y su indice unico (Bonus, PeriodStart) frena una segunda corrida que se colara.
+        var total = earnings.Sum(e => e.Amount);
+        _db.CommissionPeriodRuns.Add(new CommissionPeriodRun
         {
+            Bonus          = CommissionPeriodRun.DailyResidual,
+            PeriodStart    = periodDate,
+            RecordsCreated = earnings.Count,
+            TotalAmount    = total,
+            CreatedBy      = userId ?? "system",
+            CreationDate   = now
+        });
+        if (earnings.Count > 0)
             await _db.DailyResidualEarnings.AddRangeAsync(earnings, ct);
-            await _db.SaveChangesAsync(ct);
-        }
+        await _db.SaveChangesAsync(ct);
 
         return Result<CalculationResultResponse>.Success(new CalculationResultResponse
         {
             CommissionType = "DailyResidual",
             RecordsCreated = earnings.Count,
-            TotalAmountCalculated = earnings.Sum(e => e.Amount),
+            TotalAmountCalculated = total,
             PeriodDate = periodDate,
-            SkippedReasons = new()
+            SkippedReasons = residualTypes.Count == 0
+                ? ["Daily residual is off (no active daily residual commission types): the snapshot was written without payments."]
+                : new()
         });
+    }
+
+    /// <summary>
+    /// El dia ya se calculo: tiene su marca en CommissionPeriodRuns o, si es anterior a la marca, algun pago fechado ese dia.
+    /// </summary>
+    private async Task<bool> YaCalculadoAsync(DateTime dia, CancellationToken ct)
+    {
+        if (await _db.CommissionPeriodRuns.AsNoTracking()
+                .AnyAsync(r => r.Bonus == CommissionPeriodRun.DailyResidual && r.PeriodStart == dia, ct))
+            return true;
+        var siguiente = dia.AddDays(1);
+        return await _db.DailyResidualEarnings.AsNoTracking()
+            .AnyAsync(e => e.EarnedDate >= dia && e.EarnedDate < siguiente, ct);
     }
 
     /// <summary>Las columnas de MemberStatistics que lleva la foto.</summary>

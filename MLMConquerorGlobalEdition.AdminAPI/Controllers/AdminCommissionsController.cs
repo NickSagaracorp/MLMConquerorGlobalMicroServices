@@ -99,7 +99,12 @@ public class AdminCommissionsController : ControllerBase
         return Ok(ApiResponse<bool>.Ok(true, "Commission cancelled."));
     }
 
+    /// <summary>
+    /// Marca comisiones como pagadas SIN mover dinero (no hay desembolso ni reserva). Solo SuperAdmin (este atributo se
+    /// suma al de la clase), con motivo obligatorio y auditoria por comision. El pago real es el payout.
+    /// </summary>
     [HttpPost("commissions/pay")]
+    [Authorize(Roles = "SuperAdmin")]
     public async Task<IActionResult> PayCommissions(
         [FromBody] PayCommissionsRequest request,
         CancellationToken ct = default)
