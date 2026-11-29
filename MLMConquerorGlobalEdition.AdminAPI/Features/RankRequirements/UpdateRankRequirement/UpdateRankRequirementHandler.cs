@@ -12,9 +12,11 @@ public class UpdateRankRequirementHandler
     private readonly AppDbContext _db;
     private readonly ICurrentUserService _currentUser;
     private readonly IDateTimeProvider _dateTime;
+    private readonly ICacheService _cache;
 
-    public UpdateRankRequirementHandler(AppDbContext db, ICurrentUserService cu, IDateTimeProvider dt)
+    public UpdateRankRequirementHandler(AppDbContext db, ICurrentUserService cu, IDateTimeProvider dt, ICacheService cache)
     {
+        _cache = cache;
         _db = db;
         _currentUser = cu;
         _dateTime = dt;
@@ -53,6 +55,8 @@ public class UpdateRankRequirementHandler
         entity.LastUpdateBy = _currentUser.UserId;
 
         await _db.SaveChangesAsync(cancellationToken);
+        // Las definiciones con requisitos se cachean 24 h (GET api/v1/ranks/definitions): se invalidan al guardar.
+        await _cache.RemoveAsync(CacheKeys.RankDefinitions, cancellationToken);
 
         return Result<bool>.Success(true);
     }

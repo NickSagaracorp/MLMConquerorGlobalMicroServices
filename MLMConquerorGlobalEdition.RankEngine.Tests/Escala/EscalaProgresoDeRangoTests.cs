@@ -27,7 +27,7 @@ public class EscalaProgresoDeRangoTests
     public async Task El_progreso_de_rango_de_ESC_M_responde_en_tiempo()
     {
         await using var db = EscalaDb.Db(30);
-        var handler = new GetRankProgressHandler(db, new Reloj(), new EnrollmentTeamPointsService(db), new PersonalCustomerPointsService(db));
+        var handler = new GetRankProgressHandler(db, new Reloj(), new RankQualificationService(db, new EnrollmentTeamPointsService(db), new PersonalCustomerPointsService(db)));
         var t = await EscalaDb.MedianaAsync(_salida, "Progreso de rango de ESC-M (completo)", async _ =>
         {
             var r = await handler.Handle(new GetRankProgressQuery("ESC-M"), CancellationToken.None);

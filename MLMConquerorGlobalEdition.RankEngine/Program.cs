@@ -20,6 +20,7 @@ using CacheService = MLMConquerorGlobalEdition.SharedKernel.Server.Services.Cach
 using IErrorTrackingService = MLMConquerorGlobalEdition.SharedKernel.Interfaces.IErrorTrackingService;
 using MLMConquerorGlobalEdition.RankEngine.Features.GetRankProgress;
 using MLMConquerorGlobalEdition.RankEngine.Jobs;
+using MLMConquerorGlobalEdition.Repository.Jobs;
 using MLMConquerorGlobalEdition.RankEngine.Mappings;
 using MLMConquerorGlobalEdition.RankEngine.Middleware;
 using MLMConquerorGlobalEdition.RankEngine.Services;
@@ -70,6 +71,9 @@ builder.Services.AddSingleton<IPushNotificationService, FirebasePushNotification
 // Notifications:Sms:Provider config. Defaults to Null (log-only) when unset.
 builder.Services.AddNotifications(builder.Configuration);
 
+// Los jobs recurrentes de rango viven en Repository (todos los planificadores de Hangfire deben poder cargar su tipo);
+// la evaluacion les llega por IEvaluadorDeRango, que aqui es EvaluateRankHandler.
+builder.Services.AddScoped<IEvaluadorDeRango, EvaluadorDeRango>();
 builder.Services.AddScoped<RankEvaluationSweepJob>();
 builder.Services.AddScoped<ProcessRankQueueJob>();
 // Fan-out notification jobs enqueued by EvaluateRankHandler — each runs on its own
@@ -115,16 +119,17 @@ builder.Services.AddScoped<ICertificatePdfFillerService>(sp =>
     return new CertificatePdfFillerService(folder, logger);
 });
 
-// Certificate storage — local filesystem until S3 credentials are available.
+// Almacenamiento de certificados: S3 (el bucket del proyecto) fuera de desarrollo; disco local solo en desarrollo o con
+// AllowLocalOutsideDevelopment y un volumen persistente. Se decide aqui, al arrancar (CertificateStorageSelection).
+var certificateStorage = CertificateStorageSelection.Choose(builder.Configuration, builder.Environment.IsDevelopment());
 builder.Services.AddScoped<ICertificateStorage>(sp =>
 {
     var env = sp.GetRequiredService<IWebHostEnvironment>();
     var cfg = sp.GetRequiredService<IConfiguration>();
 
-    var provider = cfg["CertificateStorage:Provider"] ?? "Local";
-    if (!string.Equals(provider, "Local", StringComparison.OrdinalIgnoreCase))
-        throw new NotSupportedException(
-            $"CertificateStorage provider '{provider}' is not yet implemented. Use 'Local'.");
+    if (certificateStorage == CertificateStorageSelection.S3)
+        return new S3CertificateStorage(sp.GetRequiredService<IAmazonS3>(),
+            cfg["AWS:S3:BucketName"]!, cfg["AWS:S3:Region"] ?? "us-east-1");
 
     var localPath = cfg["CertificateStorage:LocalPath"] ?? "wwwroot/certificates";
     var folder    = Path.IsPathRooted(localPath)
@@ -249,6 +254,8 @@ app.UseHangfireDashboard("/hangfire");
 // (per the per-service-queue isolation rule). Leaving it as "default" parks the job
 // in a queue no server picks up, and after 5 retries Hangfire marks the recurring job
 // as poisoned and stops scheduling it.
+// El tipo (Repository.Jobs.ProcessRankQueueJob) lo cargan todos los servidores: el planificador de recurrentes corre en
+// cada servicio, y con el tipo en el ensamblado de RankEngine fallaba con JobLoadException en los demas.
 RecurringJob.AddOrUpdate<ProcessRankQueueJob>(
     "process-rank-queue",
     "rank",

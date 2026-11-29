@@ -107,7 +107,7 @@ public sealed class RankQualificationService : IRankQualificationService
             var ordersByMember = activeOrders.ToLookup(o => o.MemberId, o => o.OrderId, StringComparer.Ordinal);
 
             var duals = (await _db.DualTeamTree.AsNoTracking()
-                    .Where(d => chunk.Contains(d.MemberId))
+                    .Where(d => chunk.Contains(d.MemberId) && !d.IsDeleted)
                     .Select(d => new { d.MemberId, d.LeftLegPoints, d.RightLegPoints })
                     .ToListAsync(ct))
                 .GroupBy(d => d.MemberId, StringComparer.Ordinal)
@@ -116,7 +116,7 @@ public sealed class RankQualificationService : IRankQualificationService
             // Ramas del Enrollment Team: cada hijo directo en GenealogyTree con sus EnrollmentPoints (0 sin
             // estadistica), como EnrollmentTeamPointsService.GetEnrollmentBranchPointsAsync.
             var children = await _db.GenealogyTree.AsNoTracking()
-                .Where(g => g.ParentMemberId != null && chunk.Contains(g.ParentMemberId))
+                .Where(g => g.ParentMemberId != null && chunk.Contains(g.ParentMemberId) && !g.IsDeleted)
                 .Select(g => new { Parent = g.ParentMemberId!, g.MemberId })
                 .ToListAsync(ct);
             var statIds = chunk.Concat(children.Select(c => c.MemberId)).Distinct(StringComparer.Ordinal).ToList();
@@ -228,7 +228,7 @@ public sealed class RankQualificationService : IRankQualificationService
         activeOrders.Clear();
 
         var duals = new Dictionary<string, (int Left, int Right)>(StringComparer.Ordinal);
-        await foreach (var d in _db.DualTeamTree.AsNoTracking()
+        await foreach (var d in _db.DualTeamTree.AsNoTracking().Where(d => !d.IsDeleted)
                 .Select(d => new { d.MemberId, d.LeftLegPoints, d.RightLegPoints })
                 .AsAsyncEnumerable().WithCancellation(ct))
             if (wanted.Contains(d.MemberId)) duals.TryAdd(d.MemberId, ((int)d.LeftLegPoints, (int)d.RightLegPoints));
@@ -242,7 +242,7 @@ public sealed class RankQualificationService : IRankQualificationService
 
         var branches = new Dictionary<string, List<EnrollmentBranchPoints>>(StringComparer.Ordinal);
         await foreach (var g in _db.GenealogyTree.AsNoTracking()
-                .Where(g => g.ParentMemberId != null)
+                .Where(g => g.ParentMemberId != null && !g.IsDeleted)
                 .Select(g => new { Parent = g.ParentMemberId!, g.MemberId })
                 .AsAsyncEnumerable().WithCancellation(ct))
         {
@@ -289,7 +289,7 @@ public sealed class RankQualificationService : IRankQualificationService
         var gate = await EvaluateGateAsync(memberId, ct);
 
         var dual = await _db.DualTeamTree.AsNoTracking()
-            .FirstOrDefaultAsync(d => d.MemberId == memberId, ct);
+            .FirstOrDefaultAsync(d => d.MemberId == memberId && !d.IsDeleted, ct);
         var leftLeg  = (int)(dual?.LeftLegPoints  ?? 0);
         var rightLeg = (int)(dual?.RightLegPoints ?? 0);
 

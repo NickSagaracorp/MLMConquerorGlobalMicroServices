@@ -14,7 +14,7 @@ namespace MLMConquerorGlobalEdition.CommissionEngine.Jobs;
 /// a las 00:30 "hoy" ya es el dia nuevo, y calcularlo pagaria un dia que apenas empieza.
 /// </summary>
 [Queue("commissions")]
-public class DailyResidualJob
+public class DailyResidualJob : MLMConquerorGlobalEdition.Repository.Jobs.IDailyResidualJob
 {
     private readonly IMediator _mediator;
     private readonly ILogger<DailyResidualJob> _logger;

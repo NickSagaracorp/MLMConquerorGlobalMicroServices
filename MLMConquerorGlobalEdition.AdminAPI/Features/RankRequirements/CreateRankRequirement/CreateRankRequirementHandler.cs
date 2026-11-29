@@ -13,9 +13,11 @@ public class CreateRankRequirementHandler
     private readonly AppDbContext _db;
     private readonly ICurrentUserService _currentUser;
     private readonly IDateTimeProvider _dateTime;
+    private readonly ICacheService _cache;
 
-    public CreateRankRequirementHandler(AppDbContext db, ICurrentUserService cu, IDateTimeProvider dt)
+    public CreateRankRequirementHandler(AppDbContext db, ICurrentUserService cu, IDateTimeProvider dt, ICacheService cache)
     {
+        _cache = cache;
         _db = db;
         _currentUser = cu;
         _dateTime = dt;
@@ -62,6 +64,8 @@ public class CreateRankRequirementHandler
 
         await _db.RankRequirements.AddAsync(entity, cancellationToken);
         await _db.SaveChangesAsync(cancellationToken);
+        // Las definiciones con requisitos se cachean 24 h (GET api/v1/ranks/definitions): se invalidan al guardar.
+        await _cache.RemoveAsync(CacheKeys.RankDefinitions, cancellationToken);
 
         return Result<int>.Success(entity.Id);
     }

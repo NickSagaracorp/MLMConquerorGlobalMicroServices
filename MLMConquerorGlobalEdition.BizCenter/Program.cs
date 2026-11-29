@@ -166,6 +166,8 @@ builder.Services.AddSingleton<Amazon.S3.IAmazonS3>(_ =>
     return new Amazon.S3.AmazonS3Client(accessKey, secretKey, Amazon.RegionEndpoint.GetBySystemName(region));
 });
 builder.Services.AddScoped<IS3FileService, S3FileService>();
+// Certificados de rango: RankEngine los guarda en S3 (o en su disco en desarrollo); se leen y se sirven desde aqui.
+builder.Services.AddScoped<ICertificatePdfReader, CertificatePdfReader>();
 
 builder.Services.AddDataProtection();
 builder.Services.AddScoped<MLMConquerorGlobalEdition.SharedKernel.Interfaces.IEncryptionService, EncryptionService>();

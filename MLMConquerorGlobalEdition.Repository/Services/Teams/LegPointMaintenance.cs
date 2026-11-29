@@ -3,10 +3,12 @@ using Microsoft.Data.SqlClient;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Storage;
 using Microsoft.Extensions.Logging;
+using MLMConquerorGlobalEdition.Domain.Entities.Rank;
 using MLMConquerorGlobalEdition.Domain.Entities.Tree;
 using MLMConquerorGlobalEdition.Domain.Enums;
 using MLMConquerorGlobalEdition.Repository.Context;
 using MLMConquerorGlobalEdition.Repository.Queries;
+using MLMConquerorGlobalEdition.Repository.Services.Ranks;
 using MLMConquerorGlobalEdition.SharedKernel;
 
 namespace MLMConquerorGlobalEdition.Repository.Services.Teams;
@@ -144,6 +146,7 @@ WHERE d.MemberId = {subtreeRootId} AND d.IsDeleted = 0 AND d.ParentMemberId IS N
         // El tiempo de EF por comando es 30 s; una tanda espera el candado (hasta lockTimeoutMs) y despues
         // calcula. Con 30 s, un comando agotado se deshacia y la misma tanda se repetia sin fin.
         var antes = db.Database.GetCommandTimeout();
+        var cruces = new HashSet<string>(StringComparer.Ordinal);
         db.Database.SetCommandTimeout(lockTimeoutMs / 1000 + options.BatchCommandSeconds);
         try
         {
@@ -195,6 +198,7 @@ WHERE d.MemberId = {subtreeRootId} AND d.IsDeleted = 0 AND d.ParentMemberId IS N
                     throw;
                 }
                 total += r.Claimed;
+                cruces.UnionWith(r.Crossings);
                 sinNodo += r.WithoutNode;
                 // Tras una tanda partida que sale bien, la siguiente vuelve a la ventana entera.
                 ventana = completa;
@@ -209,10 +213,45 @@ WHERE d.MemberId = {subtreeRootId} AND d.IsDeleted = 0 AND d.ParentMemberId IS N
         finally
         {
             db.Database.SetCommandTimeout(antes);
+            // Lo de las tandas ya confirmadas se encola aunque una tanda posterior falle.
+            await EncolarCrucesAsync(db, cruces, logger, ct);
         }
     }
 
-    private sealed record BatchResult(int Claimed, int WindowRows, long LastId, int WithoutNode, long PathRows);
+    /// <summary>
+    /// Encola la evaluacion de rango (RankEvaluationTrigger.LegPoints) de quien cruzo el umbral de Dual Team de algun
+    /// rango en las tandas aplicadas, sin duplicar una entrada pendiente, en un comando aparte de las tandas. Si falla se
+    /// registra y no se propaga: las piernas ya estan aplicadas y el barrido de las 03:30 evalua a todos.
+    /// </summary>
+    private static async Task EncolarCrucesAsync(AppDbContext db, HashSet<string> cruces, ILogger? logger, CancellationToken ct)
+    {
+        if (cruces.Count == 0) return;
+        try
+        {
+            var ahora = HoraNuevaYork.Ahora;
+            foreach (var trozo in cruces.Chunk(2_000))
+            {
+                var ids = System.Text.Json.JsonSerializer.Serialize(trozo);
+                await db.Database.ExecuteSqlInterpolatedAsync($@"
+INSERT INTO RankEvaluationQueue (TriggerMemberId, EvaluateMemberId, TriggerEvent, TriggerDate, IsProcessed, ProcessedAt,
+                                 ProcessedBy, ErrorMessage, RetryCount, CreationDate, CreatedBy)
+SELECT j.Id, j.Id, {(int)RankEvaluationTrigger.LegPoints}, {ahora}, 0, NULL, NULL, NULL, 0, {ahora}, N'leg-drain'
+FROM OPENJSON({ids}) WITH (Id nvarchar(450) '$') j
+WHERE NOT EXISTS (SELECT 1 FROM RankEvaluationQueue p WHERE p.IsProcessed = 0 AND p.EvaluateMemberId = j.Id);", ct);
+            }
+            logger?.LogInformation("Cola de piernas: {Count} miembros cruzaron un umbral de Dual Team; se encola su evaluacion de rango.", cruces.Count);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            logger?.LogWarning(ex, "Cola de piernas: no se pudo encolar la evaluacion de rango de {Count} miembros que cruzaron un umbral; la evalua el barrido nocturno.", cruces.Count);
+        }
+    }
+
+    private sealed record BatchResult(int Claimed, int WindowRows, long LastId, int WithoutNode, long PathRows)
+    {
+        /// <summary>Quien cruzo en la tanda el umbral de Dual Team de algun rango (paso 7 del SQL).</summary>
+        public List<string> Crossings { get; init; } = new();
+    }
 
     /// <summary>Una tanda en su transaccion, reintentada si es victima de un interbloqueo.</summary>
     private static async Task<BatchResult> ApplyBatchAsync(AppDbContext db, long hasta, long ultimo, int ventana,
@@ -243,6 +282,9 @@ WHERE d.MemberId = {subtreeRootId} AND d.IsDeleted = 0 AND d.ParentMemberId IS N
                 {
                     if (!await lector.ReadAsync(ct)) throw new InvalidOperationException("La tanda de la cola de piernas no devolvio su resumen.");
                     r = new BatchResult(lector.GetInt32(0), lector.GetInt32(1), lector.GetInt64(2), lector.GetInt32(3), lector.GetInt64(4));
+                    if (await lector.NextResultAsync(ct))
+                        while (await lector.ReadAsync(ct))
+                            r.Crossings.Add(lector.GetString(0));
                 }
                 if (tx is not null) await tx.CommitAsync(ct);
                 return r;
@@ -512,8 +554,47 @@ BEGIN
     SET @desde += @trozo;
 END
 
+-- 7. Rango: quien cruzo en esta tanda el umbral de Dual Team de algun rango activo (pierna hasta su tope, suma hasta el
+--    umbral: RankCaps.CrossesDualTeamThreshold). Solo los cruces: con la linea de 8.000 niveles, encolar a cada
+--    ascendiente tocado serian miles por minuto. El tope redondea al par en los .5, como Math.Round. Se devuelven como
+--    segundo resultado y se encolan DESPUES de confirmar la tanda (EncolarCrucesAsync): la tanda no toca la cola de rango
+--    y no suma candados que compartir con el trabajo de estadisticas.
+DROP TABLE IF EXISTS #cruce;
+CREATE TABLE #cruce (MemberId nvarchar(450) COLLATE DATABASE_DEFAULT NOT NULL);
+IF EXISTS (SELECT 1 FROM #x WHERE LP > 0 OR RP > 0)
+BEGIN
+    DROP TABLE IF EXISTS #req;
+    SELECT q.TeamPoints,
+           CASE WHEN q.MaxTeamPointsPerBranch <= 0 THEN 0
+                WHEN q.MaxTeamPointsPerBranch * q.TeamPoints - FLOOR(q.MaxTeamPointsPerBranch * q.TeamPoints) = 0.5
+                    THEN CAST(FLOOR(q.MaxTeamPointsPerBranch * q.TeamPoints) AS int)
+                         + CAST(FLOOR(q.MaxTeamPointsPerBranch * q.TeamPoints) AS int) % 2
+                ELSE CAST(ROUND(q.MaxTeamPointsPerBranch * q.TeamPoints, 0) AS int) END AS Tope
+    INTO #req
+    FROM RankDefinitions rd
+    CROSS APPLY (SELECT TOP 1 r.TeamPoints, r.MaxTeamPointsPerBranch FROM RankRequirements r
+                 WHERE r.RankDefinitionId = rd.Id ORDER BY r.LevelNo) q
+    WHERE rd.Status = 1 AND rd.SortOrder > 0 AND q.TeamPoints > 0;
+
+    INSERT INTO #cruce (MemberId)
+    SELECT DISTINCT x.MemberId
+    FROM #x x
+    JOIN DualTeamTree d ON d.Id = x.NodeId
+    CROSS APPLY (SELECT CAST(d.LeftLegPoints AS int) AS NL, CAST(d.RightLegPoints AS int) AS NR,
+                        CAST(d.LeftLegPoints - x.LP AS int) AS OL, CAST(d.RightLegPoints - x.RP AS int) AS OrR) v
+    WHERE (x.LP > 0 OR x.RP > 0)
+      AND EXISTS (SELECT 1 FROM #req q
+                  WHERE (CASE WHEN q.Tope > 0 AND v.NL > q.Tope THEN q.Tope ELSE v.NL END
+                         + CASE WHEN q.Tope > 0 AND v.NR > q.Tope THEN q.Tope ELSE v.NR END) >= q.TeamPoints
+                    AND (CASE WHEN q.Tope > 0 AND v.OL > q.Tope THEN q.Tope ELSE v.OL END
+                         + CASE WHEN q.Tope > 0 AND v.OrR > q.Tope THEN q.Tope ELSE v.OrR END) < q.TeamPoints);
+    DROP TABLE IF EXISTS #req;
+END
+
 SELECT @reclamados AS Reclamados, @enVentana AS Ventana, @nuevoUltimo AS Ultimo, @sinNodo AS SinNodo,
        ISNULL(@filas, 0) AS Filas;
+SELECT MemberId FROM #cruce;
+DROP TABLE IF EXISTS #cruce;
 DROP TABLE IF EXISTS #x; DROP TABLE IF EXISTS #c; DROP TABLE IF EXISTS #seg; DROP TABLE IF EXISTS #par; DROP TABLE IF EXISTS #t;
 DROP TABLE IF EXISTS #lote; DROP TABLE IF EXISTS #s; DROP TABLE IF EXISTS #o; DROP TABLE IF EXISTS #cand; DROP TABLE IF EXISTS #arr;
 DROP TABLE IF EXISTS #ventana;";
@@ -526,6 +607,7 @@ DROP TABLE IF EXISTS #ventana;";
     private static async Task<int> DrainInMemoryAsync(AppDbContext db, CancellationToken ct)
     {
         var pendientes = await db.DualLegDeltas.OrderBy(d => d.Id).ToListAsync(ct);
+        var antes = await PiernasInMemoryAsync(db, ct);
         var aplicados = 0;
         foreach (var q in pendientes)
         {
@@ -550,6 +632,7 @@ DROP TABLE IF EXISTS #ventana;";
             aplicados++;
         }
         await db.SaveChangesAsync(ct);
+        await EncolarCrucesInMemoryAsync(db, antes, ct);
         return aplicados;
     }
 
@@ -561,6 +644,7 @@ DROP TABLE IF EXISTS #ventana;";
     {
         var node = await db.DualTeamTree.FirstOrDefaultAsync(d => d.MemberId == rootId, ct);
         if (node is null) return;
+        var antes = await PiernasInMemoryAsync(db, ct);
         var personal = (await db.MemberStatistics.Where(s => s.MemberId == rootId).OrderBy(s => s.Id)
             .Select(s => (decimal?)s.PersonalPoints).FirstOrDefaultAsync(ct) ?? 0m)
             - await db.DualLegDeltas.Where(q => q.StartMemberId == rootId && q.OwnChange).SumAsync(q => q.Points, ct);
@@ -569,6 +653,45 @@ DROP TABLE IF EXISTS #ventana;";
         var cal = sign * (leaf ? 0 : node.SelfQualified + node.LeftLegQualified + node.RightLegQualified);
         await AddUpInMemoryAsync(db, node, pts, cnt, cal, ct);
         await db.SaveChangesAsync(ct);
+        await EncolarCrucesInMemoryAsync(db, antes, ct);
+    }
+
+    private static async Task<Dictionary<string, (int Left, int Right)>> PiernasInMemoryAsync(AppDbContext db, CancellationToken ct) =>
+        (await db.DualTeamTree.AsNoTracking().Where(d => !d.IsDeleted)
+            .Select(d => new { d.MemberId, d.LeftLegPoints, d.RightLegPoints }).ToListAsync(ct))
+        .GroupBy(d => d.MemberId)
+        .ToDictionary(g => g.Key, g => ((int)g.First().LeftLegPoints, (int)g.First().RightLegPoints));
+
+    /// <summary>
+    /// El paso 7 del SQL en InMemory: quien cruzo el umbral de Dual Team de algun rango activo con lo aplicado se encola
+    /// para evaluar su rango (RankEvaluationTrigger.LegPoints), sin duplicar una entrada pendiente.
+    /// </summary>
+    private static async Task EncolarCrucesInMemoryAsync(AppDbContext db, Dictionary<string, (int Left, int Right)> antes,
+        CancellationToken ct)
+    {
+        var requisitos = (await db.RankDefinitions.AsNoTracking()
+                .Where(r => r.Status == RankDefinitionStatus.Active && r.SortOrder > 0)
+                .Select(r => r.Requirements.OrderBy(q => q.LevelNo).FirstOrDefault())
+                .ToListAsync(ct))
+            .Where(q => q is not null && q.TeamPoints > 0).Select(q => q!).ToList();
+        if (requisitos.Count == 0) return;
+
+        var ahora = HoraNuevaYork.Ahora;
+        var encolados = 0;
+        foreach (var (memberId, nuevas) in await PiernasInMemoryAsync(db, ct))
+        {
+            var viejas = antes.GetValueOrDefault(memberId);
+            if (nuevas.Left <= viejas.Left && nuevas.Right <= viejas.Right) continue;
+            if (!RankCaps.CrossesDualTeamThreshold(requisitos, viejas.Left, viejas.Right, nuevas.Left, nuevas.Right)) continue;
+            if (await db.RankEvaluationQueue.AnyAsync(q => !q.IsProcessed && q.EvaluateMemberId == memberId, ct)) continue;
+            db.RankEvaluationQueue.Add(new RankEvaluationQueue
+            {
+                TriggerMemberId = memberId, EvaluateMemberId = memberId, TriggerEvent = RankEvaluationTrigger.LegPoints,
+                TriggerDate = ahora, CreatedBy = "leg-drain", CreationDate = ahora
+            });
+            encolados++;
+        }
+        if (encolados > 0) await db.SaveChangesAsync(ct);
     }
 
     private static void AddToLeg(DualTeamEntity n, TreeSide side, decimal pts, int cnt, int cal)

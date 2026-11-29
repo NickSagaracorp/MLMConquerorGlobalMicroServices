@@ -12,6 +12,8 @@ public class CommissionPeriodRun : AuditChangesLongKey
     public const string Boost = "Boost";
     public const string Car   = "Car";
     public const string Presidential = "Presidential";
+    /// <summary>Un dia evaluado del Rank Achievement Bonus (PeriodStart = el dia). Sirve para saber que dias no corrio.</summary>
+    public const string RankAchievement = "RankAchievement";
 
     /// <summary>Que bono: <see cref="Boost"/>, <see cref="Car"/> o <see cref="Presidential"/>.</summary>
     public string Bonus { get; set; } = string.Empty;

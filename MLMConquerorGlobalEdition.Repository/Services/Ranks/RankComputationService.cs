@@ -23,7 +23,7 @@ public class RankComputationService : IRankComputationService
 
         var lifetimeHistory = await _db.MemberRankHistories.AsNoTracking()
             .Include(r => r.RankDefinition)
-            .Where(r => r.MemberId == memberId)
+            .Where(r => r.MemberId == memberId && !r.IsDeleted)   // como EvaluateRankHandler
             .OrderByDescending(r => r.RankDefinition!.SortOrder)
             .Select(r => new { r.RankDefinitionId, r.RankDefinition!.Name })
             .FirstOrDefaultAsync(ct);

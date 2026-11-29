@@ -16,13 +16,13 @@ namespace MLMConquerorGlobalEdition.BizCenter.Controllers;
 [Authorize]
 public class RanksController : ControllerBase
 {
-    private readonly IMediator          _mediator;
-    private readonly IHttpClientFactory _httpClientFactory;
+    private readonly IMediator             _mediator;
+    private readonly ICertificatePdfReader _certificates;
 
-    public RanksController(IMediator mediator, IHttpClientFactory httpClientFactory)
+    public RanksController(IMediator mediator, ICertificatePdfReader certificates)
     {
-        _mediator          = mediator;
-        _httpClientFactory = httpClientFactory;
+        _mediator     = mediator;
+        _certificates = certificates;
     }
 
     /// <summary>GET /api/v1/bizcenter/ranks/dashboard — current rank and progression stats</summary>
@@ -77,16 +77,13 @@ public class RanksController : ControllerBase
         }
 
         // Fetch the PDF from storage and proxy it through this API.
-        // The S3 URL is never exposed to the caller.
-        var client = _httpClientFactory.CreateClient("certificates");
-        var pdfResponse = await client.GetAsync(result.Value!, ct);
+        // The S3 URL is never exposed to the caller; an S3 object is read with this service's credentials.
+        var pdfBytes = await _certificates.ReadAsync(result.Value!, ct);
 
-        if (!pdfResponse.IsSuccessStatusCode)
+        if (pdfBytes is null)
             return StatusCode(502, ApiResponse<string>.Fail(
                 "CERTIFICATE_FETCH_FAILED",
                 "The certificate file could not be retrieved. Please try again later."));
-
-        var pdfBytes = await pdfResponse.Content.ReadAsByteArrayAsync(ct);
 
         return File(
             pdfBytes,

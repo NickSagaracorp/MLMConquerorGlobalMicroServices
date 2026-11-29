@@ -43,16 +43,25 @@ public static class MemberRankQueries
                    MAX(d.SortOrder) OVER (PARTITION BY h.MemberId) AS Maximo
             FROM MemberRankHistories AS h
             INNER JOIN RankDefinitions AS d ON d.Id = h.RankDefinitionId
+            WHERE h.IsDeleted = 0
         ) AS x
         WHERE x.SortOrder = x.Maximo
         GROUP BY x.MemberId, x.SortOrder
         """;
 
+    /// <summary>
+    /// Las filas vivas del historial (sin las borradas logicamente), igual que EvaluateRankHandler. Todas las consultas de
+    /// rango de aqui parten de ellas, para que pantallas, reportes y evaluacion vean el mismo historial.
+    /// </summary>
+    public static IQueryable<MemberRankHistory> LiveRankHistories(this AppDbContext db) =>
+        db.MemberRankHistories.Where(h => !h.IsDeleted);
+
     /// <summary>Las filas que son el rango vigente de su miembro: una por miembro con historial.</summary>
     public static IQueryable<MemberRankHistory> CurrentRankRows(this AppDbContext db) =>
-        db.MemberRankHistories.AsNoTracking()
+        db.LiveRankHistories().AsNoTracking()
             .Where(r => !db.MemberRankHistories.Any(o =>
-                o.MemberId == r.MemberId
+                !o.IsDeleted
+                && o.MemberId == r.MemberId
                 && (o.AchievedAt > r.AchievedAt
                     || (o.AchievedAt == r.AchievedAt && string.Compare(o.Id, r.Id) < 0))));
 
@@ -73,9 +82,9 @@ public static class MemberRankQueries
     /// </remarks>
     public static IQueryable<MemberRankEntry> CurrentRanks(this AppDbContext db, List<string> ids) =>
         from mid in db.MemberRankHistories.AsNoTracking()
-            .Where(r => EF.Parameter(ids).Contains(r.MemberId)).Select(r => r.MemberId).Distinct()
+            .Where(r => !r.IsDeleted && EF.Parameter(ids).Contains(r.MemberId)).Select(r => r.MemberId).Distinct()
         let top = db.MemberRankHistories
-            .Where(m => m.MemberId == mid)
+            .Where(m => m.MemberId == mid && !m.IsDeleted)
             .OrderByDescending(m => m.AchievedAt).ThenBy(m => m.Id)
             .Select(m => new { m.RankDefinitionId, m.AchievedAt })
             .First()
@@ -105,11 +114,11 @@ public static class MemberRankQueries
     /// <summary>La consulta de <see cref="GetLifetimeRanksAsync"/> (sin quitar duplicados; expuesta para comprobar su plan).</summary>
     public static IQueryable<MemberRankEntry> LifetimeRanks(this AppDbContext db, List<string> ids) =>
         from r in db.MemberRankHistories.AsNoTracking()
-        where EF.Parameter(ids).Contains(r.MemberId)
+        where !r.IsDeleted && EF.Parameter(ids).Contains(r.MemberId)
         join d in db.RankDefinitions.AsNoTracking() on r.RankDefinitionId equals d.Id
         where !(from o in db.MemberRankHistories
                 join od in db.RankDefinitions on o.RankDefinitionId equals od.Id
-                where o.MemberId == r.MemberId
+                where o.MemberId == r.MemberId && !o.IsDeleted
                    && (od.SortOrder > d.SortOrder || (od.SortOrder == d.SortOrder && string.Compare(o.Id, r.Id) < 0))
                 select o.Id).Any()
         select new MemberRankEntry(r.MemberId, r.RankDefinitionId, d.Name, d.SortOrder, r.AchievedAt);
@@ -141,7 +150,7 @@ public static class MemberRankQueries
         if (db.Database.IsRelational())
             return db.Database.SqlQueryRaw<MemberRankSince>(SqlDeRangoDePorVida);
 
-        var rows = from r in db.MemberRankHistories.AsNoTracking()
+        var rows = from r in db.LiveRankHistories().AsNoTracking()
                    join d in db.RankDefinitions.AsNoTracking() on r.RankDefinitionId equals d.Id
                    select new { r.MemberId, r.RankDefinitionId, d.SortOrder, r.AchievedAt };
 

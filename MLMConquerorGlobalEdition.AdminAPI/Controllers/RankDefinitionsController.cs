@@ -1,7 +1,10 @@
+using MediatR;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
+using MLMConquerorGlobalEdition.AdminAPI.DTOs.RankRequirements;
 using MLMConquerorGlobalEdition.AdminAPI.DTOs.Ranks;
+using MLMConquerorGlobalEdition.AdminAPI.Features.RankRequirements.GetRankDashboard;
 using MLMConquerorGlobalEdition.AdminAPI.Mappings;
 using MLMConquerorGlobalEdition.Domain.Entities.Rank;
 using MLMConquerorGlobalEdition.Repository.Context;
@@ -18,11 +21,13 @@ public class RankDefinitionsController : ControllerBase
 {
     private readonly AppDbContext _db;
     private readonly ICacheService _cache;
+    private readonly IMediator _mediator;
 
-    public RankDefinitionsController(AppDbContext db, ICacheService cache)
+    public RankDefinitionsController(AppDbContext db, ICacheService cache, IMediator mediator)
     {
         _db = db;
         _cache = cache;
+        _mediator = mediator;
     }
 
     [HttpGet]
@@ -83,46 +88,17 @@ public class RankDefinitionsController : ControllerBase
         return Ok(ApiResponse<object>.Ok(new { }, "Rank definition deactivated."));
     }
 
+    /// <summary>
+    /// Panel global de rangos (/admin/config/ranks/dashboard). La UNICA accion con esta ruta: la copia que habia en
+    /// RankRequirementsController la hacia ambigua. Los conteos van en SQL (GetRankDashboardHandler).
+    /// </summary>
     [HttpGet("dashboard")]
     public async Task<IActionResult> GetDashboard(CancellationToken ct = default)
     {
-        var ranks = await _db.RankDefinitions.AsNoTracking()
-            .Where(r => r.Status == RankDefinitionStatus.Active)
-            .OrderBy(r => r.SortOrder)
-            .ToListAsync(ct);
-
-        // Rango vigente de cada miembro (MemberRankQueries), solo las dos columnas que se usan
-        var latestRanks = await _db.CurrentRankRows()
-            .Select(r => new { r.MemberId, r.RankDefinitionId })
-            .ToListAsync(ct);
-
-        var totalMembers = latestRanks.Count;
-
-        var rows = ranks.Select(r =>
-        {
-            var count = latestRanks.Count(lr => lr.RankDefinitionId == r.Id);
-            var pct = totalMembers > 0 ? Math.Round((decimal)count / totalMembers * 100, 2) : 0;
-            return new { RankId = r.Id, RankName = r.Name, RankCode = (string?)null, MemberCount = count, Percentage = pct };
-        }).ToList<object>();
-
-        var highestRank = ranks
-            .OrderByDescending(r => r.SortOrder)
-            .FirstOrDefault(r => latestRanks.Any(lr => lr.RankDefinitionId == r.Id));
-
-        // Unranked: members that have no rank history at all
-        var rankedMemberIds = latestRanks.Select(r => r.MemberId).ToHashSet();
-        var totalActiveMembers = await _db.MemberProfiles.AsNoTracking().CountAsync(ct);
-        var unrankedCount = Math.Max(0, totalActiveMembers - rankedMemberIds.Count);
-
-        var stats = new
-        {
-            TotalMembers = totalMembers,
-            TotalRanks = ranks.Count,
-            HighestRankName = highestRank?.Name,
-            UnrankedCount = unrankedCount
-        };
-
-        return Ok(ApiResponse<object>.Ok(new { Stats = stats, Rows = rows }));
+        var result = await _mediator.Send(new GetRankDashboardQuery(), ct);
+        if (!result.IsSuccess)
+            return BadRequest(ApiResponse<RankDashboardDto>.Fail(result.ErrorCode!, result.Error!));
+        return Ok(ApiResponse<RankDashboardDto>.Ok(result.Value!));
     }
 
 }

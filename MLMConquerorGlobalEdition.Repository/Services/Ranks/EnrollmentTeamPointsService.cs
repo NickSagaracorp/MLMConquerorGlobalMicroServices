@@ -17,7 +17,7 @@ public sealed class EnrollmentTeamPointsService : IEnrollmentTeamPointsService
         string memberId, CancellationToken ct = default)
     {
         var childIds = await _db.GenealogyTree.AsNoTracking()
-            .Where(g => g.ParentMemberId == memberId)
+            .Where(g => g.ParentMemberId == memberId && !g.IsDeleted)   // explicito, como EvaluateRankHandler (ademas del filtro global)
             .Select(g => g.MemberId)
             .ToListAsync(ct);
 

@@ -103,7 +103,7 @@ public class SqlServerProgresoDeRangoTests
         cap.Textos.Clear();
 
         var handler = new GetRankProgressHandler(db, new Reloj(),
-            new EnrollmentTeamPointsService(db), new PersonalCustomerPointsService(db));
+            new RankQualificationService(db, new EnrollmentTeamPointsService(db), new PersonalCustomerPointsService(db)));
         var res = await handler.Handle(new GetRankProgressQuery(r), CancellationToken.None);
 
         res.IsSuccess.Should().BeTrue(res.Error);
@@ -131,8 +131,8 @@ public class SqlServerProgresoDeRangoTests
         await db.SaveChangesAsync();
         cap.Textos.Clear();
 
-        var res = await new GetRankProgressHandler(db, new Reloj(), new EnrollmentTeamPointsService(db),
-            new PersonalCustomerPointsService(db)).Handle(new GetRankProgressQuery(r), CancellationToken.None);
+        var res = await new GetRankProgressHandler(db, new Reloj(), new RankQualificationService(db, new EnrollmentTeamPointsService(db),
+            new PersonalCustomerPointsService(db))).Handle(new GetRankProgressQuery(r), CancellationToken.None);
 
         res.IsSuccess.Should().BeTrue(res.Error);
         res.Value!.CurrentMetrics.PlacementQualifiedTeamMembers.Should().Be(7);
@@ -151,7 +151,7 @@ public class SqlServerProgresoDeRangoTests
     {
         await using var db = SqlServerReportes.Db();
         var handler = new GetRankProgressHandler(db, new Reloj(),
-            new EnrollmentTeamPointsService(db), new PersonalCustomerPointsService(db));
+            new RankQualificationService(db, new EnrollmentTeamPointsService(db), new PersonalCustomerPointsService(db)));
         await handler.Handle(new GetRankProgressQuery("AMB-700829"), CancellationToken.None);   // calienta
         var t = await EscalaDb.MedianaAsync(_salida, "Progreso de rango de AMB-700829 (local)", async _ =>
         {

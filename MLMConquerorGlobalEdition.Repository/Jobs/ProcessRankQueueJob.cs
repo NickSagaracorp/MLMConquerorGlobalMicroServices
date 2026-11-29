@@ -1,48 +1,49 @@
 using Hangfire;
-using MediatR;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging;
 using MLMConquerorGlobalEdition.Repository.Context;
 using MLMConquerorGlobalEdition.Repository.Queries;
+using MLMConquerorGlobalEdition.Repository.Services.Ranks;
 using MLMConquerorGlobalEdition.Repository.Services.Teams;
-using MLMConquerorGlobalEdition.RankEngine.Features.EvaluateRank;
 using MLMConquerorGlobalEdition.SharedKernel;
 
-namespace MLMConquerorGlobalEdition.RankEngine.Jobs;
+namespace MLMConquerorGlobalEdition.Repository.Jobs;
 
 /// <summary>
-/// HangFire recurring job — every 5 minutes.
+/// Job recurrente de Hangfire, cada 5 minutos (cola "rank", solo la escucha RankEngine).
 ///
-/// Picks up unprocessed <see cref="Domain.Entities.Rank.RankEvaluationQueue"/> entries written
-/// by SignupAPI during enrollments and placements, deduplicates by target member, evaluates rank
-/// for each unique upline, and marks entries as processed.
+/// Toma las entradas pendientes de <see cref="Domain.Entities.Rank.RankEvaluationQueue"/> (altas, colocaciones, cambios de
+/// membresia, deltas de estadisticas y piernas que cruzan un umbral), evalua una vez a cada miembro y marca sus entradas.
+/// Una entrada que falla <see cref="MaxRetries"/> veces queda para la fase 1 del barrido nocturno
+/// (<see cref="RankEvaluationSweepJob"/>), que tambien marca como expiradas las agotadas de mas de 48 h.
 ///
-/// Entries that fail 3 times are left for the nightly <see cref="RankEvaluationSweepJob"/>.
+/// Vive en Repository A PROPOSITO, como <see cref="ApplyMemberStatisticDeltasJob"/>: el planificador de trabajos
+/// recurrentes de Hangfire corre en el servidor de CADA servicio y debe cargar el tipo del trabajo para programarlo. En el
+/// ensamblado de RankEngine, los demas servicios no podian resolverlo (JobLoadException), y a los 5 intentos el trabajo
+/// quedaba envenenado (NextExecution vacio) y la cola de rango dejaba de avanzar. Se ejecuta solo en RankEngine porque se
+/// encola en "rank" y es el unico servidor que escucha esa cola; la evaluacion llega por <see cref="IEvaluadorDeRango"/>.
 /// </summary>
 [Queue("rank")]
 public class ProcessRankQueueJob
 {
-    private const int MaxRetries   = 3;
-    private const int BatchSize    = 200;
-    private const string JobSource = "ProcessRankQueueJob";
+    public const int MaxRetries   = 3;
+    public const int BatchSize    = 200;
+    public const string JobSource = "ProcessRankQueueJob";
 
-    private readonly IMediator                      _mediator;
-    private readonly AppDbContext                   _db;
-    private readonly ILogger<ProcessRankQueueJob>   _logger;
+    private readonly IEvaluadorDeRango             _evaluador;
+    private readonly AppDbContext                  _db;
+    private readonly ILogger<ProcessRankQueueJob>  _logger;
 
-    public ProcessRankQueueJob(
-        IMediator mediator,
-        AppDbContext db,
-        ILogger<ProcessRankQueueJob> logger)
+    public ProcessRankQueueJob(IEvaluadorDeRango evaluador, AppDbContext db, ILogger<ProcessRankQueueJob> logger)
     {
-        _mediator = mediator;
-        _db       = db;
-        _logger   = logger;
+        _evaluador = evaluador;
+        _db        = db;
+        _logger    = logger;
     }
 
     public async Task ExecuteAsync(CancellationToken ct = default)
     {
-        // Load the next batch: pending, retriable, oldest first
+        // La tanda siguiente: pendientes que aun se pueden reintentar, de la mas vieja a la mas nueva.
         var entries = await _db.RankEvaluationQueue
             .Where(e => !e.IsProcessed && e.RetryCount < MaxRetries)
             .OrderBy(e => e.TriggerDate)
@@ -70,27 +71,19 @@ public class ProcessRankQueueJob
             _logger.LogWarning(ex, "{Job}: piernas sin vaciar, el vaciado agoto su tiempo; se evalua con lo aplicado.", JobSource);
         }
 
-        _logger.LogInformation(
-            "{Job}: processing {Count} queue entries.", JobSource, entries.Count);
-
-        // Deduplicate — evaluate each target member only once per run
-        var targets = entries
-            .Select(e => e.EvaluateMemberId)
-            .Distinct()
-            .ToList();
+        _logger.LogInformation("{Job}: processing {Count} queue entries.", JobSource, entries.Count);
 
         var promoted = 0;
         var unchanged = 0;
         var failed = 0;
 
-        foreach (var memberId in targets)
+        // Cada miembro se evalua una sola vez por pasada.
+        foreach (var memberEntries in entries.GroupBy(e => e.EvaluateMemberId))
         {
-            var memberEntries = entries
-                .Where(e => e.EvaluateMemberId == memberId)
-                .ToList();
+            var memberId = memberEntries.Key;
             try
             {
-                var result = await _mediator.Send(new EvaluateRankCommand(memberId), ct);
+                var subio = await _evaluador.EvaluarAsync(memberId, ct);
 
                 var now = HoraNuevaYork.Ahora;
                 foreach (var entry in memberEntries)
@@ -101,17 +94,13 @@ public class ProcessRankQueueJob
                     entry.ErrorMessage = null;
                 }
 
-                if (result.IsSuccess && result.Value?.RankAchieved == true)
-                    promoted++;
-                else
-                    unchanged++;
+                if (subio) promoted++;
+                else unchanged++;
             }
-            catch (Exception ex)
+            catch (Exception ex) when (ex is not OperationCanceledException)
             {
                 failed++;
-                var errorMsg = ex.Message.Length > 900
-                    ? ex.Message[..900]
-                    : ex.Message;
+                var errorMsg = ex.Message.Length > 900 ? ex.Message[..900] : ex.Message;
 
                 foreach (var entry in memberEntries)
                 {
