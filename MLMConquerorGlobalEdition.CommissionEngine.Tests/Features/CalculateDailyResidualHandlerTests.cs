@@ -259,6 +259,50 @@ public class CalculateDailyResidualHandlerTests
     }
 
     [Fact]
+    public async Task La_foto_guarda_sponsor_upline_pierna_estadisticas_y_lo_que_cada_uno_aporta_al_rango_que_persigue_su_upline()
+    {
+        // A califica Gold (ramas 100 y 40, tope 36 por rama = 72) y persigue Titanium: tope 175 por pierna del Dual
+        // Team y 88 por rama del Enrollment Team. B va en la pierna izquierda de A y C en la derecha.
+        await using var db = await EscenarioAsync(ramaB: 100, ramaC: 40, izquierda: 200, derecha: 25);
+        db.DualTeamTree.AddRange(
+            new DualTeamEntity { MemberId = "B", ParentMemberId = "A", Side = TreeSide.Left, CreatedBy = "t" },
+            new DualTeamEntity { MemberId = "C", ParentMemberId = "A", Side = TreeSide.Right, CreatedBy = "t" });
+        await db.SaveChangesAsync();
+        // Colocar nodos pasa por los interceptores de estadisticas; se fijan despues, como los dejaria el job.
+        var estA = db.MemberStatistics.Single(s => s.MemberId == "A");
+        estA.DualTeamSize = 2; estA.EnrollmentTeamSize = 2; estA.QualifiedSponsoredMembers = 2;
+        estA.DualteamGrowth = 1; estA.CurrentMonthIncomeGrowth = 12.5m;
+        await db.SaveChangesAsync();
+
+        await CalcularAsync(db);
+
+        var foto = db.DailyPointsSnapshots.ToDictionary(s => s.MemberId);
+        var a = foto["A"];
+        a.QualifiedRankId.Should().Be(2);
+        a.PursuedRankId.Should().Be(4);
+        (a.EnrollmentSponsorId, a.DualUplineId, a.DualSide).Should().Be(((string?)null, (string?)null, (TreeSide?)null));
+        (a.DualTeamPointsToUpline, a.EnrollmentPointsToUpline).Should().Be((0, 0), "A no tiene upline");
+        // Las estadisticas tal como quedaron al corte (el residual vacia antes la cola de piernas).
+        var corte = db.MemberStatistics.Single(s => s.MemberId == "A");
+        (a.DualTeamSize, a.DualTeamPoints).Should().Be((corte.DualTeamSize, corte.DualTeamPoints));
+        (a.EnrollmentTeamSize, a.QualifiedSponsoredMembers, a.DualTeamGrowth).Should().Be((2, 2, 1));
+        a.CurrentMonthIncomeGrowth.Should().Be(12.5m);
+
+        var b = foto["B"];
+        (b.EnrollmentSponsorId, b.DualUplineId, b.DualSide).Should().Be(("A", "A", TreeSide.Left));
+        a.LeftLegPoints.Should().BeGreaterThan(175);
+        b.DualTeamPointsToUpline.Should().Be(175, "la pierna izquierda de A hasta el tope de Titanium");
+        b.EnrollmentPointsToUpline.Should().Be(88, "su rama (100) hasta el tope por rama de Titanium");
+        b.PursuedRankId.Should().Be(1, "no califica ninguno: persigue el mas bajo");
+
+        var c = foto["C"];
+        (c.DualUplineId, c.DualSide).Should().Be(("A", TreeSide.Right));
+        a.RightLegPoints.Should().BeLessThan(175);
+        c.DualTeamPointsToUpline.Should().Be(a.RightLegPoints, "la pierna derecha de A al corte, bajo el tope");
+        c.EnrollmentPointsToUpline.Should().Be(40);
+    }
+
+    [Fact]
     public async Task La_foto_de_un_dia_se_reemplaza_y_la_de_hace_mas_de_45_dias_sale()
     {
         await using var db = InMemoryDbHelper.Create();

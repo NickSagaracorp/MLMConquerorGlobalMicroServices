@@ -18,5 +18,11 @@ public class DailyPointsSnapshotConfiguration : IEntityTypeConfiguration<DailyPo
         builder.Property(x => x.SnapshotDate).HasColumnType("date");
         builder.Property(x => x.MemberId).IsRequired().HasMaxLength(20);
         builder.Property(x => x.ResidualAmount).HasPrecision(19, 4);
+        builder.Property(x => x.EnrollmentSponsorId).HasMaxLength(20);
+        builder.Property(x => x.DualUplineId).HasMaxLength(20);
+        builder.Property(x => x.DualSide).HasConversion<byte>();
+        builder.Property(x => x.CurrentWeekIncomeGrowth).HasPrecision(19, 4);
+        builder.Property(x => x.CurrentMonthIncomeGrowth).HasPrecision(19, 4);
+        builder.Property(x => x.CurrentYearIncomeGrowth).HasPrecision(19, 4);
     }
 }

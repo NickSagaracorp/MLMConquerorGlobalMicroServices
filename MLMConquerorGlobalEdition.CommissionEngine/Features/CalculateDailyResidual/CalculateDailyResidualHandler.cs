@@ -78,11 +78,23 @@ public class CalculateDailyResidualHandler
                 m.MemberId,
                 m.MemberType,
                 m.Status,
-                DualTeamPoints   = s == null ? 0 : s.DualTeamPoints,
-                EnrollmentPoints = s == null ? 0 : s.EnrollmentPoints,
-                PersonalPoints   = s == null ? 0 : s.PersonalPoints
+                Stat = s
             }
         ).ToListAsync(ct);
+
+        // Donde estaba cada uno en los dos arboles: su upline del Dual Team con su pierna, y su sponsor.
+        var duales = new Dictionary<string, (string Upline, TreeSide Lado)>(StringComparer.Ordinal);
+        await foreach (var d in _db.DualTeamTree.AsNoTracking()
+                           .Where(d => d.ParentMemberId != null)
+                           .Select(d => new { d.MemberId, d.ParentMemberId, d.Side })
+                           .AsAsyncEnumerable().WithCancellation(ct))
+            duales.TryAdd(d.MemberId, (d.ParentMemberId!, d.Side));
+        var sponsors = new Dictionary<string, string>(StringComparer.Ordinal);
+        await foreach (var g in _db.GenealogyTree.AsNoTracking()
+                           .Where(g => g.ParentMemberId != null)
+                           .Select(g => new { g.MemberId, g.ParentMemberId })
+                           .AsAsyncEnumerable().WithCancellation(ct))
+            sponsors.TryAdd(g.MemberId, g.ParentMemberId!);
 
         // Nivel de la membresia activa mas alta de cada miembro.
         var niveles = new Dictionary<string, int>(StringComparer.Ordinal);
@@ -111,37 +123,67 @@ public class CalculateDailyResidualHandler
         var earnings = new List<DailyResidualEarning>();
         var foto = new List<DailyPointsSnapshot>(miembros.Count);
 
-        foreach (var s in miembros)
+        // El rango que persigue cada ambassador: con el se mide lo que le aportan su pierna y sus ramas.
+        var persigue = new Dictionary<string, RangoEvaluable>(StringComparer.Ordinal);
+
+        foreach (var m in miembros)
         {
-            inputs.TryGetValue(s.MemberId, out var entrada);
+            var st = m.Stat;
+            inputs.TryGetValue(m.MemberId, out var entrada);
+            var enDual = duales.TryGetValue(m.MemberId, out var dual);
             var fila = new DailyPointsSnapshot
             {
                 SnapshotDate           = periodDate,
-                MemberId               = s.MemberId,
-                MemberType             = s.MemberType,
-                AccountStatus          = s.Status,
-                MembershipLevelId      = niveles.TryGetValue(s.MemberId, out var nivel) ? nivel : null,
+                MemberId               = m.MemberId,
+                MemberType             = m.MemberType,
+                AccountStatus          = m.Status,
+                MembershipLevelId      = niveles.TryGetValue(m.MemberId, out var nivel) ? nivel : null,
                 MeetsGate              = entrada?.MeetsGate ?? false,
                 PersonalCustomerPoints = entrada?.PersonalCustomerPoints ?? 0,
-                PersonalPoints         = s.PersonalPoints,
+                PersonalPoints         = st?.PersonalPoints ?? 0,
                 LeftLegPoints          = entrada?.LeftLegPoints ?? 0,
                 RightLegPoints         = entrada?.RightLegPoints ?? 0,
-                EnrollmentPoints       = s.EnrollmentPoints
+                EnrollmentPoints       = st?.EnrollmentPoints ?? 0,
+
+                EnrollmentSponsorId    = sponsors.GetValueOrDefault(m.MemberId),
+                DualUplineId           = enDual ? dual.Upline : null,
+                DualSide               = enDual ? dual.Lado : null,
+
+                ExternalCustomerPoints              = st?.ExternalCustomerPoints ?? 0,
+                DualTeamSize                        = st?.DualTeamSize ?? 0,
+                EnrollmentTeamSize                  = st?.EnrollmentTeamSize ?? 0,
+                EnrollmentQualifiedTeamMembers      = st?.EnrollmentQualifiedTeamMembers ?? 0,
+                DualTeamPoints                      = st?.DualTeamPoints ?? 0,
+                QualifiedSponsoredMembers           = st?.QualifiedSponsoredMembers ?? 0,
+                QualifiedSponsoredExternalCustomers = st?.QualifiedSponsoredExternalCustomers ?? 0,
+                EnrollmentTeamGrowth                = st?.EnrollmentTeamGrowth ?? 0,
+                DualTeamGrowth                      = st?.DualteamGrowth ?? 0,
+                EnrollmentTeamPointsGrowth          = st?.EnrollmentTeamPointsGrowth ?? 0,
+                DualTeamPointsGrowth                = st?.DualTeamPointsGrowth ?? 0,
+                CurrentWeekIncomeGrowth             = st?.CurrentWeekIncomeGrowth ?? 0m,
+                CurrentMonthIncomeGrowth            = st?.CurrentMonthIncomeGrowth ?? 0m,
+                CurrentYearIncomeGrowth             = st?.CurrentYearIncomeGrowth ?? 0m
             };
             foto.Add(fila);
 
             // Solo los ambassadors tienen rango.
-            if (entrada is null || s.MemberType != MemberType.Ambassador) continue;
+            if (m.MemberType != MemberType.Ambassador) continue;
 
-            // El rango actual: el mas alto que califica hoy.
-            if (RangoActual.Evaluar(entrada, ranks) is not { } current) continue;
+            // El rango actual: el mas alto que califica hoy; y el que persigue, el siguiente.
+            var evaluado = entrada is null ? null : RangoActual.Evaluar(entrada, ranks);
+            if (RangoActual.Persigue(evaluado?.Rango, ranks) is { } meta)
+            {
+                persigue[m.MemberId] = meta;
+                fila.PursuedRankId   = meta.Id;
+            }
+            if (evaluado is not { } current) continue;
             fila.QualifiedRankId              = current.Rango.Id;
             fila.EligibleDualTeamPoints       = current.Resultado.EligibleDualTeamPoints;
             fila.EligibleEnrollmentTeamPoints = current.Resultado.EligibleEnrollmentTeamPoints;
 
             // El pago, como siempre: solo a los ambassadors activos con puntos de equipo.
-            var cobra = s.Status == Domain.Entities.Member.MemberAccountStatus.Active
-                        && (s.DualTeamPoints > 0 || s.EnrollmentPoints > 0);
+            var cobra = m.Status == Domain.Entities.Member.MemberAccountStatus.Active
+                        && (fila.DualTeamPoints > 0 || fila.EnrollmentPoints > 0);
             if (!cobra) continue;
             if (!typeByRank.TryGetValue(current.Rango.SortOrder, out var type)) continue;
 
@@ -151,7 +193,7 @@ public class CalculateDailyResidualHandler
 
             earnings.Add(new DailyResidualEarning
             {
-                BeneficiaryMemberId          = s.MemberId,
+                BeneficiaryMemberId          = m.MemberId,
                 Amount                       = amount,
                 EarnedDate                   = now,
                 Status                       = CommissionEarningStatus.Pending,
@@ -163,8 +205,21 @@ public class CalculateDailyResidualHandler
                 CurrentRankId                = current.Rango.Id,
                 EligibleDualTeamPoints       = current.Resultado.EligibleDualTeamPoints,
                 EligibleEnrollmentTeamPoints = current.Resultado.EligibleEnrollmentTeamPoints,
-                PersonalPoints               = s.PersonalPoints
+                PersonalPoints               = fila.PersonalPoints
             });
+        }
+
+        // Lo que cada uno le da a su upline para el rango que el upline persigue: la pierna del upline de su lado
+        // hasta el tope por pierna, y su rama (sus EnrollmentPoints) hasta el tope por rama de su sponsor.
+        foreach (var fila in foto)
+        {
+            if (fila.DualUplineId is { } up && fila.DualSide is { } lado
+                && persigue.TryGetValue(up, out var metaUp) && inputs.TryGetValue(up, out var entradaUp))
+                fila.DualTeamPointsToUpline = RangoActual.AporteDePierna(
+                    metaUp.Requirement, lado == TreeSide.Left ? entradaUp.LeftLegPoints : entradaUp.RightLegPoints);
+
+            if (fila.EnrollmentSponsorId is { } sp && persigue.TryGetValue(sp, out var metaSp))
+                fila.EnrollmentPointsToUpline = RangoActual.AporteDeRama(metaSp.Requirement, fila.EnrollmentPoints);
         }
 
         // Primero la foto (repetirla reemplaza el dia) y despues los pagos, que marcan el dia como calculado: si la

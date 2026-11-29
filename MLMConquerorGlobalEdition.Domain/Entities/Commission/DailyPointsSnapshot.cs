@@ -47,4 +47,50 @@ public class DailyPointsSnapshot
 
     /// <summary>Lo que gano de residual ese dia (0 si no cobro).</summary>
     public decimal ResidualAmount { get; set; }
+
+    // ── Donde estaba en los arboles ese dia ─────────────────────────────────────────────────────────────────────
+
+    /// <summary>Su sponsor en el Enrollment Tree (GenealogyTree.ParentMemberId); null en la raiz o fuera del arbol.</summary>
+    public string? EnrollmentSponsorId { get; set; }
+
+    /// <summary>Su upline directo en el Dual Team (DualTeamTree.ParentMemberId); null en la raiz o sin colocar.</summary>
+    public string? DualUplineId { get; set; }
+
+    /// <summary>De que pierna de su upline es; null sin upline.</summary>
+    public TreeSide? DualSide { get; set; }
+
+    /// <summary>
+    /// El rango que perseguia: el siguiente por encima del que calificaba (el mas bajo si no calificaba ninguno; el
+    /// mas alto si ya lo era). Null si no es ambassador.
+    /// </summary>
+    public int? PursuedRankId { get; set; }
+
+    /// <summary>
+    /// Lo que su pierna le daba a su upline del Dual Team para el rango que el upline perseguia: la pierna del upline
+    /// de este lado hasta el tope por pierna de ese rango (0 si el rango no pide Dual Team o no hay upline).
+    /// </summary>
+    public int DualTeamPointsToUpline { get; set; }
+
+    /// <summary>
+    /// Lo que su rama le daba a su sponsor para el rango que el sponsor perseguia: sus EnrollmentPoints hasta el tope
+    /// por rama de ese rango (0 si el rango no pide Enrollment Team o no hay sponsor).
+    /// </summary>
+    public int EnrollmentPointsToUpline { get; set; }
+
+    // ── Sus estadisticas al corte (MemberStatistics) ────────────────────────────────────────────────────────────
+
+    public int     ExternalCustomerPoints              { get; set; }
+    public int     DualTeamSize                        { get; set; }
+    public int     EnrollmentTeamSize                  { get; set; }
+    public int     EnrollmentQualifiedTeamMembers      { get; set; }
+    public int     DualTeamPoints                      { get; set; }
+    public int     QualifiedSponsoredMembers           { get; set; }
+    public int     QualifiedSponsoredExternalCustomers { get; set; }
+    public int     EnrollmentTeamGrowth                { get; set; }
+    public int     DualTeamGrowth                      { get; set; }
+    public int     EnrollmentTeamPointsGrowth          { get; set; }
+    public int     DualTeamPointsGrowth                { get; set; }
+    public decimal CurrentWeekIncomeGrowth             { get; set; }
+    public decimal CurrentMonthIncomeGrowth            { get; set; }
+    public decimal CurrentYearIncomeGrowth             { get; set; }
 }

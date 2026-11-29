@@ -3,6 +3,7 @@ using Microsoft.Data.SqlClient;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Storage;
 using MLMConquerorGlobalEdition.Domain.Entities.Commission;
+using MLMConquerorGlobalEdition.Domain.Enums;
 using MLMConquerorGlobalEdition.Repository.Context;
 
 namespace MLMConquerorGlobalEdition.Repository.Services.Commissions;
@@ -151,7 +152,16 @@ public sealed class DailyPointsSnapshotWriter
                     f.MeetsGate, f.PersonalCustomerPoints, f.PersonalPoints, f.LeftLegPoints, f.RightLegPoints,
                     f.EnrollmentPoints,
                     f.QualifiedRankId is int rango ? rango : DBNull.Value,
-                    f.EligibleDualTeamPoints, f.EligibleEnrollmentTeamPoints, f.ResidualAmount);
+                    f.EligibleDualTeamPoints, f.EligibleEnrollmentTeamPoints, f.ResidualAmount,
+                    (object?)f.EnrollmentSponsorId ?? DBNull.Value,
+                    (object?)f.DualUplineId ?? DBNull.Value,
+                    f.DualSide is TreeSide lado ? (byte)lado : DBNull.Value,
+                    f.PursuedRankId is int persigue ? persigue : DBNull.Value,
+                    f.DualTeamPointsToUpline, f.EnrollmentPointsToUpline,
+                    f.ExternalCustomerPoints, f.DualTeamSize, f.EnrollmentTeamSize, f.EnrollmentQualifiedTeamMembers,
+                    f.DualTeamPoints, f.QualifiedSponsoredMembers, f.QualifiedSponsoredExternalCustomers,
+                    f.EnrollmentTeamGrowth, f.DualTeamGrowth, f.EnrollmentTeamPointsGrowth, f.DualTeamPointsGrowth,
+                    f.CurrentWeekIncomeGrowth, f.CurrentMonthIncomeGrowth, f.CurrentYearIncomeGrowth);
             await copia.WriteToServerAsync(tabla, ct);
         }
     }
@@ -174,6 +184,24 @@ public sealed class DailyPointsSnapshotWriter
         t.Columns.Add(nameof(DailyPointsSnapshot.EligibleDualTeamPoints), typeof(int));
         t.Columns.Add(nameof(DailyPointsSnapshot.EligibleEnrollmentTeamPoints), typeof(int));
         t.Columns.Add(nameof(DailyPointsSnapshot.ResidualAmount), typeof(decimal));
+        t.Columns.Add(nameof(DailyPointsSnapshot.EnrollmentSponsorId), typeof(string));
+        t.Columns.Add(nameof(DailyPointsSnapshot.DualUplineId), typeof(string));
+        t.Columns.Add(nameof(DailyPointsSnapshot.DualSide), typeof(byte));
+        t.Columns.Add(nameof(DailyPointsSnapshot.PursuedRankId), typeof(int));
+        foreach (var n in new[]
+                 {
+                     nameof(DailyPointsSnapshot.DualTeamPointsToUpline), nameof(DailyPointsSnapshot.EnrollmentPointsToUpline),
+                     nameof(DailyPointsSnapshot.ExternalCustomerPoints), nameof(DailyPointsSnapshot.DualTeamSize),
+                     nameof(DailyPointsSnapshot.EnrollmentTeamSize), nameof(DailyPointsSnapshot.EnrollmentQualifiedTeamMembers),
+                     nameof(DailyPointsSnapshot.DualTeamPoints), nameof(DailyPointsSnapshot.QualifiedSponsoredMembers),
+                     nameof(DailyPointsSnapshot.QualifiedSponsoredExternalCustomers), nameof(DailyPointsSnapshot.EnrollmentTeamGrowth),
+                     nameof(DailyPointsSnapshot.DualTeamGrowth), nameof(DailyPointsSnapshot.EnrollmentTeamPointsGrowth),
+                     nameof(DailyPointsSnapshot.DualTeamPointsGrowth)
+                 })
+            t.Columns.Add(n, typeof(int));
+        t.Columns.Add(nameof(DailyPointsSnapshot.CurrentWeekIncomeGrowth), typeof(decimal));
+        t.Columns.Add(nameof(DailyPointsSnapshot.CurrentMonthIncomeGrowth), typeof(decimal));
+        t.Columns.Add(nameof(DailyPointsSnapshot.CurrentYearIncomeGrowth), typeof(decimal));
         return t;
     }
 }

@@ -135,9 +135,19 @@ public class FotoDiariaDePuntosTests
             new { MemberId = a, SnapshotDate = dia.AddDays(1), LeftLegPoints = 3 });
 
         // 45 dias despues del primero, el primero sale (el segundo sigue): vaciar y fundir particiones.
-        await escritor.WriteAsync(dia.AddDays(45), new[] { Foto(a, dia, izquierda: 4) });
+        var ultima = Foto(a, dia, izquierda: 4);
+        (ultima.EnrollmentSponsorId, ultima.DualUplineId, ultima.DualSide, ultima.PursuedRankId) = (b, b, TreeSide.Right, 3);
+        (ultima.DualTeamPointsToUpline, ultima.EnrollmentPointsToUpline, ultima.DualTeamSize, ultima.CurrentYearIncomeGrowth) = (175, 88, 9, 1.5m);
+        await escritor.WriteAsync(dia.AddDays(45), new[] { ultima });
         (await db.DailyPointsSnapshots.AsNoTracking().Where(s => s.MemberId == a).Select(s => s.SnapshotDate).ToListAsync())
             .Should().BeEquivalentTo(new[] { dia.AddDays(1), dia.AddDays(45) });
+
+        // Las columnas de los arboles y de las estadisticas viajan en la carga masiva.
+        var leida = await db.DailyPointsSnapshots.AsNoTracking().SingleAsync(s => s.MemberId == a && s.SnapshotDate == dia.AddDays(45));
+        (leida.EnrollmentSponsorId, leida.DualUplineId, leida.DualSide, leida.PursuedRankId).Should().Be((b, b, TreeSide.Right, 3));
+        (leida.DualTeamPointsToUpline, leida.EnrollmentPointsToUpline, leida.DualTeamSize, leida.CurrentYearIncomeGrowth).Should().Be((175, 88, 9, 1.5m));
+        var anterior = await db.DailyPointsSnapshots.AsNoTracking().SingleAsync(s => s.MemberId == a && s.SnapshotDate == dia.AddDays(1));
+        (anterior.DualUplineId, anterior.DualSide).Should().Be(((string?)null, (TreeSide?)null));
 
         // Una particion por dia: el primero conservado es una frontera y no queda ninguna anterior.
         var fronteras = await db.Database.SqlQueryRaw<DateTime>("""

@@ -6461,6 +6461,40 @@ namespace MLMConquerorGlobalEdition.Repository.Migrations
                     b.Property<int>("AccountStatus")
                         .HasColumnType("int");
 
+                    b.Property<decimal>("CurrentMonthIncomeGrowth")
+                        .HasPrecision(19, 4)
+                        .HasColumnType("decimal(19,4)");
+
+                    b.Property<decimal>("CurrentWeekIncomeGrowth")
+                        .HasPrecision(19, 4)
+                        .HasColumnType("decimal(19,4)");
+
+                    b.Property<decimal>("CurrentYearIncomeGrowth")
+                        .HasPrecision(19, 4)
+                        .HasColumnType("decimal(19,4)");
+
+                    b.Property<byte?>("DualSide")
+                        .HasColumnType("tinyint");
+
+                    b.Property<int>("DualTeamGrowth")
+                        .HasColumnType("int");
+
+                    b.Property<int>("DualTeamPoints")
+                        .HasColumnType("int");
+
+                    b.Property<int>("DualTeamPointsGrowth")
+                        .HasColumnType("int");
+
+                    b.Property<int>("DualTeamPointsToUpline")
+                        .HasColumnType("int");
+
+                    b.Property<int>("DualTeamSize")
+                        .HasColumnType("int");
+
+                    b.Property<string>("DualUplineId")
+                        .HasMaxLength(20)
+                        .HasColumnType("nvarchar(20)");
+
                     b.Property<int>("EligibleDualTeamPoints")
                         .HasColumnType("int");
 
@@ -6468,6 +6502,28 @@ namespace MLMConquerorGlobalEdition.Repository.Migrations
                         .HasColumnType("int");
 
                     b.Property<int>("EnrollmentPoints")
+                        .HasColumnType("int");
+
+                    b.Property<int>("EnrollmentPointsToUpline")
+                        .HasColumnType("int");
+
+                    b.Property<int>("EnrollmentQualifiedTeamMembers")
+                        .HasColumnType("int");
+
+                    b.Property<string>("EnrollmentSponsorId")
+                        .HasMaxLength(20)
+                        .HasColumnType("nvarchar(20)");
+
+                    b.Property<int>("EnrollmentTeamGrowth")
+                        .HasColumnType("int");
+
+                    b.Property<int>("EnrollmentTeamPointsGrowth")
+                        .HasColumnType("int");
+
+                    b.Property<int>("EnrollmentTeamSize")
+                        .HasColumnType("int");
+
+                    b.Property<int>("ExternalCustomerPoints")
                         .HasColumnType("int");
 
                     b.Property<int>("LeftLegPoints")
@@ -6488,7 +6544,16 @@ namespace MLMConquerorGlobalEdition.Repository.Migrations
                     b.Property<int>("PersonalPoints")
                         .HasColumnType("int");
 
+                    b.Property<int?>("PursuedRankId")
+                        .HasColumnType("int");
+
                     b.Property<int?>("QualifiedRankId")
+                        .HasColumnType("int");
+
+                    b.Property<int>("QualifiedSponsoredExternalCustomers")
+                        .HasColumnType("int");
+
+                    b.Property<int>("QualifiedSponsoredMembers")
                         .HasColumnType("int");
 
                     b.Property<decimal>("ResidualAmount")
