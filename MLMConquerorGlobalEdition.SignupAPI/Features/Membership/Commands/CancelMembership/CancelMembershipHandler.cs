@@ -6,8 +6,8 @@ using MLMConquerorGlobalEdition.Domain.Enums;
 using MLMConquerorGlobalEdition.Repository.Context;
 using MLMConquerorGlobalEdition.Repository.Queries;
 using MLMConquerorGlobalEdition.Repository.Services.Billing;
+using MLMConquerorGlobalEdition.Repository.Services.Commissions;
 using MLMConquerorGlobalEdition.SharedKernel;
-using MLMConquerorGlobalEdition.SignupAPI.Services;
 
 namespace MLMConquerorGlobalEdition.SignupAPI.Features.Membership.Commands.CancelMembership;
 
@@ -15,14 +15,11 @@ public class CancelMembershipHandler : IRequestHandler<CancelMembershipCommand, 
 {
     private readonly AppDbContext _db;
     private readonly IDateTimeProvider _dateTime;
-    private readonly ISponsorBonusService _sponsorBonus;
 
-    public CancelMembershipHandler(
-        AppDbContext db, IDateTimeProvider dateTime, ISponsorBonusService sponsorBonus)
+    public CancelMembershipHandler(AppDbContext db, IDateTimeProvider dateTime)
     {
         _db = db;
         _dateTime = dateTime;
-        _sponsorBonus = sponsorBonus;
     }
 
     public async Task<Result<bool>> Handle(CancelMembershipCommand command, CancellationToken ct)
@@ -75,42 +72,15 @@ public class CancelMembershipHandler : IRequestHandler<CancelMembershipCommand, 
             await MembershipBillingStops.StopForSubscriptionsAsync(_db, new[] { subscription.Id },
                 MembershipBillingStops.ReasonMembershipCancelled, now, command.MemberId, ct);
 
-            await TryReverseSponsorBonusIfEligibleAsync(command.MemberId, command.Reason, now, ct);
+            // Las comisiones del alta (Member, Builder, Fast Start, Boost) se revierten solo dentro de los 14 dias del cobro.
+            await new SignupCommissionReversal(_db).ReverseAsync(
+                command.MemberId, command.Reason, now, command.MemberId, ct);
         }
         // else: effective date is in the future — leave status Active.
         // ProcessScheduledCancellationsJob will finalise it when the date arrives.
 
         await _db.SaveChangesAsync(ct);
         return Result<bool>.Success(true);
-    }
-
-    /// <summary>
-    /// Reverses the sponsor bonus for the original signup order if cancellation falls
-    /// within the 14-day chargeback protection window.
-    /// </summary>
-    private async Task TryReverseSponsorBonusIfEligibleAsync(
-        string memberId, string? reason, DateTime now, CancellationToken ct)
-    {
-        // Locate the original signup subscription (ChangeReason = New) to find the signup order
-        var signupSub = await _db.MembershipSubscriptions
-            .AsNoTracking()
-            .FirstOrDefaultAsync(s => s.MemberId == memberId
-                                   && s.ChangeReason == SubscriptionChangeReason.New
-                                   && s.LastOrderId != null, ct);
-
-        if (signupSub?.LastOrderId is null) return;
-
-        var signupOrder = await _db.Orders
-            .AsNoTracking()
-            .FirstOrDefaultAsync(o => o.Id == signupSub.LastOrderId, ct);
-
-        if (signupOrder is null) return;
-
-        // 14-day chargeback window
-        if ((now - signupOrder.OrderDate).TotalDays > 14) return;
-
-        await _sponsorBonus.TryReverseAsync(
-            memberId, signupSub.LastOrderId, reason, now, memberId, ct);
     }
 
     /// <summary>

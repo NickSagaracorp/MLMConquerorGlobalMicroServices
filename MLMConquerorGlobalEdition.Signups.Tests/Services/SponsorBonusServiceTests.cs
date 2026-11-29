@@ -294,7 +294,7 @@ public class SponsorBonusServiceTests
 
         var updated = db.CommissionEarnings.Single();
         updated.Status.Should().Be(CommissionEarningStatus.Cancelled);
-        updated.Notes.Should().Be("Chargeback");
+        updated.Notes.Should().Contain("Chargeback");
     }
 
     [Fact]

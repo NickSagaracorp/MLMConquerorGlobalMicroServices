@@ -17,10 +17,10 @@ public interface ISponsorBonusService
         CancellationToken ct);
 
     /// <summary>
-    /// Reverses the sponsor bonus for a signup order when the cancellation falls within
-    /// the 14-day chargeback window.
-    /// - Pending commission → cancelled in place.
-    /// - Paid commission    → new negative-amount CommissionEarning using CommissionType.ReverseId.
+    /// Reverses ALL the commissions of a signup order (Member, Builder of every level, Fast Start and Boost) with the
+    /// shared SignupCommissionReversal logic, without checking the 14-day window (the caller decides it).
+    /// - Pending / OnHold commission -> cancelled in place.
+    /// - Paid commission             -> new negative-amount CommissionEarning (ReverseId, or the same type when it has none).
     /// Does NOT call SaveChangesAsync; the caller is responsible for persisting.
     /// </summary>
     Task TryReverseAsync(

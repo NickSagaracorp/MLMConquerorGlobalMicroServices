@@ -120,12 +120,14 @@ public class ReverseSponsorBonusHandlerTests
 
         var updated = db.CommissionEarnings.Single(e => e.SourceOrderId == "ORD-001");
         updated.Status.Should().Be(CommissionEarningStatus.Cancelled);
-        updated.Notes.Should().Be("Cancelled by member");
+        updated.Notes.Should().Contain("Cancelled by member");
     }
 
     [Fact]
-    public async Task Handle_WhenPaidEarningWithNoReverseId_ReturnsFailure()
+    public async Task Handle_WhenPaidEarningWithNoReverseId_CreatesNegativeOfTheSameType()
     {
+        // Builder por rango (47-84) tiene ReverseId = 0: antes fallaba (o se saltaba en silencio); ahora se revierte con
+        // una ganancia negativa del mismo tipo.
         await using var db = InMemoryDbHelper.Create();
         await db.Orders.AddAsync(BuildOrder("ORD-002", "AMB-002"));
         await db.CommissionTypes.AddAsync(BuildSponsorType(id: 10, reverseId: 0));
@@ -139,8 +141,55 @@ public class ReverseSponsorBonusHandlerTests
         var result = await handler.Handle(
             new ReverseSponsorBonusCommand("AMB-002", "ORD-002", null), CancellationToken.None);
 
-        result.IsSuccess.Should().BeFalse();
-        result.ErrorCode.Should().Be("NO_REVERSE_TYPE");
+        result.IsSuccess.Should().BeTrue();
+        result.Value!.RecordsCreated.Should().Be(1);
+        var negativo = db.CommissionEarnings.Single(e => e.Amount < 0);
+        negativo.CommissionTypeId.Should().Be(10);
+        negativo.Amount.Should().Be(-20);
+        negativo.SourceOrderId.Should().BeNull();
+    }
+
+    [Fact]
+    public async Task Handle_ReversesAllTheSignupCommissions_NotJustOne()
+    {
+        await using var db = InMemoryDbHelper.Create();
+        await db.Orders.AddAsync(BuildOrder("ORD-010", "AMB-010"));
+        await db.CommissionTypes.AddRangeAsync(BuildSponsorType(id: 10), BuildSponsorType(id: 12), BuildSponsorType(id: 13));
+        await db.CommissionEarnings.AddRangeAsync(
+            BuildEarning("ORD-010", "AMB-010", commTypeId: 10),
+            BuildEarning("ORD-010", "AMB-010", commTypeId: 12),
+            BuildEarning("ORD-010", "AMB-010", commTypeId: 13, status: CommissionEarningStatus.Paid));
+        await db.SaveChangesAsync();
+
+        var handler = new ReverseSponsorBonusHandler(db, BuildClock().Object, BuildUser().Object);
+        var result = await handler.Handle(
+            new ReverseSponsorBonusCommand("AMB-010", "ORD-010", null), CancellationToken.None);
+        var again = await handler.Handle(
+            new ReverseSponsorBonusCommand("AMB-010", "ORD-010", null), CancellationToken.None);
+
+        result.Value!.RecordsCreated.Should().Be(1);
+        again.Value!.RecordsCreated.Should().Be(0);
+        db.CommissionEarnings.Count(e => e.Status == CommissionEarningStatus.Cancelled).Should().Be(2);
+        db.CommissionEarnings.Count(e => e.Amount < 0).Should().Be(1);
+    }
+
+    [Fact]
+    public async Task Handle_WhenOrderIsNotTheMembersSignupOrder_ReversesNothing()
+    {
+        await using var db = InMemoryDbHelper.Create();
+        await db.Orders.AddRangeAsync(
+            BuildOrder("ORD-ALTA", "AMB-020", orderDate: FixedNow.AddDays(-5)),
+            BuildOrder("ORD-RENOV", "AMB-020", orderDate: FixedNow.AddDays(-1)));
+        await db.CommissionTypes.AddAsync(BuildSponsorType(id: 10));
+        await db.CommissionEarnings.AddAsync(BuildEarning("ORD-ALTA", "AMB-020", commTypeId: 10));
+        await db.SaveChangesAsync();
+
+        var result = await new ReverseSponsorBonusHandler(db, BuildClock().Object, BuildUser().Object)
+            .Handle(new ReverseSponsorBonusCommand("AMB-020", "ORD-RENOV", null), CancellationToken.None);
+
+        result.IsSuccess.Should().BeTrue();
+        result.Value!.SkippedReasons.Should().ContainSingle().Which.Should().Contain("not the signup order");
+        db.CommissionEarnings.Single().Status.Should().Be(CommissionEarningStatus.Pending);
     }
 
     [Fact]

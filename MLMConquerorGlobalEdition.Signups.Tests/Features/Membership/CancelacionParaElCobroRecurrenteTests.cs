@@ -64,7 +64,7 @@ public class CancelacionParaElCobroRecurrenteTests
         var (db, _) = await SembrarAsync();
         await using var _db = db;
 
-        var r = await new CancelMembershipHandler(db, Reloj(), Mock.Of<ISponsorBonusService>())
+        var r = await new CancelMembershipHandler(db, Reloj())
             .Handle(new CancelMembershipCommand(Miembro, "prueba"), CancellationToken.None);
 
         r.IsSuccess.Should().BeTrue();
@@ -79,7 +79,7 @@ public class CancelacionParaElCobroRecurrenteTests
         var (db, _) = await SembrarAsync();
         await using var _db = db;
 
-        await new CancelMembershipHandler(db, Reloj(), Mock.Of<ISponsorBonusService>())
+        await new CancelMembershipHandler(db, Reloj())
             .Handle(new CancelMembershipCommand(Miembro, "prueba", Ahora.AddDays(10)), CancellationToken.None);
 
         (await EstadoAsync(db)).Status.Should().Be(RecurringBillingStatus.Retrying);
@@ -91,7 +91,7 @@ public class CancelacionParaElCobroRecurrenteTests
         var (db, _) = await SembrarAsync(cancelacion: Ahora.AddDays(-1));
         await using var _db = db;
 
-        await new ProcessScheduledCancellationsJob(db, Reloj(), Mock.Of<ISponsorBonusService>()).ExecuteAsync();
+        await new ProcessScheduledCancellationsJob(db, Reloj()).ExecuteAsync();
 
         var estado = await EstadoAsync(db);
         estado.Status.Should().Be(RecurringBillingStatus.Stopped);
@@ -111,7 +111,7 @@ public class CancelacionParaElCobroRecurrenteTests
         });
         await db.SaveChangesAsync();
 
-        await new CancelMembershipHandler(db, Reloj(), Mock.Of<ISponsorBonusService>())
+        await new CancelMembershipHandler(db, Reloj())
             .Handle(new CancelMembershipCommand(Miembro, "prueba"), CancellationToken.None);
 
         (await db.SubscriptionBillingStates.AsNoTracking().SingleAsync(s => s.Id == "otro"))
@@ -136,7 +136,7 @@ public class CancelacionParaElCobroRecurrenteTests
         await db.SaveChangesAsync();
         db.ChangeTracker.Clear();
 
-        await new ProcessScheduledCancellationsJob(db, Reloj(), Mock.Of<ISponsorBonusService>()).ExecuteAsync();
+        await new ProcessScheduledCancellationsJob(db, Reloj()).ExecuteAsync();
 
         var cancelada = await db.MembershipSubscriptions.AsNoTracking().SingleAsync(s => s.Id == subId);
         cancelada.SubscriptionStatus.Should().Be(MembershipStatus.Cancelled);
