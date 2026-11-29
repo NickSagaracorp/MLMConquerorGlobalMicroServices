@@ -1,4 +1,4 @@
-using MLMConquerorGlobalEdition.SharedKernel;
+﻿using MLMConquerorGlobalEdition.SharedKernel;
 
 namespace MLMConquerorGlobalEdition.Repository.Services.Commissions;
 
@@ -104,6 +104,48 @@ public class BoostBonusWeekStatsView
     public int    GoldPointsTarget     { get; set; }
     public int    PlatinumPoints       { get; set; }
     public int    PlatinumPointsTarget { get; set; }
+
+    // La semana que se muestra (lunes) y hasta donde se puede navegar hacia atras (la semana del alta).
+    public DateTime WeekStart  { get; set; }
+    public DateTime FirstWeek  { get; set; }
+    public bool     IsCurrent  { get; set; }
+
+    /// <summary>Rango de por vida que tenia el miembro al cierre de la semana.</summary>
+    public string LifetimeRankName { get; set; } = string.Empty;
+
+    /// <summary>Si con las altas que le cuentan (y su rango de entonces) alcanza cada nivel.</summary>
+    public bool GoldQualified     { get; set; }
+    public bool PlatinumQualified { get; set; }
+
+    /// <summary>Si el motor ya calculo la semana, y lo que le genero (las dos mitades, sin las canceladas).</summary>
+    public bool    Calculated { get; set; }
+    public decimal PaidAmount { get; set; }
+}
+
+/// <summary>Las altas Elite/Turbo de una semana en el equipo del miembro, y si cada una le cuenta en cada nivel.</summary>
+public class BoostEnrollmentsView
+{
+    public DateTime                  WeekStart           { get; set; }
+    public List<BoostEnrollmentView> GoldEnrollments     { get; set; } = new();
+    public List<BoostEnrollmentView> PlatinumEnrollments { get; set; } = new();
+}
+
+public class BoostEnrollmentView
+{
+    public string    MemberId           { get; set; } = string.Empty;
+    public string    OrderNo            { get; set; } = string.Empty;
+    public string    MemberName         { get; set; } = string.Empty;
+    public string    MembershipType     { get; set; } = string.Empty;
+    public string    Email              { get; set; } = string.Empty;
+    public string    LegName            { get; set; } = string.Empty;
+    public DateTime  EnrollmentDate     { get; set; }
+    public DateTime? NextRebillingDate  { get; set; }
+    public bool      IsRebillingActive  { get; set; }
+    public bool      IsRebillingPending { get; set; }
+    public int       Points             { get; set; }
+
+    /// <summary>Si el alta le cuenta al miembro en este nivel (le toca a el y cabe en el tope de su pierna).</summary>
+    public bool      CountsForMe        { get; set; }
 }
 
 public class CarBonusAmbassadorView
@@ -135,6 +177,21 @@ public class CarBonusStatsView
     public int     ProgressPercent  { get; set; }
     public int     TeamPointsTarget { get; set; }
     public string  MonthLabel       { get; set; } = string.Empty;
+
+    // El mes que se muestra (dia 1) y hasta donde se puede navegar hacia atras (el mes del alta).
+    public DateTime Month      { get; set; }
+    public DateTime FirstMonth { get; set; }
+    public bool     IsCurrent  { get; set; }
+
+    public int  PersonalPoints       { get; set; }
+    public int  PersonalPointsTarget { get; set; }
+
+    /// <summary>Embajador con los puntos personales y de equipo que pide el Car, con los datos de ese mes.</summary>
+    public bool Qualified { get; set; }
+
+    /// <summary>Si el motor ya calculo el mes, y lo que le pago (sin lo cancelado).</summary>
+    public bool    Calculated { get; set; }
+    public decimal PaidAmount { get; set; }
 }
 
 /// <summary>One month bucket on a commission trend chart. Used by the Daily

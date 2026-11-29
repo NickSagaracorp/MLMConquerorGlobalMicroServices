@@ -1427,4 +1427,13 @@
   <data name="AnnualFee.Error.Unavailable" xml:space="preserve"><value>无法确认付款。请重试：我们会识别这笔付款，不会重复扣款。</value></data>
   <data name="AnnualFee.Error.Generic" xml:space="preserve"><value>无法支付年费。请稍后重试。</value></data>
   <data name="AnnualFee.Error.MembershipOnHold" xml:space="preserve"><value>您的会员资格处于暂停状态，目前无需支付年费。</value></data>
+  <data name="Period.BackToCurrent" xml:space="preserve"><value>返回当前</value></data>
+  <data name="Bonus.Qualified" xml:space="preserve"><value>已达标</value></data>
+  <data name="Bonus.NotQualified" xml:space="preserve"><value>未达标</value></data>
+  <data name="Bonus.InProgress" xml:space="preserve"><value>进行中</value></data>
+  <data name="Bonus.NotCalculatedYet" xml:space="preserve"><value>尚未计算</value></data>
+  <data name="Bonus.PaidAmount" xml:space="preserve"><value>已支付：{0}</value></data>
+  <data name="Car.PersonalPointsOf" xml:space="preserve"><value>个人积分：{0} / {1}</value></data>
+  <data name="Boost.LifetimeRankOf" xml:space="preserve"><value>终身级别：{0}</value></data>
+  <data name="Boost.CountsForYou" xml:space="preserve"><value>计入你的业绩</value></data>
 </root>

@@ -1,4 +1,4 @@
-@inject HttpClient Http
+﻿@inject HttpClient Http
 @inject IStringLocalizer<SharedResources> L
 @using System.Net.Http.Json
 
@@ -12,9 +12,40 @@
     <div class="col-xxl-12 col-lg-12">
         <div class="card bg-white border-0 rounded-3 mb-4">
             <div class="card-body p-4" style="padding-bottom: 0 !important;">
-                <div class="mb-3 mb-lg-4">
-                    <h3 class="mb-0">@string.Format(L["Boost.TitleWithLabel"].Value, _weekStats?.WeekLabel ?? L["Boost.LoadingLabel"].Value)</h3>
-                </div>
+                <PeriodNavigator Label="@string.Format(L["Boost.TitleWithLabel"].Value, _weekStats?.WeekLabel ?? L["Boost.LoadingLabel"].Value)"
+                                 CanGoBack="@PuedeRetroceder" CanGoForward="@(_weekStats is not null && !_weekStats.IsCurrent)"
+                                 Busy="@(_weekLoading || _enrollmentLoading)"
+                                 OnPrevious="@(() => IrALaSemanaAsync(_weekStats!.WeekStart.AddDays(-7)))"
+                                 OnNext="@(() => IrALaSemanaAsync(_weekStats!.WeekStart.AddDays(7)))"
+                                 OnCurrent="@(() => IrALaSemanaAsync(null))">
+                    @if (!_weekLoading && _weekStats is not null)
+                    {
+                        @if (!string.IsNullOrEmpty(_weekStats.LifetimeRankName))
+                        {
+                            <span class="badge bg-primary bg-opacity-10 text-primary p-2 fs-12 fw-medium">@string.Format(L["Boost.LifetimeRankOf"].Value, _weekStats.LifetimeRankName)</span>
+                        }
+                        <span class="@(_weekStats.GoldQualified ? "badge bg-success bg-opacity-10 text-success p-2 fs-12 fw-medium" : "badge bg-danger bg-opacity-10 text-danger p-2 fs-12 fw-medium")">
+                            @L["Boost.Gold"]: @(_weekStats.GoldQualified ? L["Bonus.Qualified"] : L["Bonus.NotQualified"])
+                        </span>
+                        <span class="@(_weekStats.PlatinumQualified ? "badge bg-success bg-opacity-10 text-success p-2 fs-12 fw-medium" : "badge bg-danger bg-opacity-10 text-danger p-2 fs-12 fw-medium")">
+                            @L["Boost.Platinum"]: @(_weekStats.PlatinumQualified ? L["Bonus.Qualified"] : L["Bonus.NotQualified"])
+                        </span>
+                        @if (_weekStats.IsCurrent)
+                        {
+                            <span class="badge bg-secondary bg-opacity-10 text-secondary p-2 fs-12 fw-medium">@L["Bonus.InProgress"]</span>
+                        }
+                        else if (!_weekStats.Calculated)
+                        {
+                            <span class="badge bg-secondary bg-opacity-10 text-secondary p-2 fs-12 fw-medium">@L["Bonus.NotCalculatedYet"]</span>
+                        }
+                        else
+                        {
+                            <span class="@(_weekStats.PaidAmount > 0 ? "badge bg-success bg-opacity-10 text-success p-2 fs-12 fw-medium" : "badge bg-secondary bg-opacity-10 text-secondary p-2 fs-12 fw-medium")">
+                                @string.Format(L["Bonus.PaidAmount"].Value, NumeroCorto.Monto(_weekStats.PaidAmount))
+                            </span>
+                        }
+                    }
+                </PeriodNavigator>
                 <LoadingSpinner IsLoading="@_weekLoading" />
                 @if (!_weekLoading && _weekStats is not null)
                 {
@@ -61,25 +92,9 @@
     <div class="col-xxl-12 col-lg-12">
         <div class="card bg-white border-0 rounded-3 mb-4">
             <div class="card-body p-4">
-                <div class="d-flex justify-content-between align-items-center flex-wrap gap-3 mb-3">
+                <div class="mb-3">
                     <h3 class="mb-0">@L["Boost.Enrollments"]</h3>
-                    <div class="position-relative">
-                        <select class="form-select form-control w-auto bg-border-color border-color bg-transparent" aria-label="@L["Boost.WeekSelectAria"]"
-                                value="@_selectedWeek"
-                                @onchange="OnWeekChange">
-                            @if (_availableWeeks.Any())
-                            {
-                                @foreach (var wk in _availableWeeks)
-                                {
-                                    <option value="@wk.Value">@wk.Label</option>
-                                }
-                            }
-                            else
-                            {
-                                <option value="current">@L["Boost.CurrentWeek"]</option>
-                            }
-                        </select>
-                    </div>
+                    <span class="fs-12 text-muted">@(_weekStats?.WeekLabel)</span>
                 </div>
 
                 <style>
@@ -151,7 +166,12 @@
                                                     <td>@en.OrderNo</td>
                                                     <td>
                                                         <div class="border-start border-2 @memberBorderClass ps-3 py-2">
-                                                            <h4 class="fs-14 fw-semibold mb-1">@en.MemberName</h4>
+                                                            <h4 class="fs-14 fw-semibold mb-1">@en.MemberName
+                                                                @if (en.CountsForMe)
+                                                                {
+                                                                    <span class="badge bg-success bg-opacity-10 text-success p-2 fs-12 fw-medium ms-1">@L["Boost.CountsForYou"]</span>
+                                                                }
+                                                            </h4>
                                                             <span class="fs-12">@(string.IsNullOrEmpty(en.Email) ? "-" : en.Email)</span>
                                                         </div>
                                                     </td>
@@ -223,7 +243,12 @@
                                                     <td>@en.OrderNo</td>
                                                     <td>
                                                         <div class="border-start border-2 @memberBorderClass ps-3 py-2">
-                                                            <h4 class="fs-14 fw-semibold mb-1">@en.MemberName</h4>
+                                                            <h4 class="fs-14 fw-semibold mb-1">@en.MemberName
+                                                                @if (en.CountsForMe)
+                                                                {
+                                                                    <span class="badge bg-success bg-opacity-10 text-success p-2 fs-12 fw-medium ms-1">@L["Boost.CountsForYou"]</span>
+                                                                }
+                                                            </h4>
                                                             <span class="fs-12">@(string.IsNullOrEmpty(en.Email) ? "-" : en.Email)</span>
                                                         </div>
                                                     </td>
@@ -441,8 +466,7 @@
 
     // Enrollment tab state
     private string _enrollmentTab  = "gold";
-    private string _selectedWeek   = "current";
-    private List<WeekOption>      _availableWeeks       = new();
+    private DateTime? _selectedWeek;   // null = la semana en curso
     private List<EnrollmentItem>  _goldEnrollments      = new();
     private List<EnrollmentItem>  _platinumEnrollments  = new();
 
@@ -461,6 +485,15 @@
         new(L["Sidebar.Commissions"].Value, "/commissions"),
         new(L["Boost.Breadcrumb"].Value)
     };
+
+    private bool   PuedeRetroceder => _weekStats is not null && _weekStats.WeekStart > _weekStats.FirstWeek;
+    private string ParametroDeSemana => _selectedWeek is { } w ? $"?week={w:yyyy-MM-dd}" : string.Empty;
+
+    private async Task IrALaSemanaAsync(DateTime? semana)
+    {
+        _selectedWeek = semana;
+        await Task.WhenAll(LoadWeekStatsAsync(), LoadEnrollmentsAsync());
+    }
 
     protected override async Task OnParametersSetAsync()
     {
@@ -489,10 +522,11 @@
     private async Task LoadWeekStatsAsync()
     {
         _weekLoading = true;
+        StateHasChanged();
         try
         {
             var resp = await Http.GetFromJsonAsync<ApiWrapper<WeekStatsData>>(
-                $"{ApiBaseUrl}/boost-bonus/week-stats");
+                $"{ApiBaseUrl}/boost-bonus/week-stats{ParametroDeSemana}");
             if (resp?.Success == true) _weekStats = resp.Data;
         }
         catch { /* silently degrade */ }
@@ -537,23 +571,16 @@
         StateHasChanged();
         try
         {
-            var url  = $"{ApiBaseUrl}/boost-bonus/enrollments?week={_selectedWeek}";
+            var url  = $"{ApiBaseUrl}/boost-bonus/enrollments{ParametroDeSemana}";
             var resp = await Http.GetFromJsonAsync<ApiWrapper<EnrollmentResponse>>(url);
             if (resp?.Success == true && resp.Data is not null)
             {
-                _availableWeeks      = resp.Data.AvailableWeeks ?? new();
                 _goldEnrollments     = resp.Data.GoldEnrollments ?? new();
                 _platinumEnrollments = resp.Data.PlatinumEnrollments ?? new();
             }
         }
         catch { /* silently degrade */ }
         finally { _enrollmentLoading = false; }
-    }
-
-    private async Task OnWeekChange(Microsoft.AspNetCore.Components.ChangeEventArgs e)
-    {
-        _selectedWeek = e.Value?.ToString() ?? "current";
-        await LoadEnrollmentsAsync();
     }
 
     private class ApiWrapper<T> { public bool Success { get; set; } public T? Data { get; set; } }
@@ -570,6 +597,14 @@
         public int    GoldPointsTarget     { get; set; }
         public int    PlatinumPoints       { get; set; }
         public int    PlatinumPointsTarget { get; set; }
+        public DateTime WeekStart         { get; set; }
+        public DateTime FirstWeek         { get; set; }
+        public bool     IsCurrent         { get; set; }
+        public string   LifetimeRankName  { get; set; } = string.Empty;
+        public bool     GoldQualified     { get; set; }
+        public bool     PlatinumQualified { get; set; }
+        public bool     Calculated        { get; set; }
+        public decimal  PaidAmount        { get; set; }
     }
 
     private class MemberSummData
@@ -590,15 +625,8 @@
 
     private class EnrollmentResponse
     {
-        public List<WeekOption>?     AvailableWeeks      { get; set; }
         public List<EnrollmentItem>? GoldEnrollments     { get; set; }
         public List<EnrollmentItem>? PlatinumEnrollments { get; set; }
-    }
-
-    private class WeekOption
-    {
-        public string Value { get; set; } = string.Empty;
-        public string Label { get; set; } = string.Empty;
     }
 
     private class EnrollmentItem
@@ -614,5 +642,6 @@
         public bool     IsRebillingActive  { get; set; }
         public bool     IsRebillingPending { get; set; }
         public int      Points             { get; set; }
+        public bool     CountsForMe        { get; set; }
     }
 }

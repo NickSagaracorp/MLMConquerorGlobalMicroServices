@@ -18,9 +18,35 @@
     <div class="col-xxl-12 col-lg-12">
         <div class="card bg-white border-0 rounded-3 mb-4">
             <div class="card-body p-4" style="padding-bottom: 0 !important;">
-                <div class="mb-3 mb-lg-4">
-                    <h3 class="mb-0">@string.Format(L["Car.CurrentProgress"].Value, DateTime.UtcNow.ToString("MMMM"))</h3>
-                </div>
+                <PeriodNavigator Label="@string.Format(L["Car.CurrentProgress"].Value, EtiquetaDelMes)"
+                                 CanGoBack="@PuedeRetroceder" CanGoForward="@(!_isCurrent)" Busy="@_statsLoading"
+                                 OnPrevious="@(() => IrAlMesAsync(_month.AddMonths(-1)))"
+                                 OnNext="@(() => IrAlMesAsync(_month.AddMonths(1)))"
+                                 OnCurrent="@(() => IrAlMesAsync(null))">
+                    @if (!_statsLoading)
+                    {
+                        <span class="@(_qualified ? "badge bg-success bg-opacity-10 text-success p-2 fs-12 fw-medium" : "badge bg-danger bg-opacity-10 text-danger p-2 fs-12 fw-medium")">
+                            @(_qualified ? L["Bonus.Qualified"] : L["Bonus.NotQualified"])
+                        </span>
+                        <span class="badge bg-primary bg-opacity-10 text-primary p-2 fs-12 fw-medium">
+                            @string.Format(L["Car.PersonalPointsOf"].Value, _personalPoints, _personalPointsTarget)
+                        </span>
+                        @if (_isCurrent)
+                        {
+                            <span class="badge bg-secondary bg-opacity-10 text-secondary p-2 fs-12 fw-medium">@L["Bonus.InProgress"]</span>
+                        }
+                        else if (!_calculated)
+                        {
+                            <span class="badge bg-secondary bg-opacity-10 text-secondary p-2 fs-12 fw-medium">@L["Bonus.NotCalculatedYet"]</span>
+                        }
+                        else
+                        {
+                            <span class="@(_paidAmount > 0 ? "badge bg-success bg-opacity-10 text-success p-2 fs-12 fw-medium" : "badge bg-secondary bg-opacity-10 text-secondary p-2 fs-12 fw-medium")">
+                                @string.Format(L["Bonus.PaidAmount"].Value, NumeroCorto.Monto(_paidAmount))
+                            </span>
+                        }
+                    }
+                </PeriodNavigator>
                 <div class="row">
                     <div class="col-xxl-4 col-xl-4 col-sm-4">
                         <div class="card rounded-3 mb-4 stats-box style-three" style="background-color: #EDE9FE; border: 1px solid #C4B5FD;">
@@ -353,6 +379,21 @@
     private decimal _eligiblePoints;
     private int     _progressPercent;
 
+    // Mes que se muestra (null = el en curso) y lo que devolvio el servidor para ese mes.
+    private DateTime? _selectedMonth;
+    private DateTime  _month = new(DateTime.Now.Year, DateTime.Now.Month, 1);
+    private DateTime  _firstMonth = DateTime.MinValue;
+    private bool      _isCurrent = true;
+    private bool      _qualified;
+    private bool      _calculated;
+    private decimal   _paidAmount;
+    private int       _personalPoints;
+    private int       _personalPointsTarget;
+
+    private bool   PuedeRetroceder => _month > _firstMonth;
+    private string EtiquetaDelMes  => _month.ToString("MMMM yyyy", System.Globalization.CultureInfo.CurrentUICulture);
+    private string ParametroDeMes  => _selectedMonth is { } m ? $"?month={m:yyyy-MM-01}" : string.Empty;
+
     // Ambassador breakdown state (client-side paging)
     private bool    _ambassadorLoading = true;
     private string  _ambassadorSearch  = string.Empty;
@@ -393,6 +434,15 @@
     {
         if (string.IsNullOrEmpty(MemberProfileId)) return;
         await Task.WhenAll(LoadStatsAsync(), LoadAmbassadorBreakdownAsync(), LoadPageAsync(1));
+    }
+
+    // ── Navegacion por meses ──────────────────────────────────────────────────
+
+    private async Task IrAlMesAsync(DateTime? mes)
+    {
+        _selectedMonth  = mes;
+        _ambassadorPage = 1;
+        await Task.WhenAll(LoadStatsAsync(), LoadAmbassadorBreakdownAsync());
     }
 
     // ── History table input handlers ──────────────────────────────────────────
@@ -444,7 +494,7 @@
 
         try
         {
-            var url  = $"{ApiBaseUrl}/car-bonus/ambassadors/{amb.MemberId}/branch";
+            var url  = $"{ApiBaseUrl}/car-bonus/ambassadors/{amb.MemberId}/branch{ParametroDeMes}";
             var resp = await Http.GetFromJsonAsync<ApiWrapper<BranchDetailDto>>(url);
             if (resp?.Success == true && resp.Data is not null)
             {
@@ -473,15 +523,24 @@
     private async Task LoadStatsAsync()
     {
         _statsLoading = true;
+        StateHasChanged();
         try
         {
             var resp = await Http.GetFromJsonAsync<ApiWrapper<CarBonusStats>>(
-                $"{ApiBaseUrl}/car-bonus/stats");
+                $"{ApiBaseUrl}/car-bonus/stats{ParametroDeMes}");
             if (resp?.Success == true && resp.Data is not null)
             {
-                _totalPoints     = resp.Data.TotalPoints;
-                _eligiblePoints  = resp.Data.EligiblePoints;
-                _progressPercent = resp.Data.ProgressPercent;
+                _totalPoints          = resp.Data.TotalPoints;
+                _eligiblePoints       = resp.Data.EligiblePoints;
+                _progressPercent      = resp.Data.ProgressPercent;
+                _month                = resp.Data.Month;
+                _firstMonth           = resp.Data.FirstMonth;
+                _isCurrent            = resp.Data.IsCurrent;
+                _qualified            = resp.Data.Qualified;
+                _calculated           = resp.Data.Calculated;
+                _paidAmount           = resp.Data.PaidAmount;
+                _personalPoints       = resp.Data.PersonalPoints;
+                _personalPointsTarget = resp.Data.PersonalPointsTarget;
             }
         }
         catch { /* silently degrade */ }
@@ -494,7 +553,7 @@
         StateHasChanged();
         try
         {
-            var url  = $"{ApiBaseUrl}/car-bonus/ambassadors";
+            var url  = $"{ApiBaseUrl}/car-bonus/ambassadors{ParametroDeMes}";
             var resp = await Http.GetFromJsonAsync<ApiWrapper<List<AmbassadorBreakdownItem>>>(url);
             if (resp?.Success == true && resp.Data is not null)
                 _ambassadorItems = resp.Data;
@@ -532,6 +591,14 @@
         public decimal TotalPoints     { get; set; }
         public decimal EligiblePoints  { get; set; }
         public int     ProgressPercent { get; set; }
+        public DateTime Month                { get; set; }
+        public DateTime FirstMonth           { get; set; }
+        public bool     IsCurrent            { get; set; }
+        public bool     Qualified            { get; set; }
+        public bool     Calculated           { get; set; }
+        public decimal  PaidAmount           { get; set; }
+        public int      PersonalPoints       { get; set; }
+        public int      PersonalPointsTarget { get; set; }
     }
 
     private class AmbassadorBreakdownItem

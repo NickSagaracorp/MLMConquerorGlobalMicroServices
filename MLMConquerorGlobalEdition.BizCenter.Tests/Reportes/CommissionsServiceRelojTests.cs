@@ -1,4 +1,4 @@
-using MLMConquerorGlobalEdition.Domain.Entities.Commission;
+﻿using MLMConquerorGlobalEdition.Domain.Entities.Commission;
 using MLMConquerorGlobalEdition.Domain.Enums;
 using MLMConquerorGlobalEdition.Repository.Services.Commissions;
 
@@ -56,7 +56,9 @@ public class CommissionsServiceRelojTests
 
         var semana = await new CommissionsService(db, Reloj).GetBoostBonusWeekStatsAsync(Yo);
 
-        semana.WeekLabel.Should().Be($"Week of {new DateTime(2025, 6, 16):MMM d} - {new DateTime(2025, 6, 22):MMM d}");
+        semana.WeekStart.Should().Be(new DateTime(2025, 6, 16));
+        semana.IsCurrent.Should().BeTrue();
+        semana.WeekLabel.Should().Be($"Week of {new DateTime(2025, 6, 16):MMM d} - {new DateTime(2025, 6, 22):MMM d, yyyy}");
     }
 
     [Fact]

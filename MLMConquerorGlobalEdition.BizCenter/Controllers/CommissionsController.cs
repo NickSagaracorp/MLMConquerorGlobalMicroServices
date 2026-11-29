@@ -1,8 +1,9 @@
-using MediatR;
+﻿using MediatR;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using MLMConquerorGlobalEdition.BizCenter.DTOs.Commissions;
 using MLMConquerorGlobalEdition.BizCenter.Features.Commissions.GetBoostBonusCommissions;
+using MLMConquerorGlobalEdition.BizCenter.Features.Commissions.GetBoostBonusEnrollments;
 using MLMConquerorGlobalEdition.BizCenter.Features.Commissions.GetBoostBonusMemberSummary;
 using MLMConquerorGlobalEdition.BizCenter.Features.Commissions.GetBoostBonusWeekStats;
 using MLMConquerorGlobalEdition.BizCenter.Features.Commissions.GetCarBonusAmbassadors;
@@ -201,14 +202,24 @@ public class CommissionsController : ControllerBase
         return Ok(ApiResponse<PagedResult<CommissionEarningDto>>.Ok(result.Value!));
     }
 
-    /// <summary>GET /api/v1/bizcenter/commissions/boost-bonus/week-stats</summary>
+    /// <summary>GET /api/v1/bizcenter/commissions/boost-bonus/week-stats?week=yyyy-MM-dd — la semana de esa fecha (sin week, la en curso)</summary>
     [HttpGet("boost-bonus/week-stats")]
-    public async Task<IActionResult> GetBoostBonusWeekStats(CancellationToken ct = default)
+    public async Task<IActionResult> GetBoostBonusWeekStats([FromQuery] DateTime? week = null, CancellationToken ct = default)
     {
-        var result = await _mediator.Send(new GetBoostBonusWeekStatsQuery(), ct);
+        var result = await _mediator.Send(new GetBoostBonusWeekStatsQuery(week), ct);
         if (!result.IsSuccess)
             return BadRequest(ApiResponse<BoostBonusWeekStatsDto>.Fail(result.ErrorCode!, result.Error!));
         return Ok(ApiResponse<BoostBonusWeekStatsDto>.Ok(result.Value!));
+    }
+
+    /// <summary>GET /api/v1/bizcenter/commissions/boost-bonus/enrollments?week=yyyy-MM-dd — altas de esa semana en el equipo</summary>
+    [HttpGet("boost-bonus/enrollments")]
+    public async Task<IActionResult> GetBoostBonusEnrollments([FromQuery] DateTime? week = null, CancellationToken ct = default)
+    {
+        var result = await _mediator.Send(new GetBoostBonusEnrollmentsQuery(week), ct);
+        if (!result.IsSuccess)
+            return BadRequest(ApiResponse<MLMConquerorGlobalEdition.Repository.Services.Commissions.BoostEnrollmentsView>.Fail(result.ErrorCode!, result.Error!));
+        return Ok(ApiResponse<MLMConquerorGlobalEdition.Repository.Services.Commissions.BoostEnrollmentsView>.Ok(result.Value!));
     }
 
     /// <summary>GET /api/v1/bizcenter/commissions/boost-bonus/summary</summary>
@@ -242,11 +253,11 @@ public class CommissionsController : ControllerBase
         return Ok(ApiResponse<CommissionBonusSummaryDto>.Ok(result.Value!));
     }
 
-    /// <summary>GET /api/v1/bizcenter/commissions/car-bonus/stats — current month progress</summary>
+    /// <summary>GET /api/v1/bizcenter/commissions/car-bonus/stats?month=yyyy-MM-01 — el mes de esa fecha (sin month, el en curso)</summary>
     [HttpGet("car-bonus/stats")]
-    public async Task<IActionResult> GetCarBonusStats(CancellationToken ct = default)
+    public async Task<IActionResult> GetCarBonusStats([FromQuery] DateTime? month = null, CancellationToken ct = default)
     {
-        var result = await _mediator.Send(new GetCarBonusStatsQuery(), ct);
+        var result = await _mediator.Send(new GetCarBonusStatsQuery(month), ct);
         if (!result.IsSuccess)
             return BadRequest(ApiResponse<CarBonusStatsDto>.Fail(result.ErrorCode!, result.Error!));
         return Ok(ApiResponse<CarBonusStatsDto>.Ok(result.Value!));
@@ -255,11 +266,10 @@ public class CommissionsController : ControllerBase
     /// <summary>GET /api/v1/bizcenter/commissions/car-bonus/ambassadors — downline breakdown</summary>
     [HttpGet("car-bonus/ambassadors")]
     public async Task<IActionResult> GetCarBonusAmbassadors(
-        [FromQuery] DateTime? from = null,
-        [FromQuery] DateTime? to   = null,
+        [FromQuery] DateTime? month = null,
         CancellationToken ct = default)
     {
-        var result = await _mediator.Send(new GetCarBonusAmbassadorsQuery(from, to), ct);
+        var result = await _mediator.Send(new GetCarBonusAmbassadorsQuery(month), ct);
         if (!result.IsSuccess)
             return BadRequest(ApiResponse<List<CarBonusAmbassadorDto>>.Fail(result.ErrorCode!, result.Error!));
         return Ok(ApiResponse<List<CarBonusAmbassadorDto>>.Ok(result.Value!));
@@ -269,11 +279,12 @@ public class CommissionsController : ControllerBase
     [HttpGet("car-bonus/ambassadors/{memberId}/branch")]
     public async Task<IActionResult> GetCarBonusBranch(
         [FromRoute] string memberId,
+        [FromQuery] DateTime? month = null,
         CancellationToken ct = default)
     {
         if (!await _propiedad.PuedeVerRamaDePatrocinioAsync(User, memberId, ct)) return Ajeno();
 
-        var result = await _mediator.Send(new GetCarBonusBranchQuery(memberId), ct);
+        var result = await _mediator.Send(new GetCarBonusBranchQuery(memberId, month), ct);
         if (!result.IsSuccess)
             return BadRequest(ApiResponse<CarBonusBranchDto>.Fail(result.ErrorCode!, result.Error!));
         return Ok(ApiResponse<CarBonusBranchDto>.Ok(result.Value!));

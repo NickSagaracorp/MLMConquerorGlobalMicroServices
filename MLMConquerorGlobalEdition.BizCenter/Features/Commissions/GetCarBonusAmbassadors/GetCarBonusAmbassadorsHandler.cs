@@ -1,4 +1,4 @@
-using MediatR;
+﻿using MediatR;
 using MLMConquerorGlobalEdition.BizCenter.DTOs.Commissions;
 using MLMConquerorGlobalEdition.Repository.Services.Commissions;
 using MLMConquerorGlobalEdition.SharedKernel;
@@ -20,7 +20,7 @@ public class GetCarBonusAmbassadorsHandler : IRequestHandler<GetCarBonusAmbassad
     public async Task<Result<List<CarBonusAmbassadorDto>>> Handle(GetCarBonusAmbassadorsQuery request, CancellationToken ct)
     {
         var items = await _service.GetCarBonusAmbassadorsAsync(
-            _currentUser.MemberId, request.From, request.To, ct);
+            _currentUser.MemberId, request.Month, ct);
 
         var mapped = items.Select(v => new CarBonusAmbassadorDto
         {

@@ -68,10 +68,15 @@ public class CalculateCarBonusHandler : IRequestHandler<CalculateCarBonusCommand
                 "ALREADY_CALCULATED",
                 $"Car Bonus for {periodDate:yyyy-MM} was already calculated.");
 
+        // El mes se califica con los datos de ese mes, no con los de hoy: cuentan las suscripciones que estaban
+        // activas al cierre del mes (dia 1 del siguiente), con su estado de entonces (SuscripcionesAlCorte). Un mes
+        // en curso se cierra en el futuro, asi que cuenta el estado de hoy.
+        var activasAlCierre = _db.MembershipSubscriptions.AsNoTracking()
+            .ActivasAl(_db.MembershipStatusHistories.AsNoTracking(), monthEnd);
+
         // Suscripciones activas en una sola lectura: salen los embajadores (Elite/Turbo) y los puntos
         // personales de cada uno (su suscripcion activa mas reciente), sin una consulta por embajador.
-        var subs = await _db.MembershipSubscriptions.AsNoTracking()
-            .Where(s => s.SubscriptionStatus == MembershipStatus.Active && !s.IsDeleted)
+        var subs = await activasAlCierre
             .Select(s => new { s.MemberId, s.MembershipLevelId, s.CreationDate })
             .ToListAsync(ct);
 
@@ -106,8 +111,7 @@ public class CalculateCarBonusHandler : IRequestHandler<CalculateCarBonusCommand
         // ToDictionary. Los puntos de cada miembro salen de su suscripción activa más reciente.
         var activos = await (
             from g   in _db.GenealogyTree.AsNoTracking().CurrentUnder(HierarchyId.GetRoot())
-            join sub in _db.MembershipSubscriptions.AsNoTracking() on g.MemberId equals sub.MemberId
-            where sub.SubscriptionStatus == MembershipStatus.Active && !sub.IsDeleted
+            join sub in activasAlCierre on g.MemberId equals sub.MemberId
             select new { g.MemberId, g.Node, sub.MembershipLevelId, sub.CreationDate }
         ).ToListAsync(ct);
 

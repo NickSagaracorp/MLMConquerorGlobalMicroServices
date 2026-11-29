@@ -1,4 +1,4 @@
-using MediatR;
+﻿using MediatR;
 using MLMConquerorGlobalEdition.BizCenter.DTOs.Commissions;
 using MLMConquerorGlobalEdition.Repository.Services.Commissions;
 using MLMConquerorGlobalEdition.SharedKernel;
@@ -13,7 +13,7 @@ public class GetCarBonusBranchHandler : IRequestHandler<GetCarBonusBranchQuery, 
 
     public async Task<Result<CarBonusBranchDto>> Handle(GetCarBonusBranchQuery request, CancellationToken ct)
     {
-        var v = await _service.GetCarBonusBranchAsync(request.BranchMemberId, ct);
+        var v = await _service.GetCarBonusBranchAsync(request.BranchMemberId, request.Month, ct);
 
         var dto = new CarBonusBranchDto
         {

@@ -150,9 +150,10 @@ public class AdminMemberCommissionsController : ControllerBase
     // ─── Boost Bonus ──────────────────────────────────────────────────────
 
     [HttpGet("boost-bonus/week-stats")]
-    public async Task<IActionResult> GetBoostBonusWeekStats(string memberId, CancellationToken ct = default)
+    public async Task<IActionResult> GetBoostBonusWeekStats(
+        string memberId, [FromQuery] DateTime? week = null, CancellationToken ct = default)
         => Ok(ApiResponse<BoostBonusWeekStatsView>.Ok(
-            await _service.GetBoostBonusWeekStatsAsync(memberId, ct)));
+            await _service.GetBoostBonusWeekStatsAsync(memberId, week, ct)));
 
     [HttpGet("boost-bonus/summary")]
     public async Task<IActionResult> GetBoostBonusSummary(string memberId, CancellationToken ct = default)
@@ -168,156 +169,12 @@ public class AdminMemberCommissionsController : ControllerBase
         => Ok(ApiResponse<PagedResult<CommissionEarningView>>.Ok(
             await _service.GetBoostBonusAsync(memberId, page, pageSize, ct)));
 
-    /// <summary>
-    /// GET /boost-bonus/enrollments — admin-only week-selector view of new Elite/Turbo
-    /// enrollments in the downline. Not duplicated in BizCenter.
-    /// </summary>
+    /// <summary>GET /boost-bonus/enrollments?week=yyyy-MM-dd — altas de esa semana en el equipo (el mismo servicio que el BizCenter).</summary>
     [HttpGet("boost-bonus/enrollments")]
     public async Task<IActionResult> GetBoostBonusEnrollments(
-        string memberId,
-        [FromQuery] string week = "current",
-        CancellationToken ct = default)
-    {
-        var today            = DateTime.UtcNow;
-        var daysToMon        = (int)today.DayOfWeek == 0 ? -6 : -((int)today.DayOfWeek - 1);
-        var currentWeekStart = today.AddDays(daysToMon).Date;
-
-        DateTime weekStart;
-        if (week == "current" || !DateTime.TryParse(week, out var parsedDate))
-            weekStart = currentWeekStart;
-        else
-            weekStart = parsedDate.Date.AddDays(-(((int)parsedDate.DayOfWeek + 6) % 7));
-
-        var weekEnd = weekStart.AddDays(7);
-
-        var availableWeeks = Enumerable.Range(0, 8)
-            .Select(i =>
-            {
-                var ws = currentWeekStart.AddDays(-7 * i);
-                return new BoostWeekOptionDto
-                {
-                    Value = i == 0 ? "current" : ws.ToString("yyyy-MM-dd"),
-                    Label = i == 0 ? "Current Week" : $"Week of {ws:MMM d, yyyy}"
-                };
-            })
-            .ToList();
-
-        int[] eligibleLevelIds = [3, 4];
-        var hierarchyFilter    = $"/{memberId}/";
-        var me                 = await _db.GenealogyTree.AsNoTracking().NodeOfAsync(memberId, ct); // Equipo por Node
-
-        var rawEnrollments = await (
-            from mp  in _db.MemberProfiles.AsNoTracking()
-            join g   in _db.GenealogyTree.AsNoTracking().CurrentUnder(me)  on mp.MemberId           equals g.MemberId
-            join sub in _db.MembershipSubscriptions.AsNoTracking()  on mp.MemberId           equals sub.MemberId
-            join ml  in _db.MembershipLevels.AsNoTracking()         on sub.MembershipLevelId equals ml.Id
-            where mp.EnrollDate >= weekStart
-               && mp.EnrollDate <  weekEnd
-               && eligibleLevelIds.Contains(sub.MembershipLevelId)
-            select new
-            {
-                mp.MemberId,
-                MemberName        = mp.FirstName + " " + mp.LastName,
-                mp.Email,
-                mp.EnrollDate,
-                g.HierarchyPath,
-                sub.MembershipLevelId,
-                sub.SubscriptionStatus,
-                sub.RenewalDate,
-                MembershipType    = ml.Name
-            }
-        ).ToListAsync(ct);
-
-        var deduped = rawEnrollments
-            .GroupBy(m => m.MemberId)
-            .Select(g => g.OrderByDescending(m => m.SubscriptionStatus == MembershipStatus.Active ? 1 : 0)
-                          .ThenByDescending(m => m.EnrollDate)
-                          .First())
-            .OrderBy(m => m.EnrollDate)
-            .ToList();
-
-        var enrolledMemberIds = deduped.Select(m => m.MemberId).ToList();
-
-        var orderNoData = enrolledMemberIds.Count > 0
-            ? await _db.Orders.AsNoTracking()
-                .Where(o => enrolledMemberIds.Contains(o.MemberId)
-                         && o.Status == Domain.Entities.Orders.OrderStatus.Completed)
-                .Select(o => new { o.MemberId, o.OrderNo, o.CreationDate })
-                .ToListAsync(ct)
-            : new();
-
-        var orderNoMap = orderNoData
-            .GroupBy(x => x.MemberId)
-            .ToDictionary(
-                g => g.Key,
-                g => g.OrderByDescending(x => x.CreationDate).First().OrderNo ?? g.Key);
-
-        var pointsData = enrolledMemberIds.Count > 0
-            ? await (
-                from o  in _db.Orders.AsNoTracking()
-                join od in _db.OrderDetails.AsNoTracking() on o.Id equals od.OrderId
-                join p  in _db.Products.AsNoTracking()     on od.ProductId equals p.Id
-                where enrolledMemberIds.Contains(o.MemberId)
-                   && o.Status == Domain.Entities.Orders.OrderStatus.Completed
-                select new { o.MemberId, Points = od.Quantity * p.QualificationPoins }
-              ).ToListAsync(ct)
-            : new();
-
-        var pointsMap = pointsData
-            .GroupBy(x => x.MemberId)
-            .ToDictionary(g => g.Key, g => g.Sum(x => x.Points));
-
-        static string GetLegMemberId(string path, string filter)
-        {
-            var idx = path.IndexOf(filter, StringComparison.Ordinal);
-            if (idx < 0) return string.Empty;
-            var after = path[(idx + filter.Length)..];
-            var slash = after.IndexOf('/');
-            return slash > 0 ? after[..slash] : after.TrimEnd('/');
-        }
-
-        var legMemberIds = deduped
-            .Select(m => GetLegMemberId(m.HierarchyPath, hierarchyFilter))
-            .Where(id => !string.IsNullOrEmpty(id))
-            .Distinct()
-            .ToList();
-
-        var legNameMap = await _db.MemberProfiles
-            .AsNoTracking()
-            .Where(mp => legMemberIds.Contains(mp.MemberId))
-            .Select(mp => new { mp.MemberId, FullName = mp.FirstName + " " + mp.LastName })
-            .ToDictionaryAsync(x => x.MemberId, x => x.FullName.Trim(), ct);
-
-        var enrollmentItems = deduped
-            .Select(m =>
-            {
-                var legId = GetLegMemberId(m.HierarchyPath, hierarchyFilter);
-                return new BoostEnrollmentItemDto
-                {
-                    MemberId           = m.MemberId,
-                    OrderNo            = orderNoMap.TryGetValue(m.MemberId, out var no) ? no : m.MemberId,
-                    MemberName         = m.MemberName.Trim(),
-                    MembershipType     = m.MembershipType,
-                    Email              = m.Email ?? string.Empty,
-                    LegName            = legNameMap.TryGetValue(legId, out var name) ? name : legId,
-                    EnrollmentDate     = m.EnrollDate,
-                    NextRebillingDate  = m.RenewalDate,
-                    IsRebillingActive  = m.SubscriptionStatus == MembershipStatus.Active,
-                    IsRebillingPending = m.SubscriptionStatus == MembershipStatus.Pending,
-                    Points             = pointsMap.TryGetValue(m.MemberId, out var pts) ? pts : 0
-                };
-            })
-            .ToList();
-
-        var response = new BoostEnrollmentResponseDto
-        {
-            AvailableWeeks      = availableWeeks,
-            GoldEnrollments     = enrollmentItems,
-            PlatinumEnrollments = enrollmentItems
-        };
-
-        return Ok(ApiResponse<BoostEnrollmentResponseDto>.Ok(response));
-    }
+        string memberId, [FromQuery] DateTime? week = null, CancellationToken ct = default)
+        => Ok(ApiResponse<BoostEnrollmentsView>.Ok(
+            await _service.GetBoostBonusEnrollmentsAsync(memberId, week, ct)));
 
     // ─── Car Bonus ────────────────────────────────────────────────────────
 
@@ -338,17 +195,20 @@ public class AdminMemberCommissionsController : ControllerBase
     }
 
     [HttpGet("car-bonus/stats")]
-    public async Task<IActionResult> GetCarBonusStats(string memberId, CancellationToken ct = default)
-        => Ok(ApiResponse<CarBonusStatsView>.Ok(await _service.GetCarBonusStatsAsync(memberId, ct)));
+    public async Task<IActionResult> GetCarBonusStats(
+        string memberId, [FromQuery] DateTime? month = null, CancellationToken ct = default)
+        => Ok(ApiResponse<CarBonusStatsView>.Ok(await _service.GetCarBonusStatsAsync(memberId, month, ct)));
 
     [HttpGet("car-bonus/ambassadors")]
-    public async Task<IActionResult> GetCarBonusAmbassadors(string memberId, CancellationToken ct = default)
+    public async Task<IActionResult> GetCarBonusAmbassadors(
+        string memberId, [FromQuery] DateTime? month = null, CancellationToken ct = default)
         => Ok(ApiResponse<List<CarBonusAmbassadorView>>.Ok(
-            await _service.GetCarBonusAmbassadorsAsync(memberId, from: null, to: null, ct)));
+            await _service.GetCarBonusAmbassadorsAsync(memberId, month, ct)));
 
     [HttpGet("car-bonus/ambassadors/{branchMemberId}/branch")]
-    public async Task<IActionResult> GetCarBonusBranch(string branchMemberId, CancellationToken ct = default)
-        => Ok(ApiResponse<CarBonusBranchView>.Ok(await _service.GetCarBonusBranchAsync(branchMemberId, ct)));
+    public async Task<IActionResult> GetCarBonusBranch(
+        string branchMemberId, [FromQuery] DateTime? month = null, CancellationToken ct = default)
+        => Ok(ApiResponse<CarBonusBranchView>.Ok(await _service.GetCarBonusBranchAsync(branchMemberId, month, ct)));
 
     // ─── Fast Start Bonus — Admin Backfill (mutating, admin-only) ─────────
 
@@ -569,35 +429,5 @@ public class AdminMemberCommissionsController : ControllerBase
             nextW3Start  = activeWindow == 2 ? (DateTime?)countdown.FastStartBonus3Start : null,
             nextW3End    = activeWindow == 2 ? (DateTime?)countdown.FastStartBonus3End   : null
         }));
-    }
-
-    // ─── Admin-only DTOs (week-selector enrollments view) ─────────────────
-
-    public class BoostWeekOptionDto
-    {
-        public string Value { get; set; } = string.Empty;
-        public string Label { get; set; } = string.Empty;
-    }
-
-    public class BoostEnrollmentResponseDto
-    {
-        public List<BoostWeekOptionDto>     AvailableWeeks      { get; set; } = new();
-        public List<BoostEnrollmentItemDto> GoldEnrollments     { get; set; } = new();
-        public List<BoostEnrollmentItemDto> PlatinumEnrollments { get; set; } = new();
-    }
-
-    public class BoostEnrollmentItemDto
-    {
-        public string    MemberId           { get; set; } = string.Empty;
-        public string    OrderNo            { get; set; } = string.Empty;
-        public string    MemberName         { get; set; } = string.Empty;
-        public string    MembershipType     { get; set; } = string.Empty;
-        public string    Email              { get; set; } = string.Empty;
-        public string    LegName            { get; set; } = string.Empty;
-        public DateTime  EnrollmentDate     { get; set; }
-        public DateTime? NextRebillingDate  { get; set; }
-        public bool      IsRebillingActive  { get; set; }
-        public bool      IsRebillingPending { get; set; }
-        public int       Points             { get; set; }
     }
 }

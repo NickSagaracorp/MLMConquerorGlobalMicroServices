@@ -1,4 +1,4 @@
-using MediatR;
+﻿using MediatR;
 using MLMConquerorGlobalEdition.BizCenter.DTOs.Commissions;
 using MLMConquerorGlobalEdition.Repository.Services.Commissions;
 using MLMConquerorGlobalEdition.SharedKernel;
@@ -19,7 +19,7 @@ public class GetCarBonusStatsHandler : IRequestHandler<GetCarBonusStatsQuery, Re
 
     public async Task<Result<CarBonusStatsDto>> Handle(GetCarBonusStatsQuery request, CancellationToken ct)
     {
-        var v = await _service.GetCarBonusStatsAsync(_currentUser.MemberId, ct);
+        var v = await _service.GetCarBonusStatsAsync(_currentUser.MemberId, request.Month, ct);
 
         return Result<CarBonusStatsDto>.Success(new CarBonusStatsDto
         {
@@ -27,7 +27,15 @@ public class GetCarBonusStatsHandler : IRequestHandler<GetCarBonusStatsQuery, Re
             EligiblePoints   = v.EligiblePoints,
             ProgressPercent  = v.ProgressPercent,
             TeamPointsTarget = v.TeamPointsTarget,
-            MonthLabel       = v.MonthLabel
+            MonthLabel           = v.MonthLabel,
+            Month                = v.Month,
+            FirstMonth           = v.FirstMonth,
+            IsCurrent            = v.IsCurrent,
+            PersonalPoints       = v.PersonalPoints,
+            PersonalPointsTarget = v.PersonalPointsTarget,
+            Qualified            = v.Qualified,
+            Calculated           = v.Calculated,
+            PaidAmount           = v.PaidAmount
         });
     }
 }

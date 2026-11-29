@@ -1527,4 +1527,13 @@
   <data name="AnnualFee.Error.Unavailable" xml:space="preserve"><value>No pudimos confirmar el pago. Vuelve a intentarlo: lo reconoceremos y no te cobraremos dos veces.</value></data>
   <data name="AnnualFee.Error.Generic" xml:space="preserve"><value>No se pudo pagar la cuota anual. Inténtalo más tarde.</value></data>
   <data name="AnnualFee.Error.MembershipOnHold" xml:space="preserve"><value>Tu membresía está en espera, así que ahora no hay cuota anual que pagar.</value></data>
+  <data name="Period.BackToCurrent" xml:space="preserve"><value>Volver al actual</value></data>
+  <data name="Bonus.Qualified" xml:space="preserve"><value>Calificado</value></data>
+  <data name="Bonus.NotQualified" xml:space="preserve"><value>No calificado</value></data>
+  <data name="Bonus.InProgress" xml:space="preserve"><value>En curso</value></data>
+  <data name="Bonus.NotCalculatedYet" xml:space="preserve"><value>Aún sin calcular</value></data>
+  <data name="Bonus.PaidAmount" xml:space="preserve"><value>Pagado: {0}</value></data>
+  <data name="Car.PersonalPointsOf" xml:space="preserve"><value>Puntos personales: {0} de {1}</value></data>
+  <data name="Boost.LifetimeRankOf" xml:space="preserve"><value>Rango de por vida: {0}</value></data>
+  <data name="Boost.CountsForYou" xml:space="preserve"><value>Te cuenta</value></data>
 </root>

@@ -1,4 +1,4 @@
-using MediatR;
+﻿using MediatR;
 using MLMConquerorGlobalEdition.BizCenter.DTOs.Commissions;
 using MLMConquerorGlobalEdition.Repository.Services.Commissions;
 using MLMConquerorGlobalEdition.SharedKernel;
@@ -19,7 +19,7 @@ public class GetBoostBonusWeekStatsHandler : IRequestHandler<GetBoostBonusWeekSt
 
     public async Task<Result<BoostBonusWeekStatsDto>> Handle(GetBoostBonusWeekStatsQuery request, CancellationToken ct)
     {
-        var v = await _service.GetBoostBonusWeekStatsAsync(_currentUser.MemberId, ct);
+        var v = await _service.GetBoostBonusWeekStatsAsync(_currentUser.MemberId, request.Week, ct);
 
         return Result<BoostBonusWeekStatsDto>.Success(new BoostBonusWeekStatsDto
         {
@@ -31,7 +31,15 @@ public class GetBoostBonusWeekStatsHandler : IRequestHandler<GetBoostBonusWeekSt
             GoldPoints           = v.GoldPoints,
             GoldPointsTarget     = v.GoldPointsTarget,
             PlatinumPoints       = v.PlatinumPoints,
-            PlatinumPointsTarget = v.PlatinumPointsTarget
+            PlatinumPointsTarget = v.PlatinumPointsTarget,
+            WeekStart            = v.WeekStart,
+            FirstWeek            = v.FirstWeek,
+            IsCurrent            = v.IsCurrent,
+            LifetimeRankName     = v.LifetimeRankName,
+            GoldQualified        = v.GoldQualified,
+            PlatinumQualified    = v.PlatinumQualified,
+            Calculated           = v.Calculated,
+            PaidAmount           = v.PaidAmount
         });
     }
 }

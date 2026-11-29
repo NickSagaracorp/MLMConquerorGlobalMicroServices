@@ -108,8 +108,11 @@ public class CalculateBoostBonusHandler
 
         // ── Step 3: Lifetime rank SortOrder per ambassador ─────────────────────
         // Comp plan: eligibility uses lifetime rank (highest ever achieved), not current rank.
+        // El de esa semana: solo los rangos alcanzados antes del lunes siguiente (un rango de despues no
+        // califica una semana que ya paso).
         var ambassadorLifetimeRanks = await _db.MemberRankHistories
             .AsNoTracking()
+            .Where(h => h.AchievedAt < weekEnd)
             .Join(_db.RankDefinitions.AsNoTracking(),
                   h => h.RankDefinitionId, d => d.Id,
                   (h, d) => new { h.MemberId, d.SortOrder })
@@ -137,6 +140,7 @@ public class CalculateBoostBonusHandler
 
         var skipped = new List<string>();
 
+        var rangosDeNivel = boostTypes.Select(t => t.LifeTimeRank).ToList();
         foreach (var newMemberId in eligibleNewMemberIds)
         {
             if (!newMemberPaths.TryGetValue(newMemberId, out var path) || string.IsNullOrEmpty(path))
@@ -145,63 +149,20 @@ public class CalculateBoostBonusHandler
                 continue;
             }
 
-            // segments = ["ROOT", "A", "B", ..., "newMemberId"]
-            var segments    = path.Split('/', StringSplitOptions.RemoveEmptyEntries);
-            int searchStart = segments.Length - 2; // direct parent of new member
-            int tierIdx     = 0;                   // next unfilled tier index
-            bool anyCredited = false;
+            // segments = ["ROOT", "A", "B", ..., "newMemberId"]; la regla vive en BoostCreditos (la usa tambien
+            // la pantalla del Boost).
+            var segments = path.Split('/', StringSplitOptions.RemoveEmptyEntries);
+            var creditos = BoostCreditos.DeUnAlta(segments, rangosDeNivel,
+                id => ambassadorLifetimeRanks.TryGetValue(id, out var r) ? r : null);
 
-            while (tierIdx < boostTypes.Count && searchStart >= 0)
+            foreach (var (nivel, upline, pierna) in creditos)
             {
-                var requiredTier = boostTypes[tierIdx]; // lowest unfilled tier
-                string creditedUpline = string.Empty;
-                string legId          = string.Empty;
-                int    foundIndex     = -1;
-
-                for (int i = searchStart; i >= 0; i--)
-                {
-                    var ancestorId = segments[i];
-                    if (ambassadorLifetimeRanks.TryGetValue(ancestorId, out var rank)
-                        && rank >= requiredTier.LifeTimeRank)
-                    {
-                        creditedUpline = ancestorId;
-                        legId          = segments[i + 1];
-                        foundIndex     = i;
-
-                        // Find the HIGHEST tier this ancestor qualifies for.
-                        // Tiers are ordered ascending — iterate forward from tierIdx.
-                        int highestTierIdx = tierIdx;
-                        for (int t = tierIdx + 1; t < boostTypes.Count; t++)
-                        {
-                            if (rank >= boostTypes[t].LifeTimeRank)
-                                highestTierIdx = t;
-                            else
-                                break;
-                        }
-
-                        // Credit them in every unfilled tier their rank covers (Gold and Platinum for a
-                        // Platinum-or-higher first ancestor; only Platinum if a Gold was found below).
-                        for (int t = tierIdx; t <= highestTierIdx; t++)
-                        {
-                            var creditedTier = boostTypes[t];
-                            if (!tierCreditMaps[creditedTier.Id].TryGetValue(creditedUpline, out var list))
-                                tierCreditMaps[creditedTier.Id][creditedUpline] = list = [];
-                            list.Add((NewMemberId: newMemberId, LegId: legId));
-                        }
-
-                        // Advance past all credited tiers and continue strictly ABOVE this ancestor.
-                        tierIdx     = highestTierIdx + 1;
-                        searchStart = foundIndex - 1;
-                        anyCredited = true;
-                        break;
-                    }
-                }
-
-                if (string.IsNullOrEmpty(creditedUpline))
-                    break; // tree exhausted for this tier
+                var map = tierCreditMaps[boostTypes[nivel].Id];
+                if (!map.TryGetValue(upline, out var list)) map[upline] = list = [];
+                list.Add((NewMemberId: newMemberId, LegId: pierna));
             }
 
-            if (!anyCredited)
+            if (creditos.Count == 0)
                 skipped.Add($"{newMemberId}: no Gold/Platinum rank upline found in enrollment tree.");
         }
 
@@ -220,7 +181,7 @@ public class CalculateBoostBonusHandler
 
             foreach (var (uplineId, credits) in creditMap)
             {
-                var counted = CountedMembers(credits, commType.NewMembers, commType.MaxEnrollmentTeamPointsPerBranch);
+                var counted = BoostCreditos.Contados(credits.Select(c => (c.NewMemberId, c.LegId)), commType.NewMembers, commType.MaxEnrollmentTeamPointsPerBranch);
                 var capped  = counted.Count;
 
                 if (commType.NewMembers > 0 && capped < commType.NewMembers)
@@ -276,21 +237,6 @@ public class CalculateBoostBonusHandler
             PeriodDate            = weekStart,
             SkippedReasons        = skipped
         });
-    }
-
-    // Caps each enrollment-tree leg at floor(threshold * maxPerBranch) new members and returns the
-    // members that count. Gold (threshold=6, cap=0.5) → max 3 per leg. Platinum (12, 0.5) → max 6 per leg.
-    private static List<string> CountedMembers(
-        List<(string NewMemberId, string LegId)> credits,
-        int threshold,
-        double maxPerBranch)
-    {
-        if (threshold == 0) return credits.Select(c => c.NewMemberId).Distinct().ToList();
-        var capPerLeg = (int)Math.Floor(threshold * maxPerBranch);
-        return credits
-            .GroupBy(c => c.LegId)
-            .SelectMany(g => g.Select(c => c.NewMemberId).Distinct().Take(capPerLeg))
-            .ToList();
     }
 
     private CommissionEarning MakeEarning(

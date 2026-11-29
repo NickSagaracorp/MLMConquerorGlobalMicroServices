@@ -1,4 +1,4 @@
-using MLMConquerorGlobalEdition.SharedKernel;
+﻿using MLMConquerorGlobalEdition.SharedKernel;
 
 namespace MLMConquerorGlobalEdition.Repository.Services.Commissions;
 
@@ -62,21 +62,25 @@ public interface ICommissionsService
     Task<BoostBonusMemberSummaryView> GetBoostBonusMemberSummaryAsync(
         string memberId, CancellationToken ct = default);
 
+    /// <summary>La semana que empieza el lunes de <paramref name="week"/> (null = la semana en curso).</summary>
     Task<BoostBonusWeekStatsView> GetBoostBonusWeekStatsAsync(
-        string memberId, CancellationToken ct = default);
+        string memberId, DateTime? week = null, CancellationToken ct = default);
+
+    Task<BoostEnrollmentsView> GetBoostBonusEnrollmentsAsync(
+        string memberId, DateTime? week = null, CancellationToken ct = default);
 
     Task<PagedResult<CommissionEarningView>> GetCarBonusAsync(
         string memberId, int page, int pageSize,
         DateTime? from, DateTime? to,
         CancellationToken ct = default);
 
+    /// <summary>El mes de <paramref name="month"/> (null = el mes en curso), con los datos al cierre de ese mes.</summary>
     Task<CarBonusStatsView> GetCarBonusStatsAsync(
-        string memberId, CancellationToken ct = default);
+        string memberId, DateTime? month = null, CancellationToken ct = default);
 
     Task<List<CarBonusAmbassadorView>> GetCarBonusAmbassadorsAsync(
-        string memberId, DateTime? from, DateTime? to,
-        CancellationToken ct = default);
+        string memberId, DateTime? month = null, CancellationToken ct = default);
 
     Task<CarBonusBranchView> GetCarBonusBranchAsync(
-        string branchMemberId, CancellationToken ct = default);
+        string branchMemberId, DateTime? month = null, CancellationToken ct = default);
 }

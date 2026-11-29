@@ -1491,4 +1491,13 @@
   <data name="AnnualFee.Error.Unavailable" xml:space="preserve"><value>결제를 확인하지 못했습니다. 다시 시도하세요. 결제를 인식하므로 중복 청구되지 않습니다.</value></data>
   <data name="AnnualFee.Error.Generic" xml:space="preserve"><value>연회비를 결제하지 못했습니다. 나중에 다시 시도하세요.</value></data>
   <data name="AnnualFee.Error.MembershipOnHold" xml:space="preserve"><value>멤버십이 보류 중이므로 지금은 납부할 연회비가 없습니다.</value></data>
+  <data name="Period.BackToCurrent" xml:space="preserve"><value>현재로 돌아가기</value></data>
+  <data name="Bonus.Qualified" xml:space="preserve"><value>자격 충족</value></data>
+  <data name="Bonus.NotQualified" xml:space="preserve"><value>자격 미충족</value></data>
+  <data name="Bonus.InProgress" xml:space="preserve"><value>진행 중</value></data>
+  <data name="Bonus.NotCalculatedYet" xml:space="preserve"><value>아직 계산되지 않음</value></data>
+  <data name="Bonus.PaidAmount" xml:space="preserve"><value>지급액: {0}</value></data>
+  <data name="Car.PersonalPointsOf" xml:space="preserve"><value>개인 포인트: {0} / {1}</value></data>
+  <data name="Boost.LifetimeRankOf" xml:space="preserve"><value>평생 등급: {0}</value></data>
+  <data name="Boost.CountsForYou" xml:space="preserve"><value>내 실적으로 인정</value></data>
 </root>

@@ -1,4 +1,5 @@
-using Microsoft.EntityFrameworkCore;
+﻿using Microsoft.EntityFrameworkCore;
+using MLMConquerorGlobalEdition.Domain.Entities.Commission;
 using MLMConquerorGlobalEdition.Domain.Entities.Membership;
 using MLMConquerorGlobalEdition.Domain.Entities.Orders;
 using MLMConquerorGlobalEdition.Domain.Enums;
@@ -566,120 +567,252 @@ public class CommissionsService : ICommissionsService
         };
     }
 
-    // ─── Boost bonus week stats ───────────────────────────────────────────
-    public async Task<BoostBonusWeekStatsView> GetBoostBonusWeekStatsAsync(
-        string memberId, CancellationToken ct = default)
-    {
-        var today      = _clock.Now;
-        var dayOfWeek  = (int)today.DayOfWeek;
-        var daysToMon  = dayOfWeek == 0 ? -6 : -(dayOfWeek - 1);
-        var weekStart  = today.AddDays(daysToMon).Date;
-        var weekEnd    = weekStart.AddDays(7);
+    // ─── Periodos del Boost (semana) y del Car (mes) ────────────────────────
+    // Se puede ver cualquier semana o mes desde el alta del miembro, con los datos de entonces: las suscripciones
+    // activas al cierre (SuscripcionesAlCorte) y el rango de por vida alcanzado antes del cierre. Con la misma regla
+    // que el motor (BoostCreditos), para que la pantalla diga lo mismo que se paga.
 
-        // Resolve boost thresholds from CommissionTypes
-        var boostTypes = await _db.CommissionTypes
-            .AsNoTracking()
-            .Where(t => t.IsActive && !t.IsPaidOnSignup && !t.ResidualBased
-                     && !t.IsSponsorBonus && t.CommissionCategoryId == BoostBonusCategoryId)
-            .OrderBy(t => t.LifeTimeRank)
+    private static DateTime LunesDe(DateTime d) => d.Date.AddDays(-(((int)d.DayOfWeek + 6) % 7));
+    private static DateTime PrimeroDe(DateTime d) => new(d.Year, d.Month, 1);
+
+    private async Task<DateTime?> AltaDeAsync(string memberId, CancellationToken ct) =>
+        await _db.MemberProfiles.AsNoTracking()
+            .Where(m => m.MemberId == memberId)
+            .Select(m => (DateTime?)m.EnrollDate)
+            .FirstOrDefaultAsync(ct);
+
+    private sealed record AltaBoost(string MemberId, string HierarchyPath, int Points);
+
+    private sealed record SemanaBoost(
+        DateTime Inicio,
+        HierarchyId? Nodo,
+        List<CommissionType> Tipos,
+        List<AltaBoost> Altas,
+        List<HashSet<string>> ContadosPorNivel,
+        int? MiRango);
+
+    /// <summary>
+    /// Las altas Elite/Turbo de la semana en el equipo del miembro (misma regla que el motor: alta en la semana y
+    /// un pedido completado de un producto Elite o Turbo) y las que le cuentan en cada nivel del Boost.
+    /// </summary>
+    private async Task<SemanaBoost> SemanaBoostAsync(string memberId, DateTime? semana, CancellationToken ct)
+    {
+        var inicio = LunesDe(semana ?? _clock.Now);
+        var fin    = inicio.AddDays(7);
+
+        var tipos = await _db.CommissionTypes.AsNoTracking()
+            .Where(t => t.IsActive && !t.IsPaidOnSignup && !t.ResidualBased && !t.IsSponsorBonus && t.TriggerOrder > 0)
+            .OrderBy(t => t.LifeTimeRank).ThenBy(t => t.NewMembers)
             .ToListAsync(ct);
 
-        var goldType     = boostTypes.FirstOrDefault(t => t.Name.Contains("Gold",     StringComparison.OrdinalIgnoreCase));
-        var platinumType = boostTypes.FirstOrDefault(t => t.Name.Contains("Platinum", StringComparison.OrdinalIgnoreCase));
+        var me = await _db.GenealogyTree.AsNoTracking().NodeOfAsync(memberId, ct);
+        if (me is null || tipos.Count == 0)
+            return new SemanaBoost(inicio, me, tipos, [], tipos.Select(_ => new HashSet<string>()).ToList(), null);
 
-        int goldTarget     = goldType?.NewMembers     ?? 6;
-        int platinumTarget = platinumType?.NewMembers ?? 12;
+        int[] niveles = [3, 4];
+        var altas = await (
+            from mp in _db.MemberProfiles.AsNoTracking()
+            join g  in _db.GenealogyTree.AsNoTracking().CurrentUnder(me) on mp.MemberId equals g.MemberId
+            where mp.MemberId != memberId
+               && mp.EnrollDate >= inicio && mp.EnrollDate < fin
+               && (from o  in _db.Orders
+                   join od in _db.OrderDetails on o.Id equals od.OrderId
+                   join p  in _db.Products     on od.ProductId equals p.Id
+                   where o.MemberId == mp.MemberId && o.Status == OrderStatus.Completed
+                      && p.MembershipLevelId.HasValue && niveles.Contains(p.MembershipLevelId.Value)
+                   select o.Id).Any()
+            select new
+            {
+                mp.MemberId,
+                g.HierarchyPath,
+                Points = (from o  in _db.Orders
+                          join od in _db.OrderDetails on o.Id equals od.OrderId
+                          join p  in _db.Products     on od.ProductId equals p.Id
+                          where o.MemberId == mp.MemberId && o.Status == OrderStatus.Completed
+                          select od.Quantity * p.QualificationPoins).Sum()
+            }).ToListAsync(ct);
 
-        // New Elite/Turbo Active enrollments in downline this week
-        int[] eligibleLevelIds = [3, 4];
-        var hierarchyFilter    = $"/{memberId}/";
-        var me                 = await _db.GenealogyTree.AsNoTracking().NodeOfAsync(memberId, ct);
+        // Rango de por vida de cada miembro del equipo (y el propio) al cierre de la semana.
+        var rangos = await (
+            from h in _db.MemberRankHistories.AsNoTracking()
+            where h.AchievedAt < fin
+            join g in _db.GenealogyTree.AsNoTracking().CurrentUnder(me) on h.MemberId equals g.MemberId
+            join d in _db.RankDefinitions.AsNoTracking() on h.RankDefinitionId equals d.Id
+            group d.SortOrder by h.MemberId into gr
+            select new { MemberId = gr.Key, Rango = gr.Max() }
+        ).ToDictionaryAsync(x => x.MemberId, x => x.Rango, StringComparer.Ordinal, ct);
 
-        var downlineEnrollments = await (
-            from mp  in _db.MemberProfiles.AsNoTracking()
-            join g   in _db.GenealogyTree.AsNoTracking().CurrentUnder(me) on mp.MemberId equals g.MemberId
-            join sub in _db.MembershipSubscriptions.AsNoTracking() on mp.MemberId equals sub.MemberId
-            where mp.EnrollDate >= weekStart
-               && mp.EnrollDate <  weekEnd
-               && sub.SubscriptionStatus == MembershipStatus.Active
-               && eligibleLevelIds.Contains(sub.MembershipLevelId)
-            select new { mp.MemberId, g.HierarchyPath }
-        ).Distinct().ToListAsync(ct);
-
-        static string GetLeg(string path, string filter)
+        // Al miembro solo lo afectan los ascendientes entre el alta y el: se recorre ese tramo del camino.
+        var rangosDeNivel = tipos.Select(t => t.LifeTimeRank).ToList();
+        var creditos = tipos.Select(_ => new List<(string, string)>()).ToList();
+        foreach (var alta in altas)
         {
-            var idx = path.IndexOf(filter, StringComparison.Ordinal);
-            if (idx < 0) return string.Empty;
-            var after = path[(idx + filter.Length)..];
-            var slash = after.IndexOf('/');
-            return slash > 0 ? after[..slash] : after.TrimEnd('/');
+            var segmentos = alta.HierarchyPath.Split('/', StringSplitOptions.RemoveEmptyEntries);
+            var yo = Array.IndexOf(segmentos, memberId);
+            if (yo < 0) continue;
+            foreach (var (nivel, upline, pierna) in BoostCreditos.DeUnAlta(segmentos[yo..], rangosDeNivel,
+                         id => rangos.TryGetValue(id, out var r) ? r : null))
+                if (upline == memberId) creditos[nivel].Add((alta.MemberId, pierna));
         }
 
-        int CappedCount(int threshold)
-        {
-            if (threshold == 0) return downlineEnrollments.Count;
-            var capPerLeg = (int)Math.Floor(threshold * 0.5);
-            return downlineEnrollments
-                .Select(e => GetLeg(e.HierarchyPath, hierarchyFilter))
-                .GroupBy(leg => leg)
-                .Sum(g => Math.Min(g.Count(), capPerLeg));
-        }
+        var contados = tipos
+            .Select((t, i) => BoostCreditos.Contados(creditos[i], t.NewMembers, t.MaxEnrollmentTeamPointsPerBranch)
+                .ToHashSet(StringComparer.Ordinal))
+            .ToList();
 
-        // Qualification points per enrolled member from completed orders
-        var enrolledIds = downlineEnrollments.Select(e => e.MemberId).Distinct().ToList();
+        return new SemanaBoost(inicio, me, tipos,
+            altas.Select(a => new AltaBoost(a.MemberId, a.HierarchyPath, a.Points)).ToList(),
+            contados, rangos.TryGetValue(memberId, out var mio) ? mio : null);
+    }
 
-        Dictionary<string, int> pointsPerMember;
-        if (enrolledIds.Count > 0)
-        {
-            var memberPointsData = await (
-                from o  in _db.Orders.AsNoTracking()
-                join od in _db.OrderDetails.AsNoTracking() on o.Id equals od.OrderId
-                join p  in _db.Products.AsNoTracking()     on od.ProductId equals p.Id
-                where enrolledIds.Contains(o.MemberId)
-                   && o.Status == OrderStatus.Completed
-                select new { o.MemberId, Points = od.Quantity * p.QualificationPoins }
-            ).ToListAsync(ct);
+    private static int NivelDe(List<CommissionType> tipos, string nombre) =>
+        tipos.FindIndex(t => t.Name.Contains(nombre, StringComparison.OrdinalIgnoreCase));
 
-            pointsPerMember = memberPointsData
-                .GroupBy(x => x.MemberId)
-                .ToDictionary(g => g.Key, g => g.Sum(x => x.Points));
-        }
-        else
-        {
-            pointsPerMember = new Dictionary<string, int>();
-        }
+    // ─── Boost bonus week stats ───────────────────────────────────────────
+    public async Task<BoostBonusWeekStatsView> GetBoostBonusWeekStatsAsync(
+        string memberId, DateTime? week = null, CancellationToken ct = default)
+    {
+        var s     = await SemanaBoostAsync(memberId, week, ct);
+        var fin   = s.Inicio.AddDays(7);
+        var gold  = NivelDe(s.Tipos, "Gold");
+        var plat  = NivelDe(s.Tipos, "Platinum");
+        var puntosDe = s.Altas.ToDictionary(a => a.MemberId, a => a.Points, StringComparer.Ordinal);
 
-        var minProductPoints = enrolledIds.Count > 0
-            ? await _db.Products.AsNoTracking()
-                .Where(p => p.IsActive && !p.IsDeleted && p.QualificationPoins >= 6)
-                .MinAsync(p => (int?)p.QualificationPoins, ct) ?? 6
-            : 6;
+        int Meta(int i, int porDefecto) => i < 0 ? porDefecto : s.Tipos[i].NewMembers;
+        int Cuenta(int i) => i < 0 ? 0 : s.ContadosPorNivel[i].Count;
+        int Puntos(int i) => i < 0 ? 0 : s.ContadosPorNivel[i].Sum(id => puntosDe.GetValueOrDefault(id));
+        bool Califica(int i) => i >= 0 && Cuenta(i) > 0 && Cuenta(i) >= s.Tipos[i].NewMembers;
 
-        int CappedPoints(int threshold)
-        {
-            if (threshold == 0)
-                return downlineEnrollments.DistinctBy(e => e.MemberId)
-                    .Sum(e => pointsPerMember.TryGetValue(e.MemberId, out var pts) ? pts : 0);
-            var capPerLeg = (int)Math.Floor(threshold * 0.5);
-            return downlineEnrollments
-                .GroupBy(e => GetLeg(e.HierarchyPath, hierarchyFilter))
-                .Sum(g => g.DistinctBy(e => e.MemberId)
-                           .Take(capPerLeg)
-                           .Sum(e => pointsPerMember.TryGetValue(e.MemberId, out var p2) ? p2 : 0));
-        }
+        var minProductPoints = await _db.Products.AsNoTracking()
+            .Where(p => p.IsActive && !p.IsDeleted && p.QualificationPoins >= 6)
+            .MinAsync(p => (int?)p.QualificationPoins, ct) ?? 6;
 
+        var tipoIds = s.Tipos.Select(t => t.Id).ToList();
+        var pagado = await _db.CommissionEarnings.AsNoTracking()
+            .Where(e => e.BeneficiaryMemberId == memberId && tipoIds.Contains(e.CommissionTypeId)
+                     && e.PeriodDate >= s.Inicio && e.PeriodDate < fin
+                     && e.Status != CommissionEarningStatus.Cancelled)
+            .SumAsync(e => (decimal?)e.Amount, ct) ?? 0m;
+        var calculado = await _db.CommissionPeriodRuns.AsNoTracking()
+                            .AnyAsync(r => r.Bonus == CommissionPeriodRun.Boost && r.PeriodStart == s.Inicio, ct)
+                     || await _db.CommissionEarnings.AsNoTracking()
+                            .AnyAsync(e => tipoIds.Contains(e.CommissionTypeId)
+                                        && e.PeriodDate >= s.Inicio && e.PeriodDate < fin, ct);
+
+        var rango = s.MiRango is { } orden
+            ? await _db.RankDefinitions.AsNoTracking().Where(d => d.SortOrder == orden)
+                .Select(d => d.Name).FirstOrDefaultAsync(ct) ?? string.Empty
+            : string.Empty;
+        var alta = await AltaDeAsync(memberId, ct);
+
+        int goldTarget = Meta(gold, 6), platinumTarget = Meta(plat, 12);
         return new BoostBonusWeekStatsView
         {
-            WeekLabel            = $"Week of {weekStart:MMM d} - {weekStart.AddDays(6):MMM d}",
-            GoldCount            = CappedCount(goldTarget),
-            PlatinumCount        = CappedCount(platinumTarget),
+            WeekLabel            = $"Week of {s.Inicio:MMM d} - {s.Inicio.AddDays(6):MMM d, yyyy}",
+            GoldCount            = Cuenta(gold),
+            PlatinumCount        = Cuenta(plat),
             GoldTarget           = goldTarget,
             PlatinumTarget       = platinumTarget,
-            GoldPoints           = CappedPoints(goldTarget),
+            GoldPoints           = Puntos(gold),
             GoldPointsTarget     = goldTarget * minProductPoints,
-            PlatinumPoints       = CappedPoints(platinumTarget),
-            PlatinumPointsTarget = platinumTarget * minProductPoints
+            PlatinumPoints       = Puntos(plat),
+            PlatinumPointsTarget = platinumTarget * minProductPoints,
+            WeekStart            = s.Inicio,
+            FirstWeek            = LunesDe(alta ?? s.Inicio),
+            IsCurrent            = s.Inicio == LunesDe(_clock.Now),
+            LifetimeRankName     = rango,
+            GoldQualified        = Califica(gold),
+            PlatinumQualified    = Califica(plat),
+            Calculated           = calculado,
+            PaidAmount           = pagado
         };
+    }
+
+    // ─── Boost bonus enrollments of a week ────────────────────────────────
+    public async Task<BoostEnrollmentsView> GetBoostBonusEnrollmentsAsync(
+        string memberId, DateTime? week = null, CancellationToken ct = default)
+    {
+        var s = await SemanaBoostAsync(memberId, week, ct);
+        var vista = new BoostEnrollmentsView { WeekStart = s.Inicio };
+        if (s.Altas.Count == 0 || s.Nodo is null) return vista;
+
+        var fin = s.Inicio.AddDays(7);
+        // Los datos de cada alta, por el mismo tramo del arbol y la misma semana (sin un IN de ids). La suscripcion
+        // va en su propia lectura y se elige en memoria: pedirla con FirstOrDefault dentro de la proyeccion la
+        // traduce a un ROW_NUMBER sobre TODAS las suscripciones de la base (1,7 s con el millon para 19 altas).
+        var altasDeLaSemana =
+            from mp in _db.MemberProfiles.AsNoTracking()
+            join g  in _db.GenealogyTree.AsNoTracking().CurrentUnder(s.Nodo) on mp.MemberId equals g.MemberId
+            where mp.MemberId != memberId && mp.EnrollDate >= s.Inicio && mp.EnrollDate < fin
+            select mp;
+        var datos = await altasDeLaSemana
+            .Select(mp => new
+            {
+                mp.MemberId,
+                Nombre = mp.FirstName + " " + mp.LastName,
+                mp.Email,
+                mp.EnrollDate,
+                OrderNo = _db.Orders
+                    .Where(o => o.MemberId == mp.MemberId && o.Status == OrderStatus.Completed)
+                    .OrderByDescending(o => o.CreationDate).ThenByDescending(o => o.Id)
+                    .Select(o => o.OrderNo)
+                    .FirstOrDefault()
+            }).ToDictionaryAsync(x => x.MemberId, StringComparer.Ordinal, ct);
+        var suscripciones = (await (
+                from mp in altasDeLaSemana
+                join x in _db.MembershipSubscriptions.AsNoTracking() on mp.MemberId equals x.MemberId
+                where !x.IsDeleted
+                select new { x.MemberId, x.Id, x.SubscriptionStatus, x.RenewalDate, x.CreationDate, Nivel = x.MembershipLevel!.Name }
+            ).ToListAsync(ct))
+            .GroupBy(x => x.MemberId, StringComparer.Ordinal)
+            .ToDictionary(g => g.Key, g => g
+                .OrderByDescending(x => x.SubscriptionStatus == MembershipStatus.Active)
+                .ThenByDescending(x => x.CreationDate).ThenByDescending(x => x.Id)
+                .First(), StringComparer.Ordinal);
+
+        string PiernaDe(string path)
+        {
+            var seg = path.Split('/', StringSplitOptions.RemoveEmptyEntries);
+            var yo  = Array.IndexOf(seg, memberId);
+            return yo >= 0 && yo + 1 < seg.Length ? seg[yo + 1] : string.Empty;
+        }
+
+        var piernas = s.Altas.Select(a => PiernaDe(a.HierarchyPath)).Where(p => p.Length > 0).Distinct().ToList();
+        var nombresDePierna = await _db.MemberProfiles.AsNoTracking()
+            .Where(mp => piernas.Contains(mp.MemberId))
+            .Select(mp => new { mp.MemberId, Nombre = mp.FirstName + " " + mp.LastName })
+            .ToDictionaryAsync(x => x.MemberId, x => x.Nombre.Trim(), StringComparer.Ordinal, ct);
+
+        List<BoostEnrollmentView> Lista(int nivel) => s.Altas
+            .Where(a => datos.ContainsKey(a.MemberId))
+            .Select(a =>
+            {
+                var d      = datos[a.MemberId];
+                var sub    = suscripciones.GetValueOrDefault(a.MemberId);
+                var pierna = PiernaDe(a.HierarchyPath);
+                return new BoostEnrollmentView
+                {
+                    MemberId           = a.MemberId,
+                    OrderNo            = d.OrderNo ?? a.MemberId,
+                    MemberName         = d.Nombre.Trim(),
+                    MembershipType     = sub?.Nivel ?? string.Empty,
+                    Email              = d.Email ?? string.Empty,
+                    LegName            = nombresDePierna.TryGetValue(pierna, out var n) ? n : pierna,
+                    EnrollmentDate     = d.EnrollDate,
+                    NextRebillingDate  = sub?.RenewalDate,
+                    IsRebillingActive  = sub?.SubscriptionStatus == MembershipStatus.Active,
+                    IsRebillingPending = sub?.SubscriptionStatus == MembershipStatus.Pending,
+                    Points             = a.Points,
+                    CountsForMe        = nivel >= 0 && s.ContadosPorNivel[nivel].Contains(a.MemberId)
+                };
+            })
+            .OrderByDescending(x => x.CountsForMe)
+            .ThenBy(x => x.EnrollmentDate)
+            .ToList();
+
+        vista.GoldEnrollments     = Lista(NivelDe(s.Tipos, "Gold"));
+        vista.PlatinumEnrollments = Lista(NivelDe(s.Tipos, "Platinum"));
+        return vista;
     }
 
     // ─── Car bonus list ───────────────────────────────────────────────────
@@ -719,10 +852,17 @@ public class CommissionsService : ICommissionsService
     }
 
     // ─── Car bonus stats ──────────────────────────────────────────────────
+    /// <summary>Las suscripciones activas al cierre del mes (dia 1 del siguiente), con su estado de entonces.</summary>
+    private IQueryable<MembershipSubscription> ActivasAlCierreDe(DateTime mes) =>
+        _db.MembershipSubscriptions.AsNoTracking()
+            .ActivasAl(_db.MembershipStatusHistories.AsNoTracking(), mes.AddMonths(1));
+
     public async Task<CarBonusStatsView> GetCarBonusStatsAsync(
-        string memberId, CancellationToken ct = default)
+        string memberId, DateTime? month = null, CancellationToken ct = default)
     {
-        var today = _clock.Now;
+        var hoy = PrimeroDe(_clock.Now);
+        var mes = PrimeroDe(month ?? _clock.Now);
+        var fin = mes.AddMonths(1);
 
         // Resolve Car Bonus threshold from CommissionType config
         var carBonusType = await _db.CommissionTypes
@@ -730,18 +870,19 @@ public class CommissionsService : ICommissionsService
             .Where(t => t.Id == CarBonusTypeId && t.IsActive)
             .FirstOrDefaultAsync(ct);
 
-        int teamPointsTarget = carBonusType?.TeamPoints ?? 1000;
+        int teamPointsTarget     = carBonusType?.TeamPoints ?? 1000;
+        int personalPointsTarget = carBonusType?.PersonalPoints ?? 6;
 
-        // Active downline subscriptions, fetched by JOINING the genealogy subtree to
-        // subscriptions in ONE query — not by loading all ~120k downline ids and re-querying
-        // with Contains(allIds) (which built a huge IN list and scanned twice).
+        var activas = ActivasAlCierreDe(mes);
+
+        // El equipo activo al cierre del mes, uniendo el subarbol con las suscripciones en UNA consulta (sin
+        // cargar los ids del equipo y volver a consultar con un IN).
         var me = await _db.GenealogyTree.AsNoTracking().NodeOfAsync(memberId, ct); // Equipo por Node
 
-        var activeSubs = await (
+        var activeSubs = me is null ? [] : await (
             from g in _db.GenealogyTree.AsNoTracking().CurrentUnder(me)
             where g.MemberId != memberId
-            join s in _db.MembershipSubscriptions.AsNoTracking() on g.MemberId equals s.MemberId
-            where s.SubscriptionStatus == MembershipStatus.Active && !s.IsDeleted
+            join s in activas on g.MemberId equals s.MemberId
             select new { s.MemberId, s.MembershipLevelId, s.CreationDate }
         ).ToListAsync(ct);
 
@@ -754,39 +895,66 @@ public class CommissionsService : ICommissionsService
                 return LevelPoints.TryGetValue(levelId, out var pts) ? pts : 0;
             });
 
+        // Igual que el motor: embajador es quien tiene una suscripcion Elite o Turbo activa, y sus puntos
+        // personales son los de su suscripcion activa mas reciente.
+        var propias = await activas.Where(s => s.MemberId == memberId)
+            .Select(s => new { s.MembershipLevelId, s.CreationDate })
+            .ToListAsync(ct);
+        var reciente       = propias.OrderByDescending(s => s.CreationDate).FirstOrDefault();
+        var personalPoints = reciente is not null && LevelPoints.TryGetValue(reciente.MembershipLevelId, out var pp) ? pp : 0;
+        var embajador      = propias.Any(s => s.MembershipLevelId is 3 or 4);
+
         var eligiblePoints  = totalPoints;
         var progressPercent = teamPointsTarget > 0
             ? (int)Math.Min(100, Math.Floor(eligiblePoints * 100.0 / teamPointsTarget))
             : 0;
 
+        var pagado = await _db.CommissionEarnings.AsNoTracking()
+            .Where(e => e.BeneficiaryMemberId == memberId && e.CommissionTypeId == CarBonusTypeId
+                     && e.PeriodDate >= mes && e.PeriodDate < fin
+                     && e.Status != CommissionEarningStatus.Cancelled)
+            .SumAsync(e => (decimal?)e.Amount, ct) ?? 0m;
+        var calculado = await _db.CommissionPeriodRuns.AsNoTracking()
+                            .AnyAsync(r => r.Bonus == CommissionPeriodRun.Car && r.PeriodStart == mes, ct)
+                     || await _db.CommissionEarnings.AsNoTracking()
+                            .AnyAsync(e => e.CommissionTypeId == CarBonusTypeId
+                                        && e.PeriodDate >= mes && e.PeriodDate < fin, ct);
+        var alta = await AltaDeAsync(memberId, ct);
+
         return new CarBonusStatsView
         {
-            TotalPoints      = totalPoints,
-            EligiblePoints   = eligiblePoints,
-            ProgressPercent  = progressPercent,
-            TeamPointsTarget = teamPointsTarget,
-            MonthLabel       = today.ToString("MMMM yyyy")
+            TotalPoints          = totalPoints,
+            EligiblePoints       = eligiblePoints,
+            ProgressPercent      = progressPercent,
+            TeamPointsTarget     = teamPointsTarget,
+            MonthLabel           = mes.ToString("MMMM yyyy"),
+            Month                = mes,
+            FirstMonth           = PrimeroDe(alta ?? mes),
+            IsCurrent            = mes == hoy,
+            PersonalPoints       = personalPoints,
+            PersonalPointsTarget = personalPointsTarget,
+            Qualified            = carBonusType is not null && embajador
+                                && personalPoints >= personalPointsTarget && totalPoints >= teamPointsTarget,
+            Calculated           = calculado,
+            PaidAmount           = pagado
         };
     }
 
     // ─── Car bonus ambassadors ────────────────────────────────────────────
     public async Task<List<CarBonusAmbassadorView>> GetCarBonusAmbassadorsAsync(
-        string memberId, DateTime? from, DateTime? to,
-        CancellationToken ct = default)
+        string memberId, DateTime? month = null, CancellationToken ct = default)
     {
-        _ = from; _ = to; // BizCenter handler does not filter by date — params kept for API parity
-
         var me = await _db.GenealogyTree.AsNoTracking().NodeOfAsync(memberId, ct); // Equipo por Node
+        if (me is null) return new List<CarBonusAmbassadorView>();
+        var activas = ActivasAlCierreDe(PrimeroDe(month ?? _clock.Now));
 
-        // Car-bonus contribution comes only from downline members with an ACTIVE qualifying
-        // subscription — JOIN the genealogy subtree straight to those subscriptions (+ profile)
-        // instead of loading ALL ~120k downline ids and re-querying 3× with Contains(allIds).
+        // Car-bonus contribution comes only from downline members with a subscription ACTIVE at the close of the
+        // month — JOIN the genealogy subtree straight to those subscriptions (+ profile).
         // Members with no active sub contribute 0, so they are not part of this breakdown.
         var rows = await (
             from g in _db.GenealogyTree.AsNoTracking().CurrentUnder(me)
             where g.MemberId != memberId
-            join s in _db.MembershipSubscriptions.AsNoTracking() on g.MemberId equals s.MemberId
-            where s.SubscriptionStatus == MembershipStatus.Active && !s.IsDeleted
+            join s in activas on g.MemberId equals s.MemberId
             join mp in _db.MemberProfiles.AsNoTracking() on g.MemberId equals mp.MemberId
             select new { mp.MemberId, mp.FirstName, mp.LastName, s.MembershipLevelId, s.CreationDate }
         ).ToListAsync(ct);
@@ -816,19 +984,18 @@ public class CommissionsService : ICommissionsService
 
     // ─── Car bonus branch ─────────────────────────────────────────────────
     public async Task<CarBonusBranchView> GetCarBonusBranchAsync(
-        string branchMemberId, CancellationToken ct = default)
+        string branchMemberId, DateTime? month = null, CancellationToken ct = default)
     {
-        var me = await _db.GenealogyTree.AsNoTracking().NodeOfAsync(branchMemberId, ct); // La rama por Node
+        var me      = await _db.GenealogyTree.AsNoTracking().NodeOfAsync(branchMemberId, ct); // La rama por Node
+        var activas = ActivasAlCierreDe(PrimeroDe(month ?? _clock.Now));
 
-        // Contributing members in the branch (the ambassador + downline WITH an active
-        // subscription) via a single JOIN — not "load all subtree ids then Contains(allIds) ×3".
-        // Members without an active sub contribute 0 points and aren't part of the breakdown.
+        // Contributing members in the branch (the ambassador + downline WITH a subscription active at the close
+        // of the month) via a single JOIN. Members without one contribute 0 points and aren't part of the breakdown.
         var rows = await (
             from g in (me is null
                 ? _db.GenealogyTree.AsNoTracking().Where(x => x.MemberId == branchMemberId)
                 : _db.GenealogyTree.AsNoTracking().CurrentUnder(me))   // la rama incluye al propio embajador
-            join s in _db.MembershipSubscriptions.AsNoTracking() on g.MemberId equals s.MemberId
-            where s.SubscriptionStatus == MembershipStatus.Active && !s.IsDeleted
+            join s in activas on g.MemberId equals s.MemberId
             join mp in _db.MemberProfiles.AsNoTracking() on g.MemberId equals mp.MemberId
             select new { mp.MemberId, mp.FirstName, mp.LastName, s.MembershipLevelId, s.EndDate, s.LastOrderId, s.CreationDate }
         ).ToListAsync(ct);

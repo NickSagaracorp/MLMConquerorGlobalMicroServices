@@ -18,7 +18,7 @@ namespace MLMConquerorGlobalEdition.CommissionEngine.Jobs;
 [DisableConcurrentExecution(timeoutInSeconds: 3600)] // si una corrida tarda, la siguiente no se le encima
 public class CarBonusSweepJob
 {
-    private const int LookbackMonths = 3;
+    private const int LookbackMonths = 1; // solo recupera el mes anterior
 
     private readonly IMediator               _mediator;
     private readonly IDateTimeProvider       _dateTime;

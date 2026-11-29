@@ -1427,4 +1427,13 @@
   <data name="AnnualFee.Error.Unavailable" xml:space="preserve"><value>გადახდის დადასტურება ვერ მოხერხდა. სცადეთ ხელახლა: ვიცნობთ მას და ორჯერ არ ჩამოგეჭრებათ.</value></data>
   <data name="AnnualFee.Error.Generic" xml:space="preserve"><value>წლიური გადასახადის გადახდა ვერ მოხერხდა. სცადეთ მოგვიანებით.</value></data>
   <data name="AnnualFee.Error.MembershipOnHold" xml:space="preserve"><value>თქვენი წევრობა შეჩერებულია, ამიტომ ახლა წლიური გადასახადის გადახდა საჭირო არ არის.</value></data>
+  <data name="Period.BackToCurrent" xml:space="preserve"><value>მიმდინარეზე დაბრუნება</value></data>
+  <data name="Bonus.Qualified" xml:space="preserve"><value>კვალიფიცირებული</value></data>
+  <data name="Bonus.NotQualified" xml:space="preserve"><value>არაკვალიფიცირებული</value></data>
+  <data name="Bonus.InProgress" xml:space="preserve"><value>მიმდინარე</value></data>
+  <data name="Bonus.NotCalculatedYet" xml:space="preserve"><value>ჯერ არ არის გამოთვლილი</value></data>
+  <data name="Bonus.PaidAmount" xml:space="preserve"><value>გადახდილი: {0}</value></data>
+  <data name="Car.PersonalPointsOf" xml:space="preserve"><value>პირადი ქულები: {0} / {1}</value></data>
+  <data name="Boost.LifetimeRankOf" xml:space="preserve"><value>სამუდამო რანგი: {0}</value></data>
+  <data name="Boost.CountsForYou" xml:space="preserve"><value>გეთვლება</value></data>
 </root>

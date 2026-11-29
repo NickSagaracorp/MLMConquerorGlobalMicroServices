@@ -34,6 +34,8 @@ using MLMConquerorGlobalEdition.Repository.Services.Ranks;
 //     --medir-fsb    mide el barrido de Fast Start como era y como queda (cada uno se deshace)
 //     --medir-barridos  Boost, Car y Presidential como sus barridos, dos veces (la segunda sale por la marca)
 //     --fsb-solo-despues  con --medir-fsb, solo la version nueva (la vieja pasa de 2 h 20 min en escala)
+//     --sql-lentos   imprime las consultas de mas de 200 ms
+//     --medir-pantallas   pantallas del Car (mes anterior) y del Boost (semana anterior) para un equipo grande y uno mediano
 //     --escala       leer la base de escala (solo con la transaccion que se deshace)
 //     --guardar      dejar los cambios (solo en la base local)
 //
@@ -52,7 +54,7 @@ if (o.Guardar && o.Escala)
     return 2;
 }
 
-var viajes = new Viajes();
+var viajes = new Viajes { Lentos = args.Contains("--sql-lentos") };
 await using var db = new AppDbContext(new DbContextOptionsBuilder<AppDbContext>()
     .UseSqlServer(o.Escala ? Escala : Local, s => s.CommandTimeout(900)).AddInterceptors(viajes).Options);
 await using var tx = await db.Database.BeginTransactionAsync();
@@ -404,6 +406,43 @@ if (args.Contains("--medir-barridos"))
     Console.WriteLine($"Marcas dentro de la transaccion: {await db.CommissionPeriodRuns.CountAsync()}");
 }
 
+// ── 10. Pantallas del Car y del Boost de un periodo pasado (solo lecturas) ─────────────────────────
+if (args.Contains("--medir-pantallas"))
+{
+    Console.WriteLine();
+    var ahoraP = DateTime.Now;
+    var servicio = new CommissionsService(db, new RelojDePantalla(ahoraP));
+    var mesAnterior = new DateTime(ahoraP.Year, ahoraP.Month, 1).AddMonths(-1);
+    var semanaAnterior = ahoraP.Date.AddDays(-(((int)ahoraP.DayOfWeek + 6) % 7) - 7);
+    // El equipo mas grande (la raiz) y uno mediano (el primero a 4 niveles de la raiz).
+    var raiz = await db.GenealogyTree.AsNoTracking().OrderBy(g => g.Level).ThenBy(g => g.Id).Select(g => g.MemberId).FirstAsync();
+    var nivelRaiz = await db.GenealogyTree.AsNoTracking().Where(g => g.MemberId == raiz).Select(g => g.Level).FirstAsync();
+    var mediano = await db.GenealogyTree.AsNoTracking().Where(g => g.Level == nivelRaiz + 4).OrderBy(g => g.Id)
+        .Select(g => g.MemberId).FirstAsync();
+    Console.WriteLine($"{"Pantalla",-40}{"Tiempo",10}{"Viajes",10}  Resultado ({mesAnterior:MMM yyyy}, semana del {semanaAnterior:dd-MMM})");
+    foreach (var (quien, miembro) in new[] { ("raiz", raiz), ("mediano", mediano) })
+        foreach (var (nombre, correr) in new (string, Func<Task<string>>)[]
+                 {
+                     ("Car stats", async () => { var v = await servicio.GetCarBonusStatsAsync(miembro, mesAnterior);
+                         return $"{v.TotalPoints:N0} pts, calificado {v.Qualified}, pagado {v.PaidAmount:C}"; }),
+                     ("Car equipo", async () => $"{(await servicio.GetCarBonusAmbassadorsAsync(miembro, mesAnterior)).Count:N0} miembros"),
+                     ("Boost stats", async () => { var v = await servicio.GetBoostBonusWeekStatsAsync(miembro, semanaAnterior);
+                         return $"Gold {v.GoldCount}/{v.GoldTarget}, Platinum {v.PlatinumCount}/{v.PlatinumTarget}, rango {v.LifetimeRankName}"; }),
+                     ("Boost altas", async () => { var v = await servicio.GetBoostBonusEnrollmentsAsync(miembro, semanaAnterior);
+                         return $"{v.GoldEnrollments.Count:N0} altas, le cuentan {v.PlatinumEnrollments.Count(a => a.CountsForMe):N0} en Platinum"; }),
+                 })
+        {
+            db.ChangeTracker.Clear();
+            viajes.N = 0;
+            var w = Stopwatch.StartNew();
+            string detalle;
+            try { detalle = await correr(); }
+            catch (Exception ex) { detalle = "ERROR " + ex.GetBaseException().Message; }
+            w.Stop();
+            Console.WriteLine($"{quien + " " + nombre,-40}{w.Elapsed.TotalSeconds,9:N1}s{viajes.N,10:N0}  {detalle}");
+        }
+}
+
 // ── 6. Boost real por semana: quien cobra cada nivel ───────────────────────────────────────────
 foreach (var semana in o.BoostSemanas)
 {
@@ -487,12 +526,30 @@ sealed class Reloj(DateTime ahora) : IDateTimeProvider
 sealed class Viajes : DbCommandInterceptor
 {
     public int N;
+    /// <summary>Con --sql-lentos se imprime cada consulta que tarda mas de 200 ms (para ver cual pesa).</summary>
+    public bool Lentos;
+    public override ValueTask<DbDataReader> ReaderExecutedAsync(DbCommand c, CommandExecutedEventData e, DbDataReader r, CancellationToken ct = default)
+    {
+        if (Lentos && e.Duration.TotalMilliseconds > 200)
+        {
+            var sql = c.CommandText.ReplaceLineEndings(" ");
+            Console.WriteLine($"    [{e.Duration.TotalMilliseconds:N0} ms] {sql[..Math.Min(1500, sql.Length)]}");
+        }
+        return base.ReaderExecutedAsync(c, e, r, ct);
+    }
     public override ValueTask<InterceptionResult<DbDataReader>> ReaderExecutingAsync(DbCommand c, CommandEventData e, InterceptionResult<DbDataReader> r, CancellationToken ct = default)
     { Interlocked.Increment(ref N); return base.ReaderExecutingAsync(c, e, r, ct); }
     public override ValueTask<InterceptionResult<int>> NonQueryExecutingAsync(DbCommand c, CommandEventData e, InterceptionResult<int> r, CancellationToken ct = default)
     { Interlocked.Increment(ref N); return base.NonQueryExecutingAsync(c, e, r, ct); }
     public override ValueTask<InterceptionResult<object>> ScalarExecutingAsync(DbCommand c, CommandEventData e, InterceptionResult<object> r, CancellationToken ct = default)
     { Interlocked.Increment(ref N); return base.ScalarExecutingAsync(c, e, r, ct); }
+}
+
+/// <summary>El reloj de los servicios de pantalla (el de SharedKernel), fijo en el inicio de la medicion.</summary>
+sealed class RelojDePantalla(DateTime ahora) : MLMConquerorGlobalEdition.SharedKernel.Interfaces.IDateTimeProvider
+{
+    public DateTime Now => ahora;
+    public DateTime UtcNow => ahora.ToUniversalTime();
 }
 
 sealed class Usuario : ICurrentUserService
