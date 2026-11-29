@@ -3,185 +3,132 @@ using MLMConquerorGlobalEdition.CommissionEngine.Services;
 using MLMConquerorGlobalEdition.CommissionEngine.Tests.Helpers;
 using MLMConquerorGlobalEdition.Domain.Entities.Commission;
 using MLMConquerorGlobalEdition.Domain.Entities.Member;
+using MLMConquerorGlobalEdition.Domain.Entities.Membership;
 using MLMConquerorGlobalEdition.Domain.Entities.Orders;
 using MLMConquerorGlobalEdition.Domain.Enums;
+using MLMConquerorGlobalEdition.Repository.Context;
 
 namespace MLMConquerorGlobalEdition.CommissionEngine.Tests.Features;
 
+/// <summary>
+/// El endpoint viejo POST calculate/fast-start-bonus usa la regla vigente (la del alta y el barrido): hacen
+/// falta dos reclutas Elite/Turbo activos en una ventana abierta del patrocinador, se paga la mitad y la otra
+/// mitad queda retenida hasta la recompra, y cada ventana se gana una sola vez.
+/// </summary>
 public class CalculateFastStartBonusHandlerTests
 {
-    private static readonly DateTime FixedNow = new(2026, 3, 20, 12, 0, 0, DateTimeKind.Utc);
+    private static readonly DateTime Ahora = new(2026, 3, 20, 12, 0, 0);
 
-    private static Mock<IDateTimeProvider> BuildClock(DateTime? at = null)
+    private static CalculateFastStartBonusHandler Handler(AppDbContext db)
     {
-        var m = new Mock<IDateTimeProvider>();
-        m.Setup(d => d.Now).Returns(at ?? FixedNow);
-        return m;
+        var reloj = new Mock<IDateTimeProvider>();
+        reloj.Setup(d => d.Now).Returns(Ahora);
+        var usuario = new Mock<ICurrentUserService>();
+        usuario.Setup(u => u.UserId).Returns("admin");
+        return new CalculateFastStartBonusHandler(db, reloj.Object, usuario.Object);
     }
 
-    private static Mock<ICurrentUserService> BuildUser()
+    private static async Task<AppDbContext> EscenarioAsync(params string[] reclutas)
     {
-        var m = new Mock<ICurrentUserService>();
-        m.Setup(u => u.UserId).Returns("system");
-        return m;
-    }
-
-    private static Orders BuildCompletedOrder(string id, string memberId, decimal total = 80) => new()
-    {
-        Id             = id,
-        MemberId       = memberId,
-        TotalAmount    = total,
-        Status         = OrderStatus.Completed,
-        OrderDate      = FixedNow,
-        CreatedBy      = "seed",
-        CreationDate   = FixedNow,
-        LastUpdateDate = FixedNow
-    };
-
-    private static MemberProfile BuildMember(string memberId, string? sponsor = null,
-        Guid? userId = null) => new()
-    {
-        MemberId        = memberId,
-        UserId          = userId ?? Guid.Empty,
-        FirstName       = "Test",
-        LastName        = "User",
-        MemberType      = MemberType.Ambassador,
-        EnrollDate      = FixedNow.AddMonths(-1),
-        Country         = "US",
-        SponsorMemberId = sponsor,
-        CreatedBy       = "seed",
-        LastUpdateDate  = FixedNow
-    };
-
-    private static CommissionType BuildFsbType(int id, int levelNo, int triggerOrder = 1,
-        decimal? Amount = 150) => new()
-    {
-        Id               = id,
-        Name             = $"FSB-L{levelNo}-W{triggerOrder}",
-        IsActive         = true,
-        IsPaidOnSignup   = true,
-        IsSponsorBonus   = false,
-        LevelNo          = levelNo,
-        TriggerOrder     = triggerOrder,
-        Amount      = Amount,
-        Percentage       = 0,
-        PaymentDelayDays = 0,
-        CreatedBy        = "seed",
-        CreationDate     = FixedNow
-    };
-
-    private static ProductCommission BuildProductCommission(string productId,
-        bool triggerFsb = true) => new()
-    {
-        ProductId             = productId,
-        TriggerFastStartBonus = triggerFsb,
-        CreatedBy             = "seed",
-        CreationDate          = FixedNow
-    };
-
-    [Fact]
-    public async Task Handle_WhenOrderNotFound_ReturnsFailure()
-    {
-        await using var db = InMemoryDbHelper.Create();
-        var handler = new CalculateFastStartBonusHandler(db, BuildClock().Object, BuildUser().Object);
-
-        var result = await handler.Handle(
-            new CalculateFastStartBonusCommand("ORD-GHOST", "AMB-001"), CancellationToken.None);
-
-        result.IsSuccess.Should().BeFalse();
-        result.ErrorCode.Should().Be("ORDER_NOT_FOUND");
-    }
-
-    [Fact]
-    public async Task Handle_WhenNoFsbProducts_SkipsWithZeroEarnings()
-    {
-        await using var db = InMemoryDbHelper.Create();
-        await db.Orders.AddAsync(BuildCompletedOrder("ORD-001", "AMB-001"));
-        // OrderDetails reference product "P-1" which has no ProductCommission with TriggerFastStartBonus
-        await db.OrderDetails.AddAsync(new OrderDetail
+        var db = InMemoryDbHelper.Create();
+        var userId = Guid.NewGuid();
+        var sponsor = Miembro("SPON", null, Ahora.AddDays(-3), userId);
+        db.MemberProfiles.Add(sponsor);
+        db.CommissionCountDowns.Add(new MemberCommissionCountDown
         {
-            OrderId = "ORD-001", ProductId = "P-NO-FSB",
-            Quantity = 1, UnitPrice = 80, CreatedBy = "seed", CreationDate = FixedNow
+            MemberId = userId, Member = sponsor,
+            FastStartBonus1Start = Ahora.AddDays(-3), FastStartBonus1End = Ahora.AddDays(4),
+            FastStartBonus1ExtendedStart = Ahora.AddDays(-3), FastStartBonus1ExtendedEnd = Ahora.AddDays(11),
+            FastStartBonus2Start = Ahora.AddDays(4), FastStartBonus2End = Ahora.AddDays(11),
+            FastStartBonus3Start = Ahora.AddDays(11), FastStartBonus3End = Ahora.AddDays(18),
+            CreatedBy = "t",
         });
+        db.CommissionTypes.Add(new CommissionType
+        {
+            Id = 4, Name = "FSB W1", CommissionCategoryId = 2, IsActive = true, IsPaidOnSignup = true,
+            TriggerOrder = 1, LevelNo = 1, Amount = 150m, PaymentDelayDays = 4, CreatedBy = "t",
+        });
+        db.Products.Add(new Product
+        {
+            Id = "ELITE", Name = "Elite", Description = "", ImageUrl = "", MonthlyFee = 99, SetupFee = 0,
+            MembershipLevelId = 3, IsActive = true, CreatedBy = "t",
+        });
+        var dia = 2;
+        foreach (var id in reclutas)
+        {
+            var alta = Ahora.AddDays(-dia--);
+            db.MemberProfiles.Add(Miembro(id, "SPON", alta, Guid.NewGuid()));
+            db.MembershipSubscriptions.Add(new MembershipSubscription
+            {
+                MemberId = id, MembershipLevelId = 3, SubscriptionStatus = MembershipStatus.Active,
+                ChangeReason = SubscriptionChangeReason.New, StartDate = alta, CreatedBy = "t",
+            });
+            db.Orders.Add(new Orders
+            {
+                Id = $"O-{id}", MemberId = id, Status = OrderStatus.Completed, TotalAmount = 99, OrderDate = alta, CreatedBy = "t",
+            });
+            db.OrderDetails.Add(new OrderDetail { OrderId = $"O-{id}", ProductId = "ELITE", Quantity = 1, UnitPrice = 99, CreatedBy = "t" });
+        }
         await db.SaveChangesAsync();
+        return db;
+    }
 
-        var handler = new CalculateFastStartBonusHandler(db, BuildClock().Object, BuildUser().Object);
+    private static MemberProfile Miembro(string id, string? sponsor, DateTime alta, Guid userId) => new()
+    {
+        MemberId = id, UserId = userId, FirstName = id, LastName = "X", MemberType = MemberType.Ambassador,
+        EnrollDate = alta, Country = "US", SponsorMemberId = sponsor, CreatedBy = "t",
+    };
 
-        var result = await handler.Handle(
-            new CalculateFastStartBonusCommand("ORD-001", "AMB-001"), CancellationToken.None);
+    [Fact]
+    public async Task Pedido_inexistente_falla()
+    {
+        await using var db = await EscenarioAsync();
 
-        result.IsSuccess.Should().BeTrue();
-        result.Value!.RecordsCreated.Should().Be(0);
+        var r = await Handler(db).Handle(new CalculateFastStartBonusCommand("ORD-GHOST", "R1"), CancellationToken.None);
+
+        r.IsSuccess.Should().BeFalse();
+        r.ErrorCode.Should().Be("ORDER_NOT_FOUND");
     }
 
     [Fact]
-    public async Task Handle_WhenNoFsbCommissionTypes_SkipsWithZeroEarnings()
+    public async Task Con_un_solo_recluta_no_paga()
     {
-        await using var db = InMemoryDbHelper.Create();
-        await db.Orders.AddAsync(BuildCompletedOrder("ORD-002", "AMB-002"));
-        await db.OrderDetails.AddAsync(new OrderDetail
-        {
-            OrderId = "ORD-002", ProductId = "1",
-            Quantity = 1, UnitPrice = 80, CreatedBy = "seed", CreationDate = FixedNow
-        });
-        await db.ProductCommissions.AddAsync(BuildProductCommission("1", triggerFsb: true));
-        // No CommissionTypes seeded
-        await db.SaveChangesAsync();
+        await using var db = await EscenarioAsync("R1");
 
-        var handler = new CalculateFastStartBonusHandler(db, BuildClock().Object, BuildUser().Object);
+        var r = await Handler(db).Handle(new CalculateFastStartBonusCommand("O-R1", "R1"), CancellationToken.None);
 
-        var result = await handler.Handle(
-            new CalculateFastStartBonusCommand("ORD-002", "AMB-002"), CancellationToken.None);
-
-        result.IsSuccess.Should().BeTrue();
-        result.Value!.RecordsCreated.Should().Be(0);
+        r.IsSuccess.Should().BeTrue();
+        r.Value!.RecordsCreated.Should().Be(0);
+        db.CommissionEarnings.Should().BeEmpty();
     }
 
     [Fact]
-    public async Task Handle_WhenCalledTwice_IsIdempotent()
+    public async Task Con_dos_reclutas_paga_la_mitad_y_retiene_la_otra_hasta_la_recompra()
     {
-        await using var db = InMemoryDbHelper.Create();
-        var sponsorUserId = Guid.NewGuid();
-        var sponsor = BuildMember("AMB-SPONSOR", userId: sponsorUserId);
-        var buyer   = BuildMember("AMB-BUYER",   sponsor: "AMB-SPONSOR");
+        await using var db = await EscenarioAsync("R1", "R2");
 
-        await db.MemberProfiles.AddRangeAsync(sponsor, buyer);
-        await db.Orders.AddAsync(BuildCompletedOrder("ORD-003", "AMB-BUYER"));
-        await db.OrderDetails.AddAsync(new OrderDetail
-        {
-            OrderId = "ORD-003", ProductId = "1",
-            Quantity = 1, UnitPrice = 80, CreatedBy = "seed", CreationDate = FixedNow
-        });
-        await db.ProductCommissions.AddAsync(BuildProductCommission("1", triggerFsb: true));
-        await db.CommissionTypes.AddAsync(BuildFsbType(id: 1, levelNo: 1, triggerOrder: 1, Amount: 150));
+        var r = await Handler(db).Handle(new CalculateFastStartBonusCommand("O-R2", "R2"), CancellationToken.None);
 
-        // Sponsor is in window 1 — MemberId matches sponsor.UserId so the handler can find it
-        var countdown = new MemberCommissionCountDown
-        {
-            MemberId             = sponsorUserId,
-            Member               = sponsor,
-            FastStartBonus1Start = FixedNow.AddDays(-3),
-            FastStartBonus1End   = FixedNow.AddDays(11),
-            FastStartBonus2Start = FixedNow.AddDays(12),
-            FastStartBonus2End   = FixedNow.AddDays(19),
-            FastStartBonus3Start = FixedNow.AddDays(20),
-            FastStartBonus3End   = FixedNow.AddDays(27),
-            CreatedBy            = "seed",
-            CreationDate         = FixedNow,
-            LastUpdateDate       = FixedNow
-        };
-        await db.CommissionCountDowns.AddAsync(countdown);
-        await db.SaveChangesAsync();
+        r.IsSuccess.Should().BeTrue();
+        var pagada = db.CommissionEarnings.Single(e => e.Status == CommissionEarningStatus.Pending);
+        pagada.BeneficiaryMemberId.Should().Be("SPON");
+        pagada.Amount.Should().Be(75m);
+        pagada.SourceOrderId.Should().Be("O-R2");
+        var retenidas = db.CommissionEarnings.Where(e => e.Status == CommissionEarningStatus.OnHold).ToList();
+        retenidas.Should().HaveCount(2);
+        retenidas.Sum(e => e.Amount).Should().Be(75m);
+        retenidas.Select(e => e.SourceMemberId).Should().BeEquivalentTo(new[] { "R1", "R2" });
+    }
 
-        var handler = new CalculateFastStartBonusHandler(db, BuildClock().Object, BuildUser().Object);
+    [Fact]
+    public async Task Llamado_dos_veces_no_vuelve_a_pagar_la_ventana()
+    {
+        await using var db = await EscenarioAsync("R1", "R2");
 
-        await handler.Handle(new CalculateFastStartBonusCommand("ORD-003", "AMB-BUYER"), CancellationToken.None);
-        var result = await handler.Handle(
-            new CalculateFastStartBonusCommand("ORD-003", "AMB-BUYER"), CancellationToken.None);
+        await Handler(db).Handle(new CalculateFastStartBonusCommand("O-R2", "R2"), CancellationToken.None);
+        var otra = await Handler(db).Handle(new CalculateFastStartBonusCommand("O-R2", "R2"), CancellationToken.None);
 
-        result.IsSuccess.Should().BeTrue();
-        // Second call should add 0 more (idempotent)
-        db.CommissionEarnings.Should().HaveCount(1);
+        otra.Value!.RecordsCreated.Should().Be(0);
+        db.CommissionEarnings.Count(e => e.Status == CommissionEarningStatus.Pending).Should().Be(1);
     }
 }
-

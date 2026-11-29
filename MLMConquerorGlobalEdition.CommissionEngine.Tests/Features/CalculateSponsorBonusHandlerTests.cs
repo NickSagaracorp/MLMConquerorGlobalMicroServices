@@ -59,6 +59,7 @@ public class CalculateSponsorBonusHandlerTests
     {
         Id              = id,
         Name            = "SponsorBonus-VIP",
+        CommissionCategoryId = 1,   // Member Bonus: la regla unica elige el tipo por categoria y nivel
         IsActive        = true,
         IsSponsorBonus  = true,
         LevelNo         = levelNo,
@@ -284,10 +285,8 @@ public class CalculateSponsorBonusHandlerTests
     private static CorporatePromo BuildPromo(
         int sponsorMultiplier = 1, int builderMultiplier = 1, string id = "PROMO-1")
     {
-        // AuditInterceptor stamps Order.CreationDate at real wall-clock-now on save —
-        // it doesn't honor BuildOrder's FixedNow. Anchor the promo window to UtcNow
-        // so the order's actual saved CreationDate falls inside it.
-        var realNow = DateTime.UtcNow;
+        // La promo se ancla en la fecha del pedido de alta (Orders.OrderDate = FixedNow), no en la de la corrida.
+        var realNow = FixedNow;
         return new CorporatePromo
         {
             Id                     = id,
@@ -375,7 +374,7 @@ public class CalculateSponsorBonusHandlerTests
 
         var earning = db.CommissionEarnings.Single();
         earning.Amount.Should().Be(20); // base only
-        earning.Notes.Should().BeNull();
+        earning.Notes.Should().NotContain("×", "sin multiplicador no se anota promo");
     }
 
     [Fact]

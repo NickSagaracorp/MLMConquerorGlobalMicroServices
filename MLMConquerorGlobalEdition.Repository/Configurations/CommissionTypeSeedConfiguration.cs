@@ -166,6 +166,9 @@ public class CommissionTypeSeedConfiguration : IEntityTypeConfiguration<Commissi
                 CreationDate = SeedDate, CreatedBy = "seed"
             },
 
+            // La Description de abajo ("combined $80") esta desactualizada: la regla vigente paga $40 por un alta
+            // Turbo (solo la fila de Turbo, no Elite + Turbo). No se cambia aqui sin migracion: es HasData y cambiarla
+            // deja el modelo con cambios pendientes (MigrateAsync falla al arrancar).
             new CommissionType
             {
                 Id = 3, CommissionCategoryId = 1,

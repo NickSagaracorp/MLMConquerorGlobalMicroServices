@@ -85,10 +85,13 @@ public class PeriodoCalculadoTests
         db.CommissionTypes.Add(TipoBoost());
         await db.SaveChangesAsync();
 
-        await Boost(db).Handle(new CalculateBoostBonusCommand(EsteLunes), CancellationToken.None);
+        var primera = await Boost(db).Handle(new CalculateBoostBonusCommand(EsteLunes), CancellationToken.None);
         var otraVez = await Boost(db).Handle(new CalculateBoostBonusCommand(EsteLunes), CancellationToken.None);
 
-        otraVez.IsSuccess.Should().BeTrue("la semana todavia puede tener altas");
+        // La semana en curso todavia puede tener altas: se rechaza (no se calcula ni se marca) y se puede pedir
+        // de nuevo cuando cierre.
+        primera.ErrorCode.Should().Be("WEEK_NOT_CLOSED");
+        otraVez.ErrorCode.Should().Be("WEEK_NOT_CLOSED");
         (await db.CommissionPeriodRuns.CountAsync()).Should().Be(0);
     }
 

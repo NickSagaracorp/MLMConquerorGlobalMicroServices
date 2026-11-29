@@ -1,9 +1,9 @@
 ﻿using MediatR;
 using Microsoft.EntityFrameworkCore;
-using MLMConquerorGlobalEdition.Domain.Entities.Commission;
-using MLMConquerorGlobalEdition.Domain.Enums;
 using MLMConquerorGlobalEdition.Repository.Context;
-using MLMConquerorGlobalEdition.Repository.Queries;
+using MLMConquerorGlobalEdition.Repository.Services.AnnualFee;
+using MLMConquerorGlobalEdition.Repository.Services.Commissions;
+using MLMConquerorGlobalEdition.Repository.Services.Teams;
 using MLMConquerorGlobalEdition.CommissionEngine.DTOs;
 using MLMConquerorGlobalEdition.CommissionEngine.Services;
 using MLMConquerorGlobalEdition.SharedKernel;
@@ -49,111 +49,35 @@ public class CalculateSponsorBonusHandler
             return Result<CalculationResultResponse>.Failure(
                 "MEMBER_NOT_FOUND", $"Member '{command.NewMemberId}' not found.");
 
-        if (string.IsNullOrEmpty(member.SponsorMemberId))
-            return Result<CalculationResultResponse>.Success(new CalculationResultResponse
-            {
-                CommissionType = "SponsorBonus",
-                RecordsCreated = 0,
-                TotalAmountCalculated = 0,
-                PeriodDate = now,
-                SkippedReasons = new() { "Member has no sponsor — no sponsor bonus to award." }
-            });
+        // La misma regla que el alta y el barrido (BonoDePatrocinio): Member Bonus de categoria 1 del nivel del pedido
+        // (nunca un Builder del mismo nivel), Builder diferencial por la linea del nodo vigente, promociones ancladas
+        // en la fecha del pedido, y solo sobre el pedido de alta del miembro (no una renovacion).
+        // La calificacion del Builder se arma aqui (el anfitrion del motor no la registra en el contenedor).
+        var calificacion = new QualificationService(_db, _dateTime, new BillingStateAnnualFeeStatus(_db, _dateTime));
+        var resultado = await BonoDePatrocinio.CalcularPedidoAsync(
+            _db, calificacion, member.SponsorMemberId, command.NewMemberId, command.OrderId, order.TotalAmount,
+            _currentUser.UserId ?? "system", now, comprobarQueEsAlta: true, ct);
 
-        // The Member Bonus amount differs by tier (VIP=$20, Elite=$40, Turbo=$80).
-        // CommissionType.LevelNo matches MembershipLevel.Id.
-        // Lifestyle Ambassador (LevelNo=1) does not trigger a Member Bonus.
-        var membershipLevelId = await _db.GetHighestMembershipLevelIdAsync(command.OrderId, ct);
-
-        if (membershipLevelId <= 1)
-            return Result<CalculationResultResponse>.Success(new CalculationResultResponse
-            {
-                CommissionType = "SponsorBonus",
-                RecordsCreated = 0,
-                TotalAmountCalculated = 0,
-                PeriodDate = now,
-                SkippedReasons = new()
-                {
-                    "Lifestyle Ambassador signup does not trigger a Member Bonus."
-                }
-            });
-
-        var commType = await _db.CommissionTypes
-            .AsNoTracking()
-            .FirstOrDefaultAsync(t => t.IsActive && t.IsSponsorBonus && t.LevelNo == membershipLevelId, ct);
-
-        if (commType is null)
+        if (resultado.SinTipos)
             return Result<CalculationResultResponse>.Failure(
                 "NO_SPONSOR_BONUS_TYPE",
-                $"No active sponsor bonus commission type configured for membership level {membershipLevelId}.");
+                "No active sponsor bonus commission type configured for the order's membership level.");
 
-        var alreadyExists = await _db.CommissionEarnings
-            .AnyAsync(e => e.SourceOrderId == command.OrderId
-                        && e.CommissionTypeId == commType.Id
-                        && e.BeneficiaryMemberId == member.SponsorMemberId, ct);
+        var omitidos = new List<string>();
+        if (resultado.Omitido is not null) omitidos.Add(resultado.Omitido);
+        else if (resultado.Creadas.Count == 0 && resultado.MemberBonusYaRegistrado)
+            omitidos.Add($"Sponsor bonus for order '{command.OrderId}' already recorded.");
 
-        if (alreadyExists)
-            return Result<CalculationResultResponse>.Success(new CalculationResultResponse
-            {
-                CommissionType = "SponsorBonus",
-                RecordsCreated = 0,
-                TotalAmountCalculated = 0,
-                PeriodDate = now,
-                SkippedReasons = new()
-                {
-                    $"Sponsor bonus for order '{command.OrderId}' already recorded."
-                }
-            });
-
-        // Use Amount when set (comp plan: VIP=$20, Elite=$40, Turbo=$80).
-        var baseAmount = commType.ActiveAmount
-            ?? Math.Round(order.TotalAmount * commType.Percentage / 100, 2);
-
-        // Active CorporatePromo lookup. The order's CreationDate anchors which
-        // promo applies — using `now` here would let admins game payouts by
-        // recalculating after a promo expires. When the matching promo has
-        // a SponsorBonusMultiplier > 1, we pay (multiplier × amount) and stamp
-        // the earning's note so accounting can audit which promo drove it.
-        var activePromo = await _db.CorporatePromos.AsNoTracking()
-            .Where(p => p.IsActive
-                     && p.SponsorBonusMultiplier > 1
-                     && order.CreationDate >= p.StartDate
-                     && order.CreationDate <= p.EndDate)
-            .OrderByDescending(p => p.StartDate)
-            .FirstOrDefaultAsync(ct);
-
-        var amount = activePromo is not null
-            ? baseAmount * activePromo.SponsorBonusMultiplier
-            : baseAmount;
-        var note   = activePromo is not null
-            ? $"{activePromo.SponsorBonusMultiplier}× Sponsor Bonus — promo '{activePromo.Title}' ({activePromo.Id})"
-            : null;
-
-        var earning = new CommissionEarning
-        {
-            BeneficiaryMemberId = member.SponsorMemberId,
-            SourceMemberId = command.NewMemberId,
-            SourceOrderId = command.OrderId,
-            CommissionTypeId = commType.Id,
-            Amount = amount,
-            Status = CommissionEarningStatus.Pending,
-            EarnedDate = now,
-            PaymentDate = now.AddDays(commType.PaymentDelayDays),
-            PeriodDate = now.Date,
-            Notes = note,
-            CreatedBy = _currentUser.UserId,
-            CreationDate = now,
-            LastUpdateDate = now
-        };
-
-        await _db.CommissionEarnings.AddAsync(earning, ct);
-        await _db.SaveChangesAsync(ct);
+        if (resultado.Creadas.Count > 0)
+            await _db.SaveChangesAsync(ct);
 
         return Result<CalculationResultResponse>.Success(new CalculationResultResponse
         {
-            CommissionType = "SponsorBonus",
-            RecordsCreated = 1,
-            TotalAmountCalculated = amount,
-            PeriodDate = now
+            CommissionType        = "SponsorBonus",
+            RecordsCreated        = resultado.Creadas.Count,
+            TotalAmountCalculated = resultado.Creadas.Sum(e => e.Amount),
+            PeriodDate            = now,
+            SkippedReasons        = omitidos
         });
     }
 }

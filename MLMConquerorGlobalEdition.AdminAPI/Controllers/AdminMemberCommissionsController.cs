@@ -222,9 +222,13 @@ public class AdminMemberCommissionsController : ControllerBase
     // ─── Fast Start Bonus — Admin Backfill (mutating, admin-only) ─────────
 
     /// <summary>
-    /// POST /fast-start-bonus/backfill — manually trigger FSB for a member who already has 2+
-    /// Elite/Turbo sponsors in an open window but whose commission was never recorded.
-    /// Idempotent: skips if earning already exists for the window.
+    /// POST /fast-start-bonus/backfill — paga a mano el FSB de un miembro que ya califica y no cobro, con la MISMA
+    /// regla que el alta y el barrido (<see cref="FastStartReglas"/>): dos reclutas Elite/Turbo activos a la vez en la
+    /// ventana, mitad ya y mitad retenida, y si la ventana 1 se gano en la extendida las 2 y 3 no se pagan.
+    /// Sin <paramref name="window"/> evalua las ventanas abiertas ahora; con ella, esa ventana aunque haya cerrado.
+    /// Con <paramref name="force"/>=true corrige una ventana ya pagada: cancela su primera mitad Y sus partes
+    /// retenidas (no las deja vivas para no duplicar la segunda mitad) y la recalcula. Si alguna de esas ganancias
+    /// ya esta pagada no se corrige aqui: hace falta un reverso.
     /// </summary>
     [HttpPost("fast-start-bonus/backfill")]
     public async Task<IActionResult> BackfillFastStartBonus(
@@ -233,9 +237,9 @@ public class AdminMemberCommissionsController : ControllerBase
         [FromQuery] int? window = null,
         CancellationToken ct    = default)
     {
-        var now = HoraNuevaYork.Ahora;
+        var now   = HoraNuevaYork.Ahora;
+        var actor = User.Identity?.Name ?? "admin-backfill";
 
-        // 1. Resolve UserId for countdown lookup
         var memberUserId = await _db.MemberProfiles
             .AsNoTracking()
             .Where(m => m.MemberId == memberId)
@@ -246,197 +250,81 @@ public class AdminMemberCommissionsController : ControllerBase
             return NotFound(ApiResponse<object>.Fail("MEMBER_NOT_FOUND", "Member profile not found."));
 
         var countdown = await _db.CommissionCountDowns
+            .AsNoTracking()
             .FirstOrDefaultAsync(c => c.MemberId == memberUserId, ct);
 
         if (countdown is null)
             return NotFound(ApiResponse<object>.Fail("COUNTDOWN_NOT_FOUND", "No FSB countdown record found for this member."));
 
-        // If FSB3 dates were never written (e.g. FSB2 was backfilled against old code),
-        // derive them from the FSB2 earning record so window=3 backfill works correctly.
-        if (countdown.FastStartBonus3Start == default)
+        var tipos = await FastStartReglas.TiposAsync(_db, ct);
+
+        int? corregir = null;
+        if (force)
         {
-            var fsb2TypeId = await _db.CommissionTypes.AsNoTracking()
-                .Where(t => t.IsActive && t.IsPaidOnSignup && !t.IsSponsorBonus && t.TriggerOrder == 2)
-                .Select(t => t.Id)
-                .FirstOrDefaultAsync(ct);
+            // La ventana a corregir: la pedida o, sin ella, la primera abierta ahora.
+            var v = FastStartReglas.Ventanas.De(countdown);
+            corregir = window ?? new[] { (1, v.W1Start, v.W1End), (1, v.W1xStart, v.W1xEnd), (2, v.W2Start, v.W2End), (3, v.W3Start, v.W3End) }
+                .Where(x => x.Item2 != default && x.Item2 <= now && now <= x.Item3)
+                .Select(x => (int?)x.Item1)
+                .FirstOrDefault();
+            if (corregir is null || !tipos.TryGetValue(corregir.Value, out var tipo))
+                return Ok(ApiResponse<object>.Ok(new { message = "No FSB window to correct — no open window or no active type for it." }));
 
-            if (fsb2TypeId > 0)
-            {
-                var fsb2Earned = await _db.CommissionEarnings.AsNoTracking()
-                    .Where(e => e.BeneficiaryMemberId == memberId
-                             && e.CommissionTypeId == fsb2TypeId
-                             && e.Status != CommissionEarningStatus.Cancelled)
-                    .Select(e => (DateTime?)e.EarnedDate)
-                    .FirstOrDefaultAsync(ct);
-
-                if (fsb2Earned.HasValue)
+            var anteriores = await _db.CommissionEarnings
+                .Where(e => e.BeneficiaryMemberId == memberId
+                         && e.CommissionTypeId == tipo.Id
+                         && e.Status != CommissionEarningStatus.Cancelled)
+                .ToListAsync(ct);
+            if (anteriores.Any(e => e.Status == CommissionEarningStatus.Paid))
+                return Ok(ApiResponse<object>.Ok(new
                 {
-                    countdown.FastStartBonus3Start = fsb2Earned.Value;
-                    countdown.FastStartBonus3End   = fsb2Earned.Value.AddDays(7);
-                }
+                    message = $"FSB Window {corregir} has a paid part; it cannot be corrected with force. Reverse it first."
+                }));
+
+            // La primera mitad y TODAS sus partes retenidas (OnHold o ya liberadas sin pagar).
+            foreach (var e in anteriores)
+            {
+                e.Cancel($"[CORRECTED] {e.Notes}");
+                e.LastUpdateDate = now;
+                e.LastUpdateBy   = actor;
             }
         }
 
-        // 2. Determine active window — iterate in priority order, skip already-earned ones.
-        var candidates = new (int TriggerOrder, DateTime Start, DateTime End)[]
+        var (pagos, asientos) = await FastStartReglas.CalcularPatrocinadorAsync(
+            _db, memberId, now, actor,
+            // Con force el pedido de origen va unico: la fila cancelada conserva el suyo (indice unico pedido+tipo).
+            pedidoDeOrigen: async pago => force
+                ? $"BACKFILL-{Guid.NewGuid():N}"
+                : await FastStartReglas.UltimoPedidoAsync(_db, pago.R2.MemberId, ct) ?? $"ADMIN-BACKFILL-{memberId}-W{pago.Ventana}",
+            soloVentana: window,
+            ignorarGanada: corregir,
+            ct: ct);
+
+        if (pagos.Count == 0)
         {
-            (1, countdown.FastStartBonus1Start,         countdown.FastStartBonus1End),
-            (1, countdown.FastStartBonus1ExtendedStart, countdown.FastStartBonus1ExtendedEnd),
-            (2, countdown.FastStartBonus2Start,         countdown.FastStartBonus2End),
-            (3, countdown.FastStartBonus3Start,         countdown.FastStartBonus3End),
-        };
-
-        int activeWindow = 0;
-        DateTime windowStart = default, windowEnd = default;
-
-        foreach (var c2 in candidates)
-        {
-            if (window.HasValue && c2.TriggerOrder != window.Value) continue;
-            if (!window.HasValue && (now < c2.Start || now > c2.End)) continue;
-
-            var ct2 = await _db.CommissionTypes
-                .AsNoTracking()
-                .FirstOrDefaultAsync(t => t.IsActive && t.IsPaidOnSignup && !t.IsSponsorBonus
-                                       && t.TriggerOrder == c2.TriggerOrder, ct);
-            if (ct2 is null) continue;
-
-            var earned = await _db.CommissionEarnings
-                .AnyAsync(e => e.BeneficiaryMemberId == memberId
-                            && e.CommissionTypeId == ct2.Id
-                            && e.Status != CommissionEarningStatus.Cancelled, ct);
-            if (earned && !force) continue;
-
-            activeWindow = c2.TriggerOrder;
-            windowStart  = c2.Start;
-            windowEnd    = c2.End;
-            break;
-        }
-
-        if (activeWindow == 0)
-            return Ok(ApiResponse<object>.Ok(new { message = "No eligible FSB window found — all windows are closed, expired, or already earned." }));
-
-        // 3. Get FSB CommissionType for this window
-        var commType = await _db.CommissionTypes
-            .AsNoTracking()
-            .FirstOrDefaultAsync(t => t.IsActive && t.IsPaidOnSignup && !t.IsSponsorBonus
-                                   && t.TriggerOrder == activeWindow, ct);
-
-        if (commType is null)
-            return Ok(ApiResponse<object>.Ok(new { message = $"No active FSB CommissionType found for window {activeWindow}." }));
-
-        // 4. Idempotency check — if force=true, cancel existing wrong record and recreate
-        var existingEarning = await _db.CommissionEarnings
-            .FirstOrDefaultAsync(e => e.BeneficiaryMemberId == memberId
-                                   && e.CommissionTypeId == commType.Id
-                                   && e.Status != CommissionEarningStatus.Cancelled, ct);
-
-        if (existingEarning is not null && !force)
-            return Ok(ApiResponse<object>.Ok(new { message = $"FSB Window {activeWindow} already recorded (${existingEarning.Amount}). Use ?force=true to correct it." }));
-
-        if (existingEarning is not null && force)
-        {
-            existingEarning.Status         = CommissionEarningStatus.Cancelled;
-            existingEarning.Notes          = $"[CORRECTED] {existingEarning.Notes}";
-            existingEarning.LastUpdateDate = now;
-            existingEarning.LastUpdateBy   = User.Identity?.Name ?? "admin-backfill";
-        }
-
-        // 5. Get the 2 Elite/Turbo (LevelId 3 or 4) sponsored members in this window
-        int[] eligibleLevelIds = [3, 4];
-
-        var eligibleSponsors = await _db.MemberProfiles
-            .AsNoTracking()
-            .Where(m => m.SponsorMemberId == memberId
-                     && m.EnrollDate >= windowStart && m.EnrollDate <= windowEnd)
-            .Join(
-                _db.MembershipSubscriptions.AsNoTracking()
-                    .Where(s => s.SubscriptionStatus == MembershipStatus.Active
-                             && eligibleLevelIds.Contains(s.MembershipLevelId)),
-                m => m.MemberId,
-                s => s.MemberId,
-                (m, _) => new { m.MemberId, m.FirstName, m.LastName, m.EnrollDate })
-            .OrderBy(x => x.EnrollDate)
-            .Take(2)
-            .ToListAsync(ct);
-
-        if (eligibleSponsors.Count < 2)
+            // Lo cancelado solo se guarda si de verdad se recalcula.
             return Ok(ApiResponse<object>.Ok(new
             {
-                message       = $"Not enough Elite/Turbo sponsors in window {activeWindow}. Found: {eligibleSponsors.Count}, required: 2.",
-                eligibleCount = eligibleSponsors.Count
+                message = "No eligible FSB window found — closed, expired, already earned, lost after an extended Window 1, " +
+                          "or fewer than 2 Elite/Turbo members active at the same time in the window."
             }));
-
-        // 6. Build Notes showing both member names for commission detail display
-        var m1 = eligibleSponsors[0];
-        var m2 = eligibleSponsors[1];
-        var notes = $"{m1.FirstName} {m1.LastName} ({m1.MemberId}) — {m2.FirstName} {m2.LastName} ({m2.MemberId})";
-
-        // Pay half now; the remaining half fires on rebilling
-        var amount = (commType.ActiveAmount ?? 0m) / 2m;
-
-        var sourceMemberId = m2.MemberId;
-        var sourceOrderId = force
-            ? $"BACKFILL-{Guid.NewGuid():N}"
-            : await _db.Orders
-                .AsNoTracking()
-                .Where(o => o.MemberId == sourceMemberId && o.Status == Domain.Entities.Orders.OrderStatus.Completed)
-                .OrderByDescending(o => o.CreationDate)
-                .Select(o => o.Id)
-                .FirstOrDefaultAsync(ct) ?? $"ADMIN-BACKFILL-{memberId}-W{activeWindow}";
-
-        await _db.CommissionEarnings.AddAsync(new CommissionEarning
-        {
-            BeneficiaryMemberId = memberId,
-            SourceMemberId      = sourceMemberId,
-            SourceOrderId       = sourceOrderId,
-            CommissionTypeId    = commType.Id,
-            Amount              = amount,
-            Status              = CommissionEarningStatus.Pending,
-            EarnedDate          = now,
-            PaymentDate         = now.AddDays(commType.PaymentDelayDays),
-            PeriodDate          = now.Date,
-            Notes               = notes,
-            CreatedBy           = User.Identity?.Name ?? "admin-backfill",
-            CreationDate        = now,
-            LastUpdateDate      = now
-        }, ct);
-
-        // La otra mitad, retenida hasta la recompra de cada miembro (plan p. 4).
-        await _db.CommissionEarnings.AddRangeAsync(
-            MLMConquerorGlobalEdition.Repository.Services.Commissions.RebillHolds.Hold(
-                memberId, commType.Id, (commType.ActiveAmount ?? 0m) - amount,
-                [(m1.MemberId, m1.EnrollDate), (m2.MemberId, m2.EnrollDate)],
-                now, now.Date, User.Identity?.Name ?? "admin-backfill", sourceOrderId), ct);
-
-        // 7. Advance next window dates
-        if (activeWindow == 1)
-        {
-            countdown.FastStartBonus2Start = now;
-            countdown.FastStartBonus2End   = now.AddDays(7);
-            countdown.LastUpdateDate       = now;
-            countdown.LastUpdateBy         = User.Identity?.Name ?? "admin-backfill";
-        }
-        else if (activeWindow == 2)
-        {
-            countdown.FastStartBonus3Start = now;
-            countdown.FastStartBonus3End   = now.AddDays(7);
-            countdown.LastUpdateDate       = now;
-            countdown.LastUpdateBy         = User.Identity?.Name ?? "admin-backfill";
         }
 
         await _db.SaveChangesAsync(ct);
 
+        var guardado = await _db.CommissionCountDowns.AsNoTracking().FirstAsync(c => c.MemberId == memberUserId, ct);
+        var primera  = pagos[0];
         return Ok(ApiResponse<object>.Ok(new
         {
-            message      = $"FSB Window {activeWindow} commission recorded successfully.",
-            window       = activeWindow,
-            amount,
-            eligibleCount = eligibleSponsors.Count,
-            notes,
-            nextW2Start  = activeWindow == 1 ? (DateTime?)countdown.FastStartBonus2Start : null,
-            nextW2End    = activeWindow == 1 ? (DateTime?)countdown.FastStartBonus2End   : null,
-            nextW3Start  = activeWindow == 2 ? (DateTime?)countdown.FastStartBonus3Start : null,
-            nextW3End    = activeWindow == 2 ? (DateTime?)countdown.FastStartBonus3End   : null
+            message       = $"FSB Window {string.Join(", ", pagos.Select(p => p.Ventana))} commission recorded successfully.",
+            window        = primera.Ventana,
+            amount        = asientos.Where(e => e.Status == CommissionEarningStatus.Pending).Sum(e => e.Amount),
+            eligibleCount = FastStartReglas.ReclutasPorVentana,
+            notes         = $"{primera.R1.Nombre} — {primera.R2.Nombre}",
+            nextW2Start   = pagos.Any(p => p.Ventana == 1) ? (DateTime?)guardado.FastStartBonus2Start : null,
+            nextW2End     = pagos.Any(p => p.Ventana == 1) ? (DateTime?)guardado.FastStartBonus2End   : null,
+            nextW3Start   = pagos.Any(p => p.Ventana == 2) ? (DateTime?)guardado.FastStartBonus3Start : null,
+            nextW3End     = pagos.Any(p => p.Ventana == 2) ? (DateTime?)guardado.FastStartBonus3End   : null
         }));
     }
 }
