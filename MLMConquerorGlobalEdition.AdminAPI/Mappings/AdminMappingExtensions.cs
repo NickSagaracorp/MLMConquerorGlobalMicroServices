@@ -333,37 +333,41 @@ public static class AdminMappingExtensions
         ReverseId                    = dto.ReverseId
     };
 
+    /// <summary>
+    /// Aplica solo los campos que llegan (no null). Description, Amount y AmountPromo, si vinieron en el cuerpo, aunque
+    /// sean null: null es un valor valido para ellos (ver UpdateCommissionTypeDto).
+    /// </summary>
     public static void ApplyTo(this UpdateCommissionTypeDto dto, CommissionType entity)
     {
-        entity.CommissionCategoryId         = dto.CommissionCategoryId;
-        entity.Name                         = dto.Name;
-        entity.Description                  = dto.Description;
-        entity.Percentage                   = dto.Percentage;
-        entity.Amount                       = dto.Amount;
-        entity.AmountPromo                  = dto.AmountPromo;
-        entity.PaymentDelayDays             = dto.PaymentDelayDays;
-        entity.IsActive                     = dto.IsActive;
-        entity.IsRealTime                   = dto.IsRealTime;
-        entity.IsPaidOnSignup               = dto.IsPaidOnSignup;
-        entity.IsPaidOnRenewal              = dto.IsPaidOnRenewal;
-        entity.Cummulative                  = dto.Cummulative;
-        entity.TriggerOrder                 = dto.TriggerOrder;
-        entity.NewMembers                   = dto.NewMembers;
-        entity.DaysAfterJoining             = dto.DaysAfterJoining;
-        entity.MembersRebill                = dto.MembersRebill;
-        entity.LifeTimeRank                 = dto.LifeTimeRank;
-        entity.CurrentRank                  = dto.CurrentRank;
-        entity.LevelNo                      = dto.LevelNo;
-        entity.ResidualBased                = dto.ResidualBased;
-        entity.ResidualOverCommissionType   = dto.ResidualOverCommissionType;
-        entity.ResidualPercentage           = dto.ResidualPercentage;
-        entity.PersonalPoints               = dto.PersonalPoints;
-        entity.TeamPoints                   = dto.TeamPoints;
-        entity.MaxTeamPointsPerBranch       = dto.MaxTeamPointsPerBranch;
-        entity.EnrollmentTeam               = dto.EnrollmentTeam;
-        entity.MaxEnrollmentTeamPointsPerBranch = dto.MaxEnrollmentTeamPointsPerBranch;
-        entity.ExternalMembers              = dto.ExternalMembers;
-        entity.SponsoredMembers             = dto.SponsoredMembers;
-        entity.ReverseId                    = dto.ReverseId;
+        if (dto.CommissionCategoryId is { } commissionCategoryId) entity.CommissionCategoryId = commissionCategoryId;
+        if (dto.Name is not null) entity.Name = dto.Name;
+        if (dto.DescriptionSent) entity.Description = dto.Description;
+        if (dto.Percentage is { } percentage) entity.Percentage = percentage;
+        if (dto.AmountSent) entity.Amount = dto.Amount;
+        if (dto.AmountPromoSent) entity.AmountPromo = dto.AmountPromo;
+        if (dto.PaymentDelayDays is { } paymentDelayDays) entity.PaymentDelayDays = paymentDelayDays;
+        if (dto.IsActive is { } isActive) entity.IsActive = isActive;
+        if (dto.IsRealTime is { } isRealTime) entity.IsRealTime = isRealTime;
+        if (dto.IsPaidOnSignup is { } isPaidOnSignup) entity.IsPaidOnSignup = isPaidOnSignup;
+        if (dto.IsPaidOnRenewal is { } isPaidOnRenewal) entity.IsPaidOnRenewal = isPaidOnRenewal;
+        if (dto.Cummulative is { } cummulative) entity.Cummulative = cummulative;
+        if (dto.TriggerOrder is { } triggerOrder) entity.TriggerOrder = triggerOrder;
+        if (dto.NewMembers is { } newMembers) entity.NewMembers = newMembers;
+        if (dto.DaysAfterJoining is { } daysAfterJoining) entity.DaysAfterJoining = daysAfterJoining;
+        if (dto.MembersRebill is { } membersRebill) entity.MembersRebill = membersRebill;
+        if (dto.LifeTimeRank is { } lifeTimeRank) entity.LifeTimeRank = lifeTimeRank;
+        if (dto.CurrentRank is { } currentRank) entity.CurrentRank = currentRank;
+        if (dto.LevelNo is { } levelNo) entity.LevelNo = levelNo;
+        if (dto.ResidualBased is { } residualBased) entity.ResidualBased = residualBased;
+        if (dto.ResidualOverCommissionType is { } residualOverCommissionType) entity.ResidualOverCommissionType = residualOverCommissionType;
+        if (dto.ResidualPercentage is { } residualPercentage) entity.ResidualPercentage = residualPercentage;
+        if (dto.PersonalPoints is { } personalPoints) entity.PersonalPoints = personalPoints;
+        if (dto.TeamPoints is { } teamPoints) entity.TeamPoints = teamPoints;
+        if (dto.MaxTeamPointsPerBranch is { } maxTeamPointsPerBranch) entity.MaxTeamPointsPerBranch = maxTeamPointsPerBranch;
+        if (dto.EnrollmentTeam is { } enrollmentTeam) entity.EnrollmentTeam = enrollmentTeam;
+        if (dto.MaxEnrollmentTeamPointsPerBranch is { } maxEnrollmentTeamPointsPerBranch) entity.MaxEnrollmentTeamPointsPerBranch = maxEnrollmentTeamPointsPerBranch;
+        if (dto.ExternalMembers is { } externalMembers) entity.ExternalMembers = externalMembers;
+        if (dto.SponsoredMembers is { } sponsoredMembers) entity.SponsoredMembers = sponsoredMembers;
+        if (dto.ReverseId is { } reverseId) entity.ReverseId = reverseId;
     }
 }

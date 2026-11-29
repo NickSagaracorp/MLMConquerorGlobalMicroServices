@@ -4,6 +4,7 @@ using Microsoft.EntityFrameworkCore;
 using MLMConquerorGlobalEdition.AdminAPI.DTOs.Commissions;
 using MLMConquerorGlobalEdition.AdminAPI.Mappings;
 using MLMConquerorGlobalEdition.Repository.Context;
+using MLMConquerorGlobalEdition.Repository.Services.Commissions;
 using MLMConquerorGlobalEdition.SharedKernel;
 using ICacheService = MLMConquerorGlobalEdition.SharedKernel.Interfaces.ICacheService;
 
@@ -60,6 +61,9 @@ public class CommissionTypesController : ControllerBase
     {
         var entity = dto.ToNewEntity();
         entity.CreatedBy = User.Identity?.Name ?? "admin";
+        // Dos tipos DTR activos con el mismo rango dejarian el residual sin forma correcta de elegir: no se guarda.
+        if (await TiposDelResidual.ConflictoAlGuardarAsync(_db, entity, ct) is { } conflicto)
+            return BadRequest(ApiResponse<CommissionTypeDto>.Fail(TiposDelResidual.ConfiguracionAmbigua, conflicto));
         await _db.CommissionTypes.AddAsync(entity, ct);
         await _db.SaveChangesAsync(ct);
         await _cache.RemoveAsync(CacheKeys.CommissionTypes, ct);
@@ -73,7 +77,11 @@ public class CommissionTypesController : ControllerBase
         if (entity is null)
             return NotFound(ApiResponse<CommissionTypeDto>.Fail("COMMISSION_TYPE_NOT_FOUND", $"Commission type '{id}' not found."));
 
+        // Solo cambia lo que llega en el cuerpo (ver UpdateCommissionTypeDto): tambien sirve para reactivar un tipo
+        // ({ "isActive": true }) sin tocar el resto.
         dto.ApplyTo(entity);
+        if (await TiposDelResidual.ConflictoAlGuardarAsync(_db, entity, ct) is { } conflicto)
+            return BadRequest(ApiResponse<CommissionTypeDto>.Fail(TiposDelResidual.ConfiguracionAmbigua, conflicto));
         entity.LastUpdateBy = User.Identity?.Name ?? "admin";
         await _db.SaveChangesAsync(ct);
         await _cache.RemoveAsync(CacheKeys.CommissionTypes, ct);

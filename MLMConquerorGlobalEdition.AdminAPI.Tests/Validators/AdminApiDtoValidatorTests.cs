@@ -85,13 +85,25 @@ public class PayCommissionsRequestValidatorTests
 
     [Fact]
     public void Validate_WhenValid_Passes()
-        => _v.TestValidate(new PayCommissionsRequest { CommissionIds = new() { System.Guid.NewGuid().ToString() } })
+        => _v.TestValidate(new PayCommissionsRequest
+            {
+                CommissionIds = new() { System.Guid.NewGuid().ToString() }, Reason = "Paid by bank transfer, ticket 1234"
+            })
             .ShouldNotHaveAnyValidationErrors();
 
     [Fact]
     public void Validate_WhenEmpty_Fails()
         => _v.TestValidate(new PayCommissionsRequest { CommissionIds = new() })
             .ShouldHaveValidationErrorFor(x => x.CommissionIds);
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData("")]
+    [InlineData("short")]          // menos de 10 caracteres
+    [InlineData("<script>x</script> paid")]
+    public void Validate_SinMotivoValido_Falla(string? motivo)
+        => _v.TestValidate(new PayCommissionsRequest { CommissionIds = new() { System.Guid.NewGuid().ToString() }, Reason = motivo })
+            .ShouldHaveValidationErrorFor(x => x.Reason);
 
     [Fact]
     public void Validate_WhenIdMalformed_Fails()

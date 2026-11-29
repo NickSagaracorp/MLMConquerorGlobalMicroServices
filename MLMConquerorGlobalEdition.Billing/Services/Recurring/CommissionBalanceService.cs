@@ -375,15 +375,11 @@ public class CommissionBalanceService : ICommissionBalanceService
         return DefaultConsolidationMinimum;
     }
 
+    /// <summary>
+    /// El tipo DTR con que se acredita lo consolidado y se anotan los debitos: la misma eleccion que la consolidacion
+    /// semanal (TiposDelResidual: el DTR del rango mas bajo, activo o no, nunca un Matching). Antes era "el primer tipo
+    /// residual activo por Id". Sin ningun DTR en la base conserva el respaldo historico (Id 1) para no frenar un cobro.
+    /// </summary>
     private async Task<int> GetDailyResidualCommissionTypeIdAsync(CancellationToken ct)
-    {
-        // Find a commission type that is residual-based and not paid on signup
-        var type = await _db.CommissionTypes
-            .AsNoTracking()
-            .Where(t => t.ResidualBased && !t.IsPaidOnSignup && t.IsActive)
-            .OrderBy(t => t.Id)
-            .FirstOrDefaultAsync(ct);
-
-        return type?.Id ?? 1; // fallback to Id=1 if none found (graceful degradation)
-    }
+        => await MLMConquerorGlobalEdition.Repository.Services.Commissions.TiposDelResidual.TipoDeConsolidacionONullAsync(_db, ct) ?? 1;
 }

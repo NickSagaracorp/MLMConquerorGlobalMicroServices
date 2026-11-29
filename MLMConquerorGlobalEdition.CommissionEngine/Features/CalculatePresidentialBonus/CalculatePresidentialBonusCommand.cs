@@ -6,7 +6,8 @@ namespace MLMConquerorGlobalEdition.CommissionEngine.Features.CalculatePresident
 
 /// <summary>
 /// Calculates the Presidential Bonus for ambassadors who hold the required lifetime rank.
-/// Triggered monthly on the 1st at 4:00 AM UTC by HangFire.
+/// Lo lanza Hangfire el dia 1 a las 01:00 NY (el mes que cerro). Sin PeriodDate, el mes que acaba de cerrar; solo meses
+/// cerrados. Piernas al cierre (foto del ultimo dia del mes) y rango de por vida alcanzado antes del cierre.
 /// </summary>
 public record CalculatePresidentialBonusCommand(DateTime? PeriodDate = null)
     : IRequest<Result<CalculationResultResponse>>;

@@ -72,7 +72,14 @@
                     <GridColumn HeaderText="Actions" Width="100" TextAlign="TextAlign.Center">
                         <Template>
                             <button class="btn btn-sm btn-outline-primary py-0 me-1" @onclick="() => OpenEdit((CommissionTypeDto)context)"><i class="ri-edit-line"></i></button>
-                            <button class="btn btn-sm btn-outline-danger py-0" @onclick="() => ConfirmDelete((CommissionTypeDto)context)"><i class="ri-delete-bin-line"></i></button>
+                            @if (((CommissionTypeDto)context).IsActive)
+                            {
+                                <button class="btn btn-sm btn-outline-danger py-0" title="Deactivate" @onclick="() => ConfirmDelete((CommissionTypeDto)context)"><i class="ri-delete-bin-line"></i></button>
+                            }
+                            else
+                            {
+                                <button class="btn btn-sm btn-outline-success py-0" title="Reactivate" disabled="@_saving" @onclick="() => Reactivate((CommissionTypeDto)context)"><i class="ri-restart-line"></i></button>
+                            }
                         </Template>
                     </GridColumn>
                 </GridColumns>
@@ -142,6 +149,22 @@
                             <label class="form-label fw-semibold">Team Points</label>
                             <input type="number" class="form-control" @bind="_form.TeamPoints" />
                         </div>
+                        <div class="col-md-4">
+                            <label class="form-label fw-semibold">Lifetime Rank <small class="text-muted fw-normal">(SortOrder; Presidential)</small></label>
+                            <input type="number" min="0" class="form-control" @bind="_form.LifeTimeRank" />
+                        </div>
+                        <div class="col-md-4">
+                            <label class="form-label fw-semibold">Current Rank <small class="text-muted fw-normal">(SortOrder; Daily Residual)</small></label>
+                            <input type="number" min="0" class="form-control" @bind="_form.CurrentRank" />
+                        </div>
+                        <div class="col-md-4">
+                            <label class="form-label fw-semibold">Residual Over Type <small class="text-muted fw-normal">(Id; Matching)</small></label>
+                            <input type="number" min="0" class="form-control" @bind="_form.ResidualOverCommissionType" />
+                        </div>
+                        <div class="col-md-4">
+                            <label class="form-label fw-semibold">Residual % <small class="text-muted fw-normal">(Matching)</small></label>
+                            <input type="number" step="0.01" min="0" class="form-control" @bind="_form.ResidualPercentage" />
+                        </div>
                         <div class="col-12">
                             <div class="d-flex flex-wrap gap-4">
                                 <div class="form-check"><input class="form-check-input" type="checkbox" id="rt" @bind="_form.IsRealTime"/><label class="form-check-label" for="rt">Real-Time</label></div>
@@ -149,6 +172,10 @@
                                 <div class="form-check"><input class="form-check-input" type="checkbox" id="or" @bind="_form.IsPaidOnRenewal"/><label class="form-check-label" for="or">Paid on Renewal</label></div>
                                 <div class="form-check"><input class="form-check-input" type="checkbox" id="cm" @bind="_form.Cummulative"/><label class="form-check-label" for="cm">Cumulative</label></div>
                                 <div class="form-check"><input class="form-check-input" type="checkbox" id="rb" @bind="_form.ResidualBased"/><label class="form-check-label" for="rb">Residual Based</label></div>
+                                @if (_editId is not null)
+                                {
+                                    <div class="form-check"><input class="form-check-input" type="checkbox" id="ac" @bind="_form.IsActive"/><label class="form-check-label" for="ac">Active</label></div>
+                                }
                             </div>
                         </div>
                     </div>
@@ -194,7 +221,9 @@
     private bool _showForm;
     private bool _showDeleteConfirm;
     private int? _editId;
-    private bool _editIsActive = true; // preserved from loaded entity so PUT doesn't silently deactivate
+    // La fila tal como se cargo: el PUT manda TODOS sus campos con lo editado encima, asi no se borra nada que la
+    // pantalla no muestre (antes guardar el Presidential le ponia LifeTimeRank = 0 y guardar un Matching lo apagaba).
+    private CommissionTypeDto? _editRow;
     private CommissionTypeFormModel _form = new();
     private CommissionTypeDto? _deleteItem;
 
@@ -228,12 +257,12 @@
         finally { _loading = false; }
     }
 
-    private void OpenCreate() { _editId = null; _editIsActive = true; _form = new(); _showForm = true; }
+    private void OpenCreate() { _editId = null; _editRow = null; _form = new(); _showForm = true; }
 
     private void OpenEdit(CommissionTypeDto ct)
     {
         _editId = ct.Id;
-        _editIsActive = ct.IsActive; // preserve active status so PUT doesn't silently deactivate
+        _editRow = ct;
         _form = new CommissionTypeFormModel
         {
             CommissionCategoryId = ct.CommissionCategoryId, Name = ct.Name, Description = ct.Description,
@@ -241,12 +270,14 @@
             PaymentDelayDays = ct.PaymentDelayDays, IsRealTime = ct.IsRealTime,
             IsPaidOnSignup = ct.IsPaidOnSignup, IsPaidOnRenewal = ct.IsPaidOnRenewal,
             Cummulative = ct.Cummulative, TriggerOrder = ct.TriggerOrder, LevelNo = ct.LevelNo,
-            PersonalPoints = ct.PersonalPoints, TeamPoints = ct.TeamPoints, ResidualBased = ct.ResidualBased
+            PersonalPoints = ct.PersonalPoints, TeamPoints = ct.TeamPoints, ResidualBased = ct.ResidualBased,
+            IsActive = ct.IsActive, LifeTimeRank = ct.LifeTimeRank, CurrentRank = ct.CurrentRank,
+            ResidualOverCommissionType = ct.ResidualOverCommissionType, ResidualPercentage = ct.ResidualPercentage
         };
         _showForm = true;
     }
 
-    private void CloseForm() { _showForm = false; _editId = null; }
+    private void CloseForm() { _showForm = false; _editId = null; _editRow = null; }
 
     private async Task Save()
     {
@@ -262,22 +293,79 @@
             }
             else
             {
-                // PUT: UpdateCommissionTypeDto — must include IsActive to preserve active status
-                response = await Http.PutAsJsonAsync($"api/v1/admin/commission-types/{_editId}", new
-                {
-                    _form.CommissionCategoryId, _form.Name, _form.Description,
-                    _form.Percentage, _form.Amount, _form.AmountPromo,
-                    _form.PaymentDelayDays, IsActive = _editIsActive,
-                    _form.IsRealTime, _form.IsPaidOnSignup, _form.IsPaidOnRenewal,
-                    _form.Cummulative, _form.TriggerOrder, _form.LevelNo,
-                    _form.PersonalPoints, _form.TeamPoints, _form.ResidualBased
-                });
+                // PUT: todos los campos de la fila cargada con lo editado encima (UpdateCommissionTypeDto completo).
+                response = await Http.PutAsJsonAsync($"api/v1/admin/commission-types/{_editId}", CuerpoCompleto(_editRow!, _form));
             }
             if (response.IsSuccessStatusCode) { _alertMsg = _editId is null ? "Created." : "Updated."; _alertIsError = false; CloseForm(); await LoadAsync(); }
-            else { _alertMsg = $"Save failed ({response.StatusCode})."; _alertIsError = true; }
+            else { _alertMsg = await MotivoDelErrorAsync(response, "Save failed"); _alertIsError = true; }
         }
         catch (Exception ex) { _alertMsg = $"Error: {ex.Message}"; _alertIsError = true; }
         finally { _saving = false; }
+    }
+
+    /// <summary>Reactiva un tipo sin tocar nada mas: la fila completa con IsActive = true.</summary>
+    private async Task Reactivate(CommissionTypeDto ct)
+    {
+        _saving = true;
+        try
+        {
+            var response = await Http.PutAsJsonAsync($"api/v1/admin/commission-types/{ct.Id}", CuerpoCompleto(ct, null, activo: true));
+            if (response.IsSuccessStatusCode) { _alertMsg = $"{ct.Name} reactivated."; _alertIsError = false; await LoadAsync(); }
+            else { _alertMsg = await MotivoDelErrorAsync(response, "Reactivate failed"); _alertIsError = true; }
+        }
+        catch (Exception ex) { _alertMsg = $"Error: {ex.Message}"; _alertIsError = true; }
+        finally { _saving = false; }
+    }
+
+    /// <summary>
+    /// El cuerpo del PUT con TODOS los campos del tipo: los de la fila cargada y, encima, los del formulario. Lo que la
+    /// pantalla no muestra (topes, ReverseId, etc.) viaja con su valor actual y no se pierde.
+    /// </summary>
+    private static object CuerpoCompleto(CommissionTypeDto row, CommissionTypeFormModel? f, bool? activo = null) => new
+    {
+        CommissionCategoryId       = f?.CommissionCategoryId ?? row.CommissionCategoryId,
+        Name                       = f?.Name ?? row.Name,
+        Description                = f is null ? row.Description : f.Description,
+        Percentage                 = f?.Percentage ?? row.Percentage,
+        Amount                     = f is null ? row.Amount : f.Amount,
+        AmountPromo                = f is null ? row.AmountPromo : f.AmountPromo,
+        PaymentDelayDays           = f?.PaymentDelayDays ?? row.PaymentDelayDays,
+        IsActive                   = activo ?? f?.IsActive ?? row.IsActive,
+        IsRealTime                 = f?.IsRealTime ?? row.IsRealTime,
+        IsPaidOnSignup             = f?.IsPaidOnSignup ?? row.IsPaidOnSignup,
+        IsPaidOnRenewal            = f?.IsPaidOnRenewal ?? row.IsPaidOnRenewal,
+        Cummulative                = f?.Cummulative ?? row.Cummulative,
+        TriggerOrder               = f?.TriggerOrder ?? row.TriggerOrder,
+        row.NewMembers,
+        row.DaysAfterJoining,
+        row.MembersRebill,
+        LifeTimeRank               = f?.LifeTimeRank ?? row.LifeTimeRank,
+        CurrentRank                = f?.CurrentRank ?? row.CurrentRank,
+        LevelNo                    = f?.LevelNo ?? row.LevelNo,
+        ResidualBased              = f?.ResidualBased ?? row.ResidualBased,
+        ResidualOverCommissionType = f?.ResidualOverCommissionType ?? row.ResidualOverCommissionType,
+        ResidualPercentage         = f?.ResidualPercentage ?? row.ResidualPercentage,
+        PersonalPoints             = f?.PersonalPoints ?? row.PersonalPoints,
+        TeamPoints                 = f?.TeamPoints ?? row.TeamPoints,
+        row.MaxTeamPointsPerBranch,
+        row.EnrollmentTeam,
+        row.MaxEnrollmentTeamPointsPerBranch,
+        row.ExternalMembers,
+        row.SponsoredMembers,
+        row.ReverseId
+    };
+
+    /// <summary>El mensaje del API si lo hay (p. ej. dos tipos de residual activos con el mismo rango).</summary>
+    private static async Task<string> MotivoDelErrorAsync(HttpResponseMessage response, string prefijo)
+    {
+        try
+        {
+            var body = await response.Content.ReadFromJsonAsync<ApiResp<object>>();
+            var detalle = body?.Errors?.FirstOrDefault();
+            if (!string.IsNullOrWhiteSpace(detalle)) return $"{prefijo}: {detalle}";
+        }
+        catch { /* sin cuerpo legible: el codigo basta */ }
+        return $"{prefijo} ({response.StatusCode}).";
     }
 
     private void ConfirmDelete(CommissionTypeDto ct) { _deleteItem = ct; _showDeleteConfirm = true; }
@@ -314,6 +402,11 @@
         public bool ResidualBased { get; set; }
         public int PersonalPoints { get; set; }
         public int TeamPoints { get; set; }
+        public bool IsActive { get; set; } = true;
+        public int LifeTimeRank { get; set; }
+        public int CurrentRank { get; set; }
+        public int ResidualOverCommissionType { get; set; }
+        public double ResidualPercentage { get; set; }
     }
 
     private static string BoolBadge(bool val) => val ? "bg-success" : "bg-secondary";

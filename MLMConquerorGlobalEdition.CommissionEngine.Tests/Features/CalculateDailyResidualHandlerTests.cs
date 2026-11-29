@@ -22,6 +22,8 @@ namespace MLMConquerorGlobalEdition.CommissionEngine.Tests.Features;
 public class CalculateDailyResidualHandlerTests
 {
     private static readonly DateTime Ahora = new(2026, 11, 27, 12, 0, 0);
+    /// <summary>El unico dia que se puede calcular a la hora <see cref="Ahora"/>: el que acaba de cerrar.</summary>
+    private static readonly DateTime Ayer = Ahora.Date.AddDays(-1);
 
     private static Mock<IDateTimeProvider> Reloj()
     {
@@ -117,20 +119,57 @@ public class CalculateDailyResidualHandlerTests
 
     private static async Task<List<DailyResidualEarning>> CalcularAsync(AppDbContext db)
     {
-        var r = await Manejador(db).Handle(new CalculateDailyResidualCommand(Ahora.Date), CancellationToken.None);
+        var r = await Manejador(db).Handle(new CalculateDailyResidualCommand(Ayer), CancellationToken.None);
         r.IsSuccess.Should().BeTrue(r.ErrorCode);
         return db.DailyResidualEarnings.Where(e => e.BeneficiaryMemberId == "A").ToList();
     }
 
     [Fact]
-    public async Task Sin_tipos_de_residual_falla()
+    public async Task Con_todos_los_tipos_apagados_escribe_la_foto_sin_pagos_y_marca_el_dia()
     {
-        await using var db = InMemoryDbHelper.Create();
+        // Apagar el residual (IsActive de todos los DTR) apaga los pagos, no la foto ni el historial de los arboles.
+        await using var db = await EscenarioAsync(ramaB: 12, ramaC: 6);
+        foreach (var t in db.CommissionTypes) t.IsActive = false;
+        await db.SaveChangesAsync();
 
-        var r = await Manejador(db).Handle(new CalculateDailyResidualCommand(null), CancellationToken.None);
+        var r = await Manejador(db).Handle(new CalculateDailyResidualCommand(Ayer), CancellationToken.None);
 
-        r.IsSuccess.Should().BeFalse();
-        r.ErrorCode.Should().Be("NO_RESIDUAL_TYPES");
+        r.IsSuccess.Should().BeTrue(r.ErrorCode);
+        r.Value!.RecordsCreated.Should().Be(0);
+        r.Value.SkippedReasons.Should().ContainSingle().Which.Should().Contain("off");
+        db.DailyResidualEarnings.Should().BeEmpty();
+        db.DailyPointsSnapshots.Select(s => s.MemberId).Should().BeEquivalentTo(new[] { "A", "B", "C" });
+        db.DailyPointsSnapshots.Single(s => s.MemberId == "A").QualifiedRankId.Should().Be(1, "la foto sigue con el rango");
+        db.DailyPointsSnapshots.Single(s => s.MemberId == "A").ResidualAmount.Should().Be(0, "lo que se pago: nada");
+        var marca = db.CommissionPeriodRuns.Single();
+        (marca.Bonus, marca.PeriodStart, marca.RecordsCreated).Should().Be((CommissionPeriodRun.DailyResidual, Ayer, 0));
+    }
+
+    [Fact]
+    public async Task Un_dia_sin_pagos_queda_marcado_y_no_se_vuelve_a_calcular()
+    {
+        // Nadie califica (sin la puerta universal): antes el dia no dejaba rastro y se podia volver a correr sin aviso.
+        await using var db = await EscenarioAsync(ramaB: 12, ramaC: 6, conPuerta: false);
+
+        var primera = await Manejador(db).Handle(new CalculateDailyResidualCommand(Ayer), CancellationToken.None);
+        var segunda = await Manejador(db).Handle(new CalculateDailyResidualCommand(Ayer), CancellationToken.None);
+
+        primera.IsSuccess.Should().BeTrue(primera.ErrorCode);
+        primera.Value!.RecordsCreated.Should().Be(0);
+        segunda.ErrorCode.Should().Be("ALREADY_CALCULATED");
+        db.CommissionPeriodRuns.Single().PeriodStart.Should().Be(Ayer);
+    }
+
+    [Fact]
+    public async Task Los_pagos_y_la_marca_del_dia_van_juntos()
+    {
+        await using var db = await EscenarioAsync(ramaB: 12, ramaC: 6);
+
+        var r = await Manejador(db).Handle(new CalculateDailyResidualCommand(Ayer), CancellationToken.None);
+
+        var marca = db.CommissionPeriodRuns.Single();
+        (marca.RecordsCreated, marca.TotalAmount).Should().Be((r.Value!.RecordsCreated, r.Value.TotalAmountCalculated));
+        db.DailyResidualEarnings.Should().HaveCount(marca.RecordsCreated);
     }
 
     [Fact]
@@ -139,11 +178,12 @@ public class CalculateDailyResidualHandlerTests
         await using var db = await EscenarioAsync(12, 6);
         db.DailyResidualEarnings.Add(new DailyResidualEarning
         {
-            BeneficiaryMemberId = "X", Amount = 4m, EarnedDate = Ahora.Date, Status = CommissionEarningStatus.Pending, CreatedBy = "t",
+            BeneficiaryMemberId = "X", Amount = 4m, EarnedDate = Ayer.AddHours(23), Status = CommissionEarningStatus.Pending, CreatedBy = "t",
         });
         await db.SaveChangesAsync();
 
-        var r = await Manejador(db).Handle(new CalculateDailyResidualCommand(Ahora.Date), CancellationToken.None);
+        // Un dia de antes de la marca: basta un pago fechado ese dia.
+        var r = await Manejador(db).Handle(new CalculateDailyResidualCommand(Ayer), CancellationToken.None);
 
         r.ErrorCode.Should().Be("ALREADY_CALCULATED");
     }
@@ -238,7 +278,7 @@ public class CalculateDailyResidualHandlerTests
 
         var foto = db.DailyPointsSnapshots.ToDictionary(s => s.MemberId);
         foto.Keys.Should().BeEquivalentTo(new[] { "A", "B", "C", "D" });
-        foto.Values.Should().OnlyContain(s => s.SnapshotDate == Ahora.Date);
+        foto.Values.Should().OnlyContain(s => s.SnapshotDate == Ayer);
 
         var a = foto["A"];
         a.QualifiedRankId.Should().Be(1);
@@ -307,7 +347,7 @@ public class CalculateDailyResidualHandlerTests
     {
         await using var db = await EscenarioAsync(ramaB: 12, ramaC: 6);
 
-        var r = await Manejador(db).Handle(new CalculateDailyResidualCommand(Ahora.Date, SoloFoto: true), CancellationToken.None);
+        var r = await Manejador(db).Handle(new CalculateDailyResidualCommand(Ayer, SoloFoto: true), CancellationToken.None);
 
         r.IsSuccess.Should().BeTrue();
         r.Value!.RecordsCreated.Should().Be(3);
@@ -315,7 +355,59 @@ public class CalculateDailyResidualHandlerTests
         db.DailyPointsSnapshots.Single(s => s.MemberId == "A").ResidualAmount.Should().Be(4m, "lo que habria ganado queda en la foto");
 
         // El dia no queda calculado: el residual de verdad todavia paga.
+        db.CommissionPeriodRuns.Should().BeEmpty();
         (await CalcularAsync(db)).Single().Amount.Should().Be(4m);
+    }
+
+    [Fact]
+    public async Task Solo_la_foto_no_reescribe_la_foto_de_un_dia_ya_calculado()
+    {
+        // La foto de un dia pagado es la que justifico el pago: SoloFoto no la reemplaza con los datos de ahora.
+        await using var db = await EscenarioAsync(ramaB: 12, ramaC: 6);
+        await CalcularAsync(db);
+        var antes = db.DailyPointsSnapshots.Single(s => s.MemberId == "A").EnrollmentPoints;
+        db.MemberStatistics.Single(s => s.MemberId == "A").EnrollmentPoints = 999;
+        await db.SaveChangesAsync();
+
+        var r = await Manejador(db).Handle(new CalculateDailyResidualCommand(Ayer, SoloFoto: true), CancellationToken.None);
+
+        r.ErrorCode.Should().Be("ALREADY_CALCULATED");
+        db.DailyPointsSnapshots.Single(s => s.MemberId == "A").EnrollmentPoints.Should().Be(antes);
+    }
+
+    [Fact]
+    public async Task Dos_tipos_activos_con_el_mismo_rango_es_un_error_de_configuracion_claro()
+    {
+        await using var db = await EscenarioAsync(ramaB: 12, ramaC: 6);
+        db.CommissionTypes.Add(new CommissionType
+        {
+            Id = 200, Name = "DTR – Silver bis", CommissionCategoryId = 3, IsActive = true, ResidualBased = true,
+            CurrentRank = 1, Amount = 7m, CreatedBy = "t",
+        });
+        await db.SaveChangesAsync();
+
+        var r = await Manejador(db).Handle(new CalculateDailyResidualCommand(Ayer), CancellationToken.None);
+
+        r.ErrorCode.Should().Be("AMBIGUOUS_RESIDUAL_TYPES");
+        r.Error.Should().Contain("CurrentRank 1").And.Contain("101").And.Contain("200");
+        db.DailyResidualEarnings.Should().BeEmpty();
+        db.DailyPointsSnapshots.Should().BeEmpty("el dia no se calcula hasta corregir la configuracion");
+        db.CommissionPeriodRuns.Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task Un_tipo_de_Matching_no_cuenta_como_tipo_del_residual()
+    {
+        // El Matching tambien es ResidualBased; con un CurrentRank puesto por error no debe pagar residual ni chocar.
+        await using var db = await EscenarioAsync(ramaB: 12, ramaC: 6);
+        db.CommissionTypes.Add(new CommissionType
+        {
+            Id = 300, Name = "Matching", CommissionCategoryId = 3, IsActive = true, ResidualBased = true,
+            ResidualOverCommissionType = 101, ResidualPercentage = 10, CurrentRank = 1, Amount = 99m, CreatedBy = "t",
+        });
+        await db.SaveChangesAsync();
+
+        (await CalcularAsync(db)).Single().Amount.Should().Be(4m, "paga el DTR - Silver, no el Matching");
     }
 
     [Fact]
@@ -336,17 +428,45 @@ public class CalculateDailyResidualHandlerTests
         // La guarda de doble corrida mira el mismo dia.
         (await Manejador(db).Handle(new CalculateDailyResidualCommand(ayer), CancellationToken.None))
             .ErrorCode.Should().Be("ALREADY_CALCULATED");
-        // Y hoy sigue libre.
+        // Y hoy no se calcula: todavia no cierra.
         (await Manejador(db).Handle(new CalculateDailyResidualCommand(Ahora.Date), CancellationToken.None))
-            .IsSuccess.Should().BeTrue();
+            .ErrorCode.Should().Be("PERIOD_NOT_CLOSED");
     }
 
     [Fact]
-    public async Task Calculado_el_mismo_dia_fecha_el_pago_con_la_hora_de_la_corrida()
+    public async Task Sin_fecha_calcula_el_dia_que_acaba_de_cerrar()
     {
         await using var db = await EscenarioAsync(ramaB: 12, ramaC: 6);
 
-        (await CalcularAsync(db)).Single().EarnedDate.Should().Be(Ahora);
+        var r = await Manejador(db).Handle(new CalculateDailyResidualCommand(null), CancellationToken.None);
+
+        r.IsSuccess.Should().BeTrue(r.ErrorCode);
+        r.Value!.PeriodDate.Should().Be(Ayer);
+        db.DailyResidualEarnings.Single().EarnedDate.Should().Be(Ayer.AddDays(1).AddSeconds(-1));
+    }
+
+    [Theory]
+    [InlineData(1, "FUTURE_PERIOD")]            // manana: borraria la foto real con la limpieza de 45 dias
+    [InlineData(40, "FUTURE_PERIOD")]
+    [InlineData(0, "PERIOD_NOT_CLOSED")]        // hoy: todavia no cierra
+    [InlineData(-2, "PERIOD_NOT_RECOMPUTABLE")] // antes de ayer: se pagaria con los datos de hoy
+    [InlineData(-30, "PERIOD_NOT_RECOMPUTABLE")]
+    public async Task Solo_se_calcula_el_dia_que_acaba_de_cerrar(int dias, string codigo)
+    {
+        await using var db = await EscenarioAsync(ramaB: 12, ramaC: 6);
+        // Una foto real de hace 10 dias: un dia futuro no debe borrarla.
+        db.DailyPointsSnapshots.Add(new DailyPointsSnapshot { MemberId = "A", SnapshotDate = Ahora.Date.AddDays(-10) });
+        await db.SaveChangesAsync();
+
+        foreach (var soloFoto in new[] { false, true })
+        {
+            var r = await Manejador(db).Handle(new CalculateDailyResidualCommand(Ahora.Date.AddDays(dias), soloFoto), CancellationToken.None);
+            r.ErrorCode.Should().Be(codigo);
+        }
+
+        db.DailyResidualEarnings.Should().BeEmpty();
+        db.CommissionPeriodRuns.Should().BeEmpty();
+        db.DailyPointsSnapshots.Select(s => s.SnapshotDate).Should().Equal(Ahora.Date.AddDays(-10));
     }
 
     [Fact]

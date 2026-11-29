@@ -41,4 +41,9 @@ public class DualTreeStatsDto
 {
     public decimal LeftLegPoints  { get; set; }
     public decimal RightLegPoints { get; set; }
+    /// <summary>Tope por pierna del siguiente rango (0 = no aplica), como en el admin. En un dia pasado, el del rango
+    /// que se perseguia ese dia.</summary>
+    public int     NextRankLegCap { get; set; }
+    /// <summary>Nombre del rango del tope, o null.</summary>
+    public string? NextRankName   { get; set; }
 }

@@ -37,12 +37,18 @@ public class CarBonusJob
                 priorMonth.ToString("yyyy-MM"),
                 result.Value!.RecordsCreated,
                 result.Value.TotalAmountCalculated);
-        else
+        else if (ResultadoDelJob.EsError(result, "CALCULATION_IN_PROGRESS"))
+        {
+            // Un error real: el job falla para que Hangfire lo reintente y quede a la vista en el panel.
             _logger.LogError(
                 "CarBonus {Period} failed: [{Code}] {Error}",
                 priorMonth.ToString("yyyy-MM"),
                 result.ErrorCode,
                 result.Error);
+            throw new CalculoFallidoException("CarBonus", result.ErrorCode, result.Error);
+        }
+        else
+            _logger.LogInformation("CarBonus {Period}: {Code}", priorMonth.ToString("yyyy-MM"), result.ErrorCode);
 
         _logger.LogInformation("CarBonusJob completed at {Time}", _dateTime.Now);
     }

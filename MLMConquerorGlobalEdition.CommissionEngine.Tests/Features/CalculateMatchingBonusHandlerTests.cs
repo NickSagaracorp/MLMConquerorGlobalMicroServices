@@ -9,12 +9,16 @@ namespace MLMConquerorGlobalEdition.CommissionEngine.Tests.Features;
 
 public class CalculateMatchingBonusHandlerTests
 {
+    /// <summary>El dia que se calcula en las pruebas.</summary>
     private static readonly DateTime FixedNow = new(2026, 3, 20, 12, 0, 0, DateTimeKind.Utc);
+
+    /// <summary>La corrida: el dia siguiente, como el job nocturno (solo se calculan dias cerrados).</summary>
+    private static readonly DateTime Corrida = FixedNow.Date.AddDays(1).AddMinutes(30);
 
     private static Mock<IDateTimeProvider> BuildClock(DateTime? at = null)
     {
         var m = new Mock<IDateTimeProvider>();
-        m.Setup(d => d.Now).Returns(at ?? FixedNow);
+        m.Setup(d => d.Now).Returns(at ?? Corrida);
         return m;
     }
 
@@ -270,5 +274,114 @@ public class CalculateMatchingBonusHandlerTests
         var pago = db.CommissionEarnings.Single(e => e.CommissionTypeId == 2);
         pago.BeneficiaryMemberId.Should().Be("AMB-SPONSOR");
         pago.Amount.Should().Be(8m); // 10% de (50 + 30)
+    }
+
+    // ── Base por tipo, marca del dia y reglas del periodo ───────────────────────────────────────────────────────────
+
+    private static DailyResidualEarning ResidualDe(string m, decimal monto, DateTime fecha, int? rango) => new()
+    {
+        BeneficiaryMemberId = m, Amount = monto, EarnedDate = fecha, Status = CommissionEarningStatus.Pending,
+        CurrentRankId = rango, CreatedBy = "seed", CreationDate = fecha
+    };
+
+    [Fact]
+    public async Task Sobre_un_DTR_de_un_rango_suma_solo_lo_pagado_por_ese_rango()
+    {
+        // DailyResidualEarnings no guarda el tipo, pero si el rango por el que se pago (CurrentRankId): el Matching
+        // sobre el DTR - Silver (CurrentRank 1) suma solo lo pagado como Silver, no todo el residual del dia.
+        await using var db = InMemoryDbHelper.Create();
+        var silver = BuildBaseType(id: 1); silver.CurrentRank = 1;
+        var gold = BuildBaseType(id: 3); gold.CurrentRank = 2; gold.Name = "DailyResidual-Gold";
+        await db.CommissionTypes.AddRangeAsync(silver, gold, BuildMatchingType(id: 2, baseTypeId: 1, matchingPct: 10));
+        await db.RankDefinitions.AddRangeAsync(
+            new Domain.Entities.Rank.RankDefinition { Id = 11, Name = "Silver", SortOrder = 1, CreatedBy = "seed" },
+            new Domain.Entities.Rank.RankDefinition { Id = 12, Name = "Gold", SortOrder = 2, CreatedBy = "seed" });
+        await db.MemberProfiles.AddRangeAsync(
+            BuildMember("AMB-A", sponsor: "AMB-SPONSOR"), BuildMember("AMB-B", sponsor: "AMB-SPONSOR"),
+            BuildMember("AMB-C", sponsor: "AMB-SPONSOR"));
+        var dia = FixedNow.Date;
+        await db.DailyResidualEarnings.AddRangeAsync(
+            ResidualDe("AMB-A", 4, dia.AddHours(23), rango: 11),    // Silver: cuenta
+            ResidualDe("AMB-B", 10, dia.AddHours(23), rango: 12),   // Gold: no cuenta
+            ResidualDe("AMB-C", 50, dia.AddHours(23), rango: null)); // sin rango (historico): no cuenta
+        await db.SaveChangesAsync();
+
+        var result = await new CalculateMatchingBonusHandler(db, BuildClock().Object, BuildUser().Object)
+            .Handle(new CalculateMatchingBonusCommand(dia), CancellationToken.None);
+
+        result.IsSuccess.Should().BeTrue(result.ErrorCode);
+        db.CommissionEarnings.Single(e => e.CommissionTypeId == 2).Amount.Should().Be(0.4m); // 10% de 4
+    }
+
+    [Fact]
+    public async Task Un_dia_sin_pagos_queda_marcado_y_no_se_vuelve_a_calcular()
+    {
+        await using var db = InMemoryDbHelper.Create();
+        await db.CommissionTypes.AddAsync(BuildMatchingType(id: 2, baseTypeId: 1));
+        await db.SaveChangesAsync();
+        var handler = new CalculateMatchingBonusHandler(db, BuildClock().Object, BuildUser().Object);
+
+        var primera = await handler.Handle(new CalculateMatchingBonusCommand(FixedNow.Date), CancellationToken.None);
+        var segunda = await handler.Handle(new CalculateMatchingBonusCommand(FixedNow.Date), CancellationToken.None);
+
+        primera.IsSuccess.Should().BeTrue();
+        primera.Value!.RecordsCreated.Should().Be(0);
+        segunda.ErrorCode.Should().Be("ALREADY_CALCULATED");
+        var marca = db.CommissionPeriodRuns.Single();
+        (marca.Bonus, marca.PeriodStart).Should().Be((CommissionPeriodRun.Matching, FixedNow.Date));
+    }
+
+    [Fact]
+    public async Task Sobre_el_residual_diario_espera_a_que_el_residual_del_dia_este_calculado()
+    {
+        // Sin el residual del dia, el Matching pagaria sobre cero y marcaria el dia.
+        await using var db = InMemoryDbHelper.Create();
+        await db.CommissionTypes.AddRangeAsync(BuildBaseType(id: 1), BuildMatchingType(id: 2, baseTypeId: 1));
+        await db.SaveChangesAsync();
+        var handler = new CalculateMatchingBonusHandler(db, BuildClock().Object, BuildUser().Object);
+
+        var antes = await handler.Handle(new CalculateMatchingBonusCommand(FixedNow.Date), CancellationToken.None);
+
+        antes.ErrorCode.Should().Be("RESIDUAL_NOT_CALCULATED");
+        db.CommissionPeriodRuns.Should().BeEmpty();
+
+        // Con la marca del residual (aunque no haya pagado a nadie), ya se calcula.
+        db.CommissionPeriodRuns.Add(new CommissionPeriodRun
+        {
+            Bonus = CommissionPeriodRun.DailyResidual, PeriodStart = FixedNow.Date, CreatedBy = "t", CreationDate = Corrida
+        });
+        await db.SaveChangesAsync();
+        (await handler.Handle(new CalculateMatchingBonusCommand(FixedNow.Date), CancellationToken.None))
+            .IsSuccess.Should().BeTrue();
+    }
+
+    [Theory]
+    [InlineData(0, "PERIOD_NOT_CLOSED")]
+    [InlineData(1, "FUTURE_PERIOD")]
+    public async Task Solo_se_calculan_dias_cerrados(int dias, string codigo)
+    {
+        await using var db = InMemoryDbHelper.Create();
+        await db.CommissionTypes.AddAsync(BuildMatchingType(id: 2, baseTypeId: 1));
+        await db.SaveChangesAsync();
+
+        var r = await new CalculateMatchingBonusHandler(db, BuildClock().Object, BuildUser().Object)
+            .Handle(new CalculateMatchingBonusCommand(Corrida.Date.AddDays(dias)), CancellationToken.None);
+
+        r.ErrorCode.Should().Be(codigo);
+        db.CommissionPeriodRuns.Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task Sin_fecha_calcula_el_dia_que_acaba_de_cerrar()
+    {
+        await using var db = InMemoryDbHelper.Create();
+        await db.CommissionTypes.AddAsync(BuildMatchingType(id: 2, baseTypeId: 1));
+        await db.SaveChangesAsync();
+
+        var r = await new CalculateMatchingBonusHandler(db, BuildClock().Object, BuildUser().Object)
+            .Handle(new CalculateMatchingBonusCommand(null), CancellationToken.None);
+
+        r.IsSuccess.Should().BeTrue(r.ErrorCode);
+        r.Value!.PeriodDate.Should().Be(FixedNow.Date);
     }
 }

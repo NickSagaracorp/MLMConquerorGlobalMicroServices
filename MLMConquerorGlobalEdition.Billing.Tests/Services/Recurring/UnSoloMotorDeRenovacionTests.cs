@@ -41,6 +41,16 @@ public class UnSoloMotorDeRenovacionTests
     }
 
     [Fact]
+    public void El_barrido_de_mitades_retenidas_lleva_la_cola_billing_explicita()
+    {
+        // Sin depender del atributo [Queue]: un trabajo en una cola que este servidor no atiende no lo toma nadie.
+        var i = Programa.IndexOf("AddOrUpdate<RebillHoldSweepJob>", StringComparison.Ordinal);
+        i.Should().BeGreaterThan(0);
+        var registro = Programa[i..Programa.IndexOf(");", i, StringComparison.Ordinal)];
+        registro.Should().Contain("QueueName = \"billing\"");
+    }
+
+    [Fact]
     public void El_motor_que_se_queda_sigue_programado()
     {
         Programa.Should().Contain("AddOrUpdate<RecurringBillingPlanningJob>");

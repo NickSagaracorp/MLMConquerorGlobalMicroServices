@@ -117,6 +117,30 @@ public class PayoutOrchestratorTests
         attempt.GatewayErrorMessage.Should().Be("Gateway declined");
     }
 
+    [Theory]
+    [InlineData(30, -30)]   // neto 0
+    [InlineData(20, -50)]   // neto negativo: los reversos pesan mas que lo ganado
+    public async Task Payout_ConNetoNoPositivo_NoDesembolsaNiReserva_YLasDejaPendientes(int ganado, int reverso)
+    {
+        using var db = TestDbContextFactory.Create();
+        SeedWallet(db, "m1", WalletType.eWallet, "wallet@x.com");
+        SeedEarning(db, "m1", ganado, Now.AddDays(-1));
+        SeedEarning(db, "m1", reverso, Now.AddDays(-1));
+        await db.SaveChangesAsync();
+        var gw = GatewayMock();
+
+        var result = await Create(db, gw.Object).ExecutePayoutAsync("m1", Now);
+
+        result.IsSuccess.Should().BeTrue();
+        result.Value!.Outcome.Should().Be(PayoutOutcome.Pending);
+        result.Value.AmountUsd.Should().Be(ganado + reverso);
+        result.Value.GatewayErrorCode.Should().Be(PayoutOrchestrator.NonPositiveNetCode);
+        gw.Verify(g => g.DisburseAsync(It.IsAny<PayoutTransferContext>(), It.IsAny<CancellationToken>()), Times.Never);
+        gw.Verify(g => g.ValidateAccountAsync(It.IsAny<PayoutAccountContext>(), It.IsAny<CancellationToken>()), Times.Never);
+        (await db.PayoutAttempts.CountAsync()).Should().Be(0, "nada se reserva");
+        (await db.CommissionEarnings.CountAsync(e => e.Status == CommissionEarningStatus.Pending)).Should().Be(2);
+    }
+
     [Fact]
     public async Task Payout_WhenAccountMissing_AutoSubscribesThenTransfers()
     {

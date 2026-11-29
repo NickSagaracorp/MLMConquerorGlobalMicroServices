@@ -1,4 +1,5 @@
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Logging;
 using MLMConquerorGlobalEdition.Billing.Services;
 using MLMConquerorGlobalEdition.Billing.Services.Payout.Receipts;
 using MLMConquerorGlobalEdition.Domain.Constants;
@@ -21,9 +22,16 @@ public class PayoutOrchestrator : IPayoutOrchestrator
     private readonly ICurrentUserService _currentUser;
     private readonly IPayoutReceiptService _receipts;
     private readonly IMemberFundsGate _fundsGate;
+    private readonly ILogger<PayoutOrchestrator> _logger;
 
     /// <summary>El candado de fondos del miembro estaba tomado (p. ej. comprando tokens con comisiones).</summary>
     public const string MemberFundsBusyCode = "MEMBER_FUNDS_BUSY";
+
+    /// <summary>
+    /// Lo que debe el miembro (negativos: reversos, descuentos) es igual o mayor que lo que gano: no hay nada que
+    /// desembolsar. No se reserva ni se llama a la pasarela; las comisiones quedan Pending para el siguiente payout.
+    /// </summary>
+    public const string NonPositiveNetCode = "NON_POSITIVE_NET";
 
     public PayoutOrchestrator(
         AppDbContext db,
@@ -31,7 +39,8 @@ public class PayoutOrchestrator : IPayoutOrchestrator
         IDateTimeProvider dateTime,
         ICurrentUserService currentUser,
         IPayoutReceiptService receipts,
-        IMemberFundsGate fundsGate)
+        IMemberFundsGate fundsGate,
+        ILogger<PayoutOrchestrator>? logger = null)
     {
         _db = db;
         _resolver = resolver;
@@ -39,6 +48,7 @@ public class PayoutOrchestrator : IPayoutOrchestrator
         _currentUser = currentUser;
         _receipts = receipts;
         _fundsGate = fundsGate;
+        _logger = logger ?? Microsoft.Extensions.Logging.Abstractions.NullLogger<PayoutOrchestrator>.Instance;
     }
 
     public async Task<Result<PayoutResult>> ExecutePayoutAsync(string memberId, DateTime processDate, CancellationToken ct = default)
@@ -94,6 +104,21 @@ public class PayoutOrchestrator : IPayoutOrchestrator
                 });
 
             amount = earnings.Sum(e => e.Amount);
+
+            // Suma neta <= 0 (los negativos pesan igual o mas que lo ganado): no se desembolsa. Nada se reserva ni se
+            // escribe; las comisiones siguen Pending y entran en el siguiente payout, cuando lo ganado supere lo debido.
+            if (amount <= 0)
+            {
+                _logger.LogWarning(
+                    "Payout {MemberId}: net {Amount:N2} USD over {Count} pending earning(s) is not positive; nothing is disbursed and they stay pending.",
+                    memberId, amount, earnings.Count);
+                return Result<PayoutResult>.Success(new PayoutResult
+                {
+                    MemberId = memberId, Outcome = PayoutOutcome.Pending, AmountUsd = amount, EarningsCount = 0,
+                    GatewayErrorCode = NonPositiveNetCode,
+                    GatewayErrorMessage = $"Net amount {amount:N2} USD is not positive; held until earnings exceed the negative balance."
+                });
+            }
 
             // 3. Create the immutable attempt (snapshot frozen now) + reserve earnings.
             attempt = new PayoutAttempt

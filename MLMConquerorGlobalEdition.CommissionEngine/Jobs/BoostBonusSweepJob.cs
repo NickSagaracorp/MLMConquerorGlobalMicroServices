@@ -43,6 +43,7 @@ public class BoostBonusSweepJob
         var daysToMon        = (int)now.DayOfWeek == 0 ? -6 : -((int)now.DayOfWeek - 1);
         var currentWeekStart = now.Date.AddDays(daysToMon);
 
+        var fallas = new List<CalculoFallidoException>();
         for (int i = 1; i <= LookbackWeeks; i++)
         {
             var weekStart = currentWeekStart.AddDays(-7 * i);
@@ -58,14 +59,19 @@ public class BoostBonusSweepJob
                         result.Value.RecordsCreated,
                         result.Value.TotalAmountCalculated);
             }
-            else if (result.ErrorCode is not ("ALREADY_CALCULATED" or "NO_BOOST_TYPES"))
+            else if (ResultadoDelJob.EsError(result))
             {
-                _logger.LogWarning(
+                _logger.LogError(
                     "BoostBonusSweep: week {Week} failed — [{Code}] {Error}",
                     weekStart.ToString("yyyy-MM-dd"),
                     result.ErrorCode,
                     result.Error);
+                fallas.Add(new CalculoFallidoException($"BoostBonusSweep {weekStart:yyyy-MM-dd}", result.ErrorCode, result.Error));
             }
         }
+
+        // Las demas semanas se intentan igual; despues el barrido falla para que el error quede a la vista en Hangfire.
+        if (fallas.Count == 1) throw fallas[0];
+        if (fallas.Count > 1) throw new AggregateException("BoostBonusSweep: some weeks failed.", fallas);
     }
 }

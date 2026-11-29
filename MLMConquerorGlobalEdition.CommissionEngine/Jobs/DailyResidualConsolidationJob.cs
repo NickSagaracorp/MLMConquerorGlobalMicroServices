@@ -54,7 +54,6 @@ public class DailyResidualConsolidationJob
         _logger.LogInformation("DailyResidualConsolidationJob: starting at {Time}.", now);
 
         var minimum = await GetConsolidationMinimumAsync(ct);
-        var dailyResidualTypeId = await GetDailyResidualCommissionTypeIdAsync(ct);
 
         // Corte: solo las filas pendientes que existen al empezar. Lo que el residual escriba mientras
         // corre queda para el lunes siguiente, y la suma de cada miembro coincide con lo que se marca.
@@ -76,6 +75,9 @@ public class DailyResidualConsolidationJob
 
         var due = totals.Where(t => t.Total >= minimum).ToList();
         int skipped = totals.Count - due.Count, consolidated = 0, failed = 0;
+
+        // El tipo del credito solo hace falta si hay algo que consolidar; sin ningun DTR falla con un mensaje claro.
+        var dailyResidualTypeId = due.Count > 0 ? await GetDailyResidualCommissionTypeIdAsync(ct) : 0;
 
         _logger.LogInformation(
             "DailyResidualConsolidationJob: {Count} members with pending rows, {Due} at or above the minimum.",
@@ -127,6 +129,12 @@ public class DailyResidualConsolidationJob
         _logger.LogInformation(
             "DailyResidualConsolidationJob: completed — consolidated={Consolidated}, skipped={Skipped}, failed={Failed}.",
             consolidated, skipped, failed);
+
+        // Las tandas que fallaron quedan Pending; el job falla para que Hangfire lo reintente (solo toca Pending) y el
+        // error quede a la vista en el panel, en vez de terminar "bien".
+        if (failed > 0)
+            throw new InvalidOperationException(
+                $"DailyResidualConsolidationJob: {failed} member(s) could not be consolidated; their rows stay pending.");
     }
 
     /// <summary>
@@ -230,14 +238,7 @@ WHERE d.Status = {(int)CommissionEarningStatus.Pending} AND d.Id <= {cutoff};", 
         return DefaultMinimum;
     }
 
-    private async Task<int> GetDailyResidualCommissionTypeIdAsync(CancellationToken ct)
-    {
-        var type = await _db.CommissionTypes
-            .AsNoTracking()
-            .Where(t => t.ResidualBased && !t.IsPaidOnSignup && t.IsActive)
-            .OrderBy(t => t.Id)
-            .FirstOrDefaultAsync(ct);
-
-        return type?.Id ?? 1;
-    }
+    /// <summary>El tipo DTR con que se acredita lo consolidado (una sola regla con Billing: TiposDelResidual).</summary>
+    private Task<int> GetDailyResidualCommissionTypeIdAsync(CancellationToken ct)
+        => MLMConquerorGlobalEdition.Repository.Services.Commissions.TiposDelResidual.TipoDeConsolidacionAsync(_db, ct);
 }

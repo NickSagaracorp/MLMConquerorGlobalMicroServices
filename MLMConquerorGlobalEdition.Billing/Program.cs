@@ -373,7 +373,7 @@ RecurringJob.AddOrUpdate<RebillHoldSweepJob>(
     "rebill-hold-sweep",
     job => job.ExecuteAsync(CancellationToken.None),
     "15 * * * *",                   // Cada hora, al minuto 15; sin periodo
-    new RecurringJobOptions { TimeZone = HoraNuevaYork.Zona });
+    new RecurringJobOptions { TimeZone = HoraNuevaYork.Zona, QueueName = "billing" }); // cola explicita, sin depender de [Queue]
 
 RecurringJob.AddOrUpdate<PayoutReconciliationJob>(
     "payout-reconciliation",
