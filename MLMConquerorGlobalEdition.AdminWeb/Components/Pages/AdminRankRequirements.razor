@@ -54,9 +54,9 @@
                     <GridColumn HeaderText="MaxEnroll%" Width="110" TextAlign="TextAlign.Right">
                         <Template>@(((RankRequirementDto)context).MaxEnrollmentTeamPointsPerBranch.ToString("P0"))</Template>
                     </GridColumn>
-                    <GridColumn Field="@nameof(RankRequirementDto.SponsoredMembers)" HeaderText="Sponsored" Width="100" TextAlign="TextAlign.Right" Format="N0" />
-                    <GridColumn HeaderText="Daily Bonus" Width="110" TextAlign="TextAlign.Right">
-                        <Template>@NumeroCorto.Monto(((RankRequirementDto)context).DailyBonus)</Template>
+                    <GridColumn Field="@nameof(RankRequirementDto.SponsoredMembers)" HeaderText="Sponsored (info)" Width="120" TextAlign="TextAlign.Right" Format="N0" CustomAttributes="@InformativeColumn" />
+                    <GridColumn HeaderText="Daily Bonus (info)" Width="125" TextAlign="TextAlign.Right" CustomAttributes="@InformativeColumn">
+                        <Template><span class="text-muted">@NumeroCorto.Monto(((RankRequirementDto)context).DailyBonus)</span></Template>
                     </GridColumn>
                     <GridColumn HeaderText="Rank Bonus" Width="110" TextAlign="TextAlign.Right">
                         <Template>@NumeroCorto.Monto(((RankRequirementDto)context).RankBonus)</Template>
@@ -70,6 +70,12 @@
                     </GridColumn>
                 </GridColumns>
             </SfGrid>
+            <div class="small text-muted px-3 py-2 border-top">
+                <i class="ri-information-line me-1"></i>
+                Only the requirement with the lowest Level is evaluated. Columns marked <strong>(info)</strong> are stored for reference
+                but have <strong>no effect</strong> on rank qualification or payouts: sponsored members are governed by the universal gate,
+                and the daily residual amount comes from the commission types.
+            </div>
         }
     </div>
 </div>
@@ -116,19 +122,6 @@
                             <input type="number" class="form-control" @bind="_form.EnrollmentTeam" />
                         </div>
                         <div class="col-md-3">
-                            <label class="form-label fw-semibold">Sponsored Members</label>
-                            <input type="number" class="form-control" @bind="_form.SponsoredMembers" />
-                            <div class="form-text">Active members directly sponsored by ambassador.</div>
-                        </div>
-                        <div class="col-md-3">
-                            <label class="form-label fw-semibold">Placement Qualified Members</label>
-                            <input type="number" class="form-control" @bind="_form.PlacementQualifiedTeamMembers" />
-                        </div>
-                        <div class="col-md-3">
-                            <label class="form-label fw-semibold">Enrollment Qualified Members</label>
-                            <input type="number" class="form-control" @bind="_form.EnrollmentQualifiedTeamMembers" />
-                        </div>
-                        <div class="col-md-3">
                             <label class="form-label fw-semibold">External Members</label>
                             <input type="number" class="form-control" @bind="_form.ExternalMembers" />
                         </div>
@@ -146,14 +139,38 @@
                             <div class="form-text">One-time bonus on rank achievement.</div>
                         </div>
                         <div class="col-md-3">
-                            <label class="form-label fw-semibold">Daily Bonus ($)</label>
-                            <input type="number" step="0.01" class="form-control" @bind="_form.DailyBonus" />
-                            <div class="form-text">Daily residual bonus for maintaining this rank.</div>
-                        </div>
-                        <div class="col-md-3">
                             <label class="form-label fw-semibold">Lifetime Holding Duration (days)</label>
                             <input type="number" class="form-control" @bind="_form.LifetimeHoldingDuration" />
-                            <div class="form-text">Consecutive days at rank required to qualify for rank achievement bonus.</div>
+                            <div class="form-text">Consecutive days qualifying the rank required for the Rank Achievement Bonus (0 = one day).</div>
+                        </div>
+
+                        @* ── Informative only: stored, NOT evaluated by the rank engine nor paid ── *@
+                        <div class="col-12">
+                            <p class="fw-semibold text-secondary border-bottom pb-1 mb-0 mt-2"><i class="ri-information-line me-2"></i>Informative only — no effect</p>
+                            <div class="form-text">
+                                These values are kept for reference. The rank engine does not evaluate them and no payout uses them:
+                                sponsored members count only through the universal gate, and the daily residual amount comes from the commission types.
+                            </div>
+                        </div>
+                        <div class="col-md-3">
+                            <label class="form-label text-muted">Sponsored Members <span class="badge bg-light text-secondary border">info</span></label>
+                            <input type="number" class="form-control" @bind="_form.SponsoredMembers" />
+                        </div>
+                        <div class="col-md-3">
+                            <label class="form-label text-muted">Placement Qualified Members <span class="badge bg-light text-secondary border">info</span></label>
+                            <input type="number" class="form-control" @bind="_form.PlacementQualifiedTeamMembers" />
+                        </div>
+                        <div class="col-md-3">
+                            <label class="form-label text-muted">Enrollment Qualified Members <span class="badge bg-light text-secondary border">info</span></label>
+                            <input type="number" class="form-control" @bind="_form.EnrollmentQualifiedTeamMembers" />
+                        </div>
+                        <div class="col-md-3">
+                            <label class="form-label text-muted">Daily Bonus ($) <span class="badge bg-light text-secondary border">info</span></label>
+                            <input type="number" step="0.01" class="form-control" @bind="_form.DailyBonus" />
+                        </div>
+                        <div class="col-md-3">
+                            <label class="form-label text-muted">Monthly Bonus ($) <span class="badge bg-light text-secondary border">info</span></label>
+                            <input type="number" step="0.01" class="form-control" @bind="_form.MonthlyBonus" />
                         </div>
 
                         @* ── Display / Messaging ── *@
@@ -277,6 +294,7 @@
             SalesVolume = item.SalesVolume,
             RankBonus = item.RankBonus,
             DailyBonus = item.DailyBonus,
+            MonthlyBonus = item.MonthlyBonus,
             LifetimeHoldingDuration = item.LifetimeHoldingDuration,
             RankDescription = item.RankDescription,
             CurrentRankDescription = item.CurrentRankDescription,
@@ -301,7 +319,7 @@
                 _form.EnrollmentTeam, _form.SponsoredMembers,
                 _form.PlacementQualifiedTeamMembers, _form.EnrollmentQualifiedTeamMembers,
                 _form.ExternalMembers, _form.SalesVolume,
-                _form.RankBonus, _form.DailyBonus, MonthlyBonus = 0m,
+                _form.RankBonus, _form.DailyBonus, _form.MonthlyBonus,
                 _form.LifetimeHoldingDuration,
                 _form.RankDescription, _form.CurrentRankDescription,
                 _form.AchievementMessage, _form.CertificateUrl
@@ -361,6 +379,8 @@
         public decimal SalesVolume { get; set; }
         public decimal RankBonus { get; set; }
         public decimal DailyBonus { get; set; }
+        // Se conserva al editar: antes el guardado mandaba 0 y borraba el valor guardado.
+        public decimal MonthlyBonus { get; set; }
         public int LifetimeHoldingDuration { get; set; }
         public string RankDescription { get; set; } = string.Empty;
         public string CurrentRankDescription { get; set; } = string.Empty;
@@ -369,4 +389,11 @@
     }
 
     private record ApiResp<T>(bool Success, T? Data, IEnumerable<string>? Errors);
+
+    // Columnas guardadas que el motor de rangos no evalua ni paga.
+    private static readonly IDictionary<string, object> InformativeColumn = new Dictionary<string, object>
+    {
+        ["class"] = "text-muted",
+        ["title"] = "Informative only: not evaluated by the rank engine"
+    };
 }

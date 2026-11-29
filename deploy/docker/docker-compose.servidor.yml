@@ -157,6 +157,7 @@ services:
       <<: *comun
       CertificateStorage__LocalPath: /app/wwwroot/certificates
       CertificateStorage__Provider: Local
+      CertificateStorage__AllowLocalOutsideDevelopment: "true"
       CertificateStorage__PublicBaseUrl: "${URL_CERTIFICADOS}"
     configs: [{ source: aws-rankengine, target: /run/aws/config }]
     volumes:

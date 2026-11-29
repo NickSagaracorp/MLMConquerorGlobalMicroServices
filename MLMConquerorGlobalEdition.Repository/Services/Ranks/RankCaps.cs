@@ -42,6 +42,17 @@ public static class RankCaps
         return Math.Min(summed, req.TeamPoints);
     }
 
+    /// <summary>
+    /// Si pasar de las piernas (<paramref name="oldLeft"/>, <paramref name="oldRight"/>) a las nuevas hace cumplir el eje
+    /// de Dual Team de algun requisito que antes no cumplia. Es lo que decide, al vaciar las piernas del binario, a quien
+    /// encolar para evaluar su rango (LegPointMaintenance repite la misma cuenta en SQL).
+    /// </summary>
+    public static bool CrossesDualTeamThreshold(IEnumerable<RankRequirement> requirements,
+        int oldLeft, int oldRight, int newLeft, int newRight)
+        => requirements.Any(r => r.TeamPoints > 0
+                                 && EligibleDualTeam(r, newLeft, newRight) >= r.TeamPoints
+                                 && EligibleDualTeam(r, oldLeft, oldRight) < r.TeamPoints);
+
     /// <summary>Cada rama hasta su tope y la suma hasta el umbral. 0 si el rango no pide Enrollment Team.</summary>
     public static int EligibleEnrollmentTeam(RankRequirement req, IEnumerable<EnrollmentBranchPoints> branches)
     {

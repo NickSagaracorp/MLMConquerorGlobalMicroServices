@@ -64,6 +64,8 @@ MLMConquerorGlobalEdition.Repository.Services.Ranks.RankServicesRegistration.Add
 
 // HangFire job classes (scoped so they can inject DbContext / IMediator)
 builder.Services.AddScoped<DailyResidualJob>();
+// El recurrente "daily-residual" se registra con la interfaz de Repository (ver IDailyResidualJob).
+builder.Services.AddScoped<MLMConquerorGlobalEdition.Repository.Jobs.IDailyResidualJob, DailyResidualJob>();
 builder.Services.AddScoped<DailyResidualConsolidationJob>();
 builder.Services.AddScoped<BoostBonusJob>();
 builder.Services.AddScoped<BoostBonusSweepJob>();
@@ -213,8 +215,12 @@ app.UseHangfireDashboard(dashboardPath, new DashboardOptions
 // cerrados (dia, semana, mes) se calculan despues de la medianoche de Nueva York del dia siguiente al cierre.
 // Cola explicita "commissions" en cada registro (la unica que atiende este servidor), sin depender del atributo [Queue]:
 // un trabajo en otra cola no lo toma nadie y Hangfire acaba dandolo por envenenado.
-RecurringJob.AddOrUpdate<DailyResidualJob>(
+// Con la interfaz de Repository (todos los planificadores cargan su tipo) y la cola explicita: con la clase de
+// CommissionEngine, otro servicio que tomaba el turno del planificador fallaba con JobLoadException y el trabajo quedaba
+// envenenado (base local: Queue = default, NextExecution vacio).
+RecurringJob.AddOrUpdate<MLMConquerorGlobalEdition.Repository.Jobs.IDailyResidualJob>(
     "daily-residual",
+    "commissions",
     job => job.ExecuteAsync(CancellationToken.None),
     "30 0 * * *",         // 00:30 NY diario: residual, Matching y Rank Achievement del dia que acaba de cerrar (ayer)
     new RecurringJobOptions { TimeZone = HoraNuevaYork.Zona, QueueName = "commissions" });

@@ -1,4 +1,6 @@
+using MediatR;
 using Microsoft.AspNetCore.Authorization;
+using MLMConquerorGlobalEdition.AdminAPI.Features.Ranks.SetLifetimeRank;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
 using MLMConquerorGlobalEdition.Domain.Entities.Rank;
@@ -24,13 +26,13 @@ public class AdminMemberRanksController : ControllerBase
 {
     private readonly AppDbContext            _db;
     private readonly IRankComputationService _ranks;
-    private readonly IDateTimeProvider       _clock;
+    private readonly IMediator               _mediator;
 
-    public AdminMemberRanksController(AppDbContext db, IRankComputationService ranks, IDateTimeProvider clock)
+    public AdminMemberRanksController(AppDbContext db, IRankComputationService ranks, IMediator mediator)
     {
-        _db    = db;
-        _ranks = ranks;
-        _clock = clock;
+        _db       = db;
+        _ranks    = ranks;
+        _mediator = mediator;
     }
 
     [HttpGet("dashboard")]
@@ -54,44 +56,24 @@ public class AdminMemberRanksController : ControllerBase
         return Ok(ApiResponse<RankDashboardDto>.Ok(dto));
     }
 
-    /// <summary>PUT /lifetime — set the lifetime rank for a member (admin override for testing).</summary>
+    /// <summary>
+    /// PUT /lifetime — fija el rango de por vida del miembro (override del admin). Coherente: el de por vida y el vigente
+    /// quedan en el rango indicado, el Rank Achievement no paga lo fijado a mano y queda auditado (SetLifetimeRankHandler).
+    /// </summary>
     [HttpPut("lifetime")]
     public async Task<IActionResult> SetLifetimeRank(
         string memberId,
         [FromBody] SetLifetimeRankRequest request,
         CancellationToken ct = default)
     {
-        var rankDef = await _db.RankDefinitions
-            .AsNoTracking()
-            .FirstOrDefaultAsync(r => r.Id == request.RankDefinitionId && r.Status == MLMConquerorGlobalEdition.Domain.Entities.Rank.RankDefinitionStatus.Active, ct);
+        var result = await _mediator.Send(new SetLifetimeRankCommand(memberId, request.RankDefinitionId), ct);
+        if (!result.IsSuccess)
+            return result.ErrorCode == "MEMBER_NOT_FOUND"
+                ? NotFound(ApiResponse<object>.Fail(result.ErrorCode, result.Error!))
+                : BadRequest(ApiResponse<object>.Fail(result.ErrorCode!, result.Error!));
 
-        if (rankDef is null)
-            return BadRequest(ApiResponse<object>.Fail("RANK_NOT_FOUND", "Rank definition not found or inactive."));
-
-        var memberExists = await _db.MemberProfiles
-            .AsNoTracking()
-            .AnyAsync(m => m.MemberId == memberId, ct);
-
-        if (!memberExists)
-            return NotFound(ApiResponse<object>.Fail("MEMBER_NOT_FOUND", "Member not found."));
-
-        var previous = (await _db.GetCurrentRankAsync(memberId, ct))?.RankDefinitionId;
-
-        var now = _clock.Now;
-        await _db.MemberRankHistories.AddAsync(new MemberRankHistory
-        {
-            MemberId          = memberId,
-            RankDefinitionId  = request.RankDefinitionId,
-            PreviousRankId    = previous,
-            AchievedAt        = now,
-            CreatedBy         = User.Identity?.Name ?? "admin",
-            CreationDate      = now,
-            LastUpdateDate    = now
-        }, ct);
-
-        await _db.SaveChangesAsync(ct);
-
-        return Ok(ApiResponse<object>.Ok(new { message = $"Lifetime rank set to '{rankDef.Name}'.", rankName = rankDef.Name }));
+        var name = result.Value!.RankName;
+        return Ok(ApiResponse<object>.Ok(new { message = $"Lifetime rank set to '{name}'.", rankName = name }));
     }
 
     public class RankDashboardDto

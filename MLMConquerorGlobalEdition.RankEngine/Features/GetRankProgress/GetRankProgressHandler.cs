@@ -1,7 +1,6 @@
 using MediatR;
 using Microsoft.EntityFrameworkCore;
 using MLMConquerorGlobalEdition.Domain.Entities.Rank;
-using MLMConquerorGlobalEdition.Domain.Enums;
 using MLMConquerorGlobalEdition.RankEngine.DTOs;
 using MLMConquerorGlobalEdition.RankEngine.Mappings;
 using MLMConquerorGlobalEdition.RankEngine.Services;
@@ -11,179 +10,158 @@ using MLMConquerorGlobalEdition.SharedKernel;
 
 namespace MLMConquerorGlobalEdition.RankEngine.Features.GetRankProgress;
 
+/// <summary>
+/// Barra de progreso de rango. Usa la MISMA regla que la evaluacion y el residual: la foto de
+/// <see cref="IRankQualificationService"/> (puerta universal, piernas con su tope, ramas con su tope, PersonalPoints de
+/// MemberStatistics), el rango actual de <see cref="RangoActual.Evaluar"/> y el que persigue de
+/// <see cref="RangoActual.Persigue"/>. Antes contaba el Dual Team como «pierna menor × 2», el Enrollment Team sin tope
+/// por rama, los puntos personales con todos los pedidos completados, y medía contra el siguiente del rango de por vida:
+/// podia marcar 100 % sin calificar o al reves.
+/// </summary>
 public class GetRankProgressHandler : IRequestHandler<GetRankProgressQuery, Result<RankProgressResponse>>
 {
     private readonly AppDbContext _db;
     private readonly IDateTimeProvider _dateTime;
-    private readonly IEnrollmentTeamPointsService _enrollment;
-    private readonly IPersonalCustomerPointsService _personal;
+    private readonly IRankQualificationService _qualification;
 
-    public GetRankProgressHandler(
-        AppDbContext db,
-        IDateTimeProvider dateTime,
-        IEnrollmentTeamPointsService enrollment,
-        IPersonalCustomerPointsService personal)
+    public GetRankProgressHandler(AppDbContext db, IDateTimeProvider dateTime, IRankQualificationService qualification)
     {
         _db = db;
         _dateTime = dateTime;
-        _enrollment = enrollment;
-        _personal = personal;
+        _qualification = qualification;
     }
 
     public async Task<Result<RankProgressResponse>> Handle(GetRankProgressQuery request, CancellationToken ct)
     {
-        var member = await _db.MemberProfiles
-            .AsNoTracking()
-            .FirstOrDefaultAsync(m => m.MemberId == request.MemberId, ct);
-
-        if (member is null)
+        var exists = await _db.MemberProfiles.AsNoTracking().AnyAsync(m => m.MemberId == request.MemberId, ct);
+        if (!exists)
             return Result<RankProgressResponse>.Failure("MEMBER_NOT_FOUND", $"Member '{request.MemberId}' not found.");
 
-        // Get current rank
-        var currentRankHistory = await _db.MemberRankHistories
+        // Rango de por vida (mayor SortOrder del historial, sin borrados), como EvaluateRankHandler.
+        var lifetime = await _db.MemberRankHistories
             .AsNoTracking()
             .Include(h => h.RankDefinition)
-            .ThenInclude(r => r!.Requirements)
             .Where(h => h.MemberId == request.MemberId && !h.IsDeleted)
             .OrderByDescending(h => h.RankDefinition!.SortOrder)
+            .Select(h => h.RankDefinition)
             .FirstOrDefaultAsync(ct);
 
-        // Get all active ranks ordered by SortOrder
-        var allRanks = await _db.RankDefinitions
+        var definitions = await _db.RankDefinitions
             .AsNoTracking()
             .Include(r => r.Requirements)
             .Where(r => r.Status == RankDefinitionStatus.Active)
-            .OrderBy(r => r.SortOrder)
-            .ToListAsync(ct);
+            .ToDictionaryAsync(r => r.Id, ct);
 
-        var currentSortOrder = currentRankHistory?.RankDefinition?.SortOrder ?? 0;
-        var nextRank = allRanks.FirstOrDefault(r => r.SortOrder > currentSortOrder);
+        var rangos = await RangoActual.RangosAsync(_db, ct);
+        var foto = await _qualification.GetQualificationInputsAsync(request.MemberId, ct);
 
-        var metrics = await ComputeMetricsAsync(request.MemberId, ct);
+        var actual = RangoActual.Evaluar(foto, rangos)?.Rango;
+        var persigue = RangoActual.Persigue(actual, rangos);
+        // En el tope el rango que persigue es el mismo: no queda siguiente que medir.
+        var objetivo = persigue is not null && persigue.Id != actual?.Id ? persigue : null;
 
-        RankThresholdProgress? progressToNext = null;
-        if (nextRank is not null && nextRank.Requirements.Count > 0)
-        {
-            var req = nextRank.Requirements.OrderBy(r => r.LevelNo).First();
-            progressToNext = ComputeProgress(metrics, req);
-        }
+        var metrics = await ComputeMetricsAsync(request.MemberId, foto, (objetivo ?? actual)?.Requirement, ct);
 
-        var response = new RankProgressResponse
+        return Result<RankProgressResponse>.Success(new RankProgressResponse
         {
             MemberId = request.MemberId,
-            CurrentRank = currentRankHistory?.RankDefinition is not null
-                ? RankEngineMappingExtensions.ToResponse(currentRankHistory.RankDefinition)
-                : null,
-            NextRank = nextRank is not null ? RankEngineMappingExtensions.ToResponse(nextRank) : null,
+            CurrentRank = Respuesta(actual, definitions),
+            NextRank = Respuesta(objetivo, definitions),
+            LifetimeRank = lifetime is not null ? RankEngineMappingExtensions.ToResponse(lifetime) : null,
             CurrentMetrics = metrics,
-            ProgressToNextRank = progressToNext,
+            ProgressToNextRank = objetivo is null ? null : ComputeProgress(foto, objetivo.Requirement),
             EvaluatedAt = _dateTime.Now
-        };
-
-        return Result<RankProgressResponse>.Success(response);
+        });
     }
 
-    internal async Task<RankMetricsResponse> ComputeMetricsAsync(string memberId, CancellationToken ct)
+    private static RankDefinitionResponse? Respuesta(RangoEvaluable? rango, IReadOnlyDictionary<int, RankDefinition> definitions)
+        => rango is not null && definitions.TryGetValue(rango.Id, out var d) ? RankEngineMappingExtensions.ToResponse(d) : null;
+
+    /// <summary>
+    /// Las metricas de la foto. Los puntos que cuentan (Dual Team y Enrollment Team con sus topes) son los del requisito
+    /// <paramref name="medidoContra"/> (el rango que persigue, o el actual en el tope); sin rangos, los brutos.
+    /// </summary>
+    internal async Task<RankMetricsResponse> ComputeMetricsAsync(
+        string memberId, RankQualificationInputs foto, RankRequirement? medidoContra, CancellationToken ct)
     {
-        // Own qualification points across ALL completed orders (display metric only) —
-        // distinct from PersonalCustomerPoints, the universal-gate input computed below.
-        var personalPoints = await (
-            from o in _db.Orders.AsNoTracking()
-            join od in _db.OrderDetails.AsNoTracking() on o.Id equals od.OrderId
-            join p in _db.Products.AsNoTracking() on od.ProductId equals p.Id
-            where o.MemberId == memberId && o.Status == Domain.Entities.Orders.OrderStatus.Completed
-            select p.QualificationPoins
-        ).SumAsync(ct);
+        var rawEt = foto.EnrollmentBranches.Sum(b => b.BranchPoints);
+        var eligibleDt = medidoContra is null ? foto.LeftLegPoints + foto.RightLegPoints
+            : RankCaps.EligibleDualTeam(medidoContra, foto.LeftLegPoints, foto.RightLegPoints);
+        var eligibleEt = medidoContra is null ? rawEt : RankCaps.EligibleEnrollmentTeam(medidoContra, foto.EnrollmentBranches);
 
-        // Team points from binary dual tree
-        var dualNode = await _db.DualTeamTree
-            .AsNoTracking()
-            .FirstOrDefaultAsync(d => d.MemberId == memberId, ct);
-
-        var leftPoints = dualNode?.LeftLegPoints ?? 0;
-        var rightPoints = dualNode?.RightLegPoints ?? 0;
-        var totalTeam = leftPoints + rightPoints;
-        // Qualifying team points: cap each branch at 50% of total (weaker leg × 2)
-        var qualifyingTeam = Math.Min(leftPoints, rightPoints) * 2;
-
-        // Los calificados de inscripcion los guarda MemberStatistics (cola de estadisticas): O(1),
-        // diferidos como el resto de contadores. Antes, el rango del Node unido a las activas: O(equipo).
+        // Contadores informativos que mantienen las colas: O(1).
         var enrollmentQualifiedCount = await _db.MemberStatistics.AsNoTracking()
             .Where(s => s.MemberId == memberId).OrderBy(s => s.Id)
             .Select(s => s.EnrollmentQualifiedTeamMembers).FirstOrDefaultAsync(ct);
-
-        // ET points via the single source of truth (replaces the former headcount).
-        var enrollmentTeamPoints = await _enrollment.GetRawEnrollmentTeamPointsAsync(memberId, ct);
-        var personalCustomerPoints = await _personal.GetPersonalCustomerPointsAsync(memberId, ct);
-
-        // Los calificados del binario son contadores de pierna que mantiene la cola: O(1), con el
-        // mismo atraso que los puntos de pierna. Antes, el rango de la clave unido a las activas: O(equipo).
-        var placementQualifiedCount = dualNode is null ? 0 : dualNode.LeftLegQualified + dualNode.RightLegQualified;
-
-        // Direct sponsored members
-        var directSponsored = await _db.MemberProfiles
-            .AsNoTracking()
-            .CountAsync(m => m.SponsorMemberId == memberId, ct);
-
-        // External members (ExternalMember type) in direct sponsored
-        var externalMembers = await _db.MemberProfiles
-            .AsNoTracking()
-            .CountAsync(m => m.SponsorMemberId == memberId && m.MemberType == MemberType.ExternalMember, ct);
-
-        // Sales volume: sum of completed orders
-        var salesVolume = await _db.Orders
-            .AsNoTracking()
-            .Where(o => o.MemberId == memberId && o.Status == Domain.Entities.Orders.OrderStatus.Completed)
-            .SumAsync(o => (decimal?)o.TotalAmount ?? 0, ct);
+        var dual = await _db.DualTeamTree.AsNoTracking()
+            .Where(d => d.MemberId == memberId && !d.IsDeleted)
+            .Select(d => new { d.LeftLegQualified, d.RightLegQualified })
+            .FirstOrDefaultAsync(ct);
 
         return new RankMetricsResponse
         {
-            PersonalPoints = personalPoints,
-            TotalTeamPoints = totalTeam,
-            LeftLegPoints = leftPoints,
-            RightLegPoints = rightPoints,
-            QualifyingTeamPoints = qualifyingTeam,
-            EnrollmentTeamPoints = enrollmentTeamPoints,
-            PersonalCustomerPoints = personalCustomerPoints,
-            PlacementQualifiedTeamMembers = placementQualifiedCount,
+            PersonalPoints = foto.PersonalPoints,
+            TotalTeamPoints = foto.LeftLegPoints + foto.RightLegPoints,
+            LeftLegPoints = foto.LeftLegPoints,
+            RightLegPoints = foto.RightLegPoints,
+            QualifyingTeamPoints = eligibleDt,
+            EnrollmentTeamPoints = rawEt,
+            QualifyingEnrollmentTeamPoints = eligibleEt,
+            PersonalCustomerPoints = foto.PersonalCustomerPoints,
+            MeetsGate = foto.MeetsGate,
+            PlacementQualifiedTeamMembers = dual is null ? 0 : dual.LeftLegQualified + dual.RightLegQualified,
             EnrollmentQualifiedTeamMembers = enrollmentQualifiedCount,
-            SponsoredMembers = directSponsored,
-            ExternalMembers = externalMembers,
-            SalesVolume = salesVolume
+            SponsoredMembers = foto.SponsoredMembersCount,
+            ExternalMembers = foto.ExternalMembersCount,
+            SalesVolume = foto.SalesVolume
         };
     }
 
-    internal static RankThresholdProgress ComputeProgress(RankMetricsResponse metrics, Domain.Entities.Rank.RankRequirement req)
+    /// <summary>
+    /// Avance hacia <paramref name="req"/> con la evaluacion de la regla unica: cada eje con lo elegible (topes por pierna
+    /// y rama), la puerta universal por el mejor de sus dos caminos y el total como promedio de los ejes activos mas la
+    /// puerta. El total llega a 100 % solo si el miembro califica.
+    /// </summary>
+    internal static RankThresholdProgress ComputeProgress(RankQualificationInputs foto, RankRequirement req)
     {
         static double Pct(double actual, double threshold)
             => threshold <= 0 ? 100.0 : Math.Min(100.0, actual / threshold * 100.0);
 
-        var p1 = Pct(metrics.PersonalPoints, req.PersonalPoints);
-        var p2 = Pct((double)metrics.QualifyingTeamPoints, req.TeamPoints);
-        var p3 = Pct(metrics.EnrollmentTeamPoints, req.EnrollmentTeam);
-        var p4 = Pct(metrics.SponsoredMembers, req.SponsoredMembers);
-        var p5 = Pct(metrics.ExternalMembers, req.ExternalMembers);
-        var p6 = Pct((double)metrics.SalesVolume, (double)req.SalesVolume);
+        var r = RankQualificationService.Evaluate(foto, req);
 
-        var activeThresholds = new List<double>();
-        if (req.PersonalPoints > 0) activeThresholds.Add(p1);
-        if (req.TeamPoints > 0) activeThresholds.Add(p2);
-        if (req.EnrollmentTeam > 0) activeThresholds.Add(p3);
-        // SponsoredMembers is governed by the universal gate, not a per-rank axis — excluded from overall progress.
-        if (req.ExternalMembers > 0) activeThresholds.Add(p5);
-        if (req.SalesVolume > 0) activeThresholds.Add(p6);
+        var pp = Pct(foto.PersonalPoints, req.PersonalPoints);
+        var dt = Pct(r.EligibleDualTeamPoints, req.TeamPoints);
+        var et = Pct(r.EligibleEnrollmentTeamPoints, req.EnrollmentTeam);
+        var sponsored = Pct(foto.SponsoredMembersCount, foto.GateMinSponsoredMembers);
+        var external = Pct(foto.ExternalMembersCount, req.ExternalMembers);
+        var sales = Pct((double)foto.SalesVolume, (double)req.SalesVolume);
 
-        var overall = activeThresholds.Count > 0 ? activeThresholds.Average() : 100.0;
+        // Puerta: (patrocinados y PCP con patrocinados) o PCP sin patrocinados; avanza por el camino mas adelantado.
+        var gate = foto.MeetsGate ? 100.0 : Math.Min(99.99, Math.Max(
+            Math.Min(sponsored, Pct(foto.PersonalCustomerPoints, foto.GateMinPersonalPointsWithSponsors)),
+            Pct(foto.PersonalCustomerPoints, foto.GateMinPersonalPointsWithoutSponsors)));
+
+        var active = new List<double> { gate };
+        if (req.PersonalPoints > 0) active.Add(pp);
+        if (req.TeamPoints > 0) active.Add(dt);
+        if (req.EnrollmentTeam > 0) active.Add(et);
+        if (req.ExternalMembers > 0) active.Add(external);
+        if (req.SalesVolume > 0) active.Add(sales);
+
+        var overall = active.Average();
+        if (!r.Qualifies) overall = Math.Min(overall, 99.99);
 
         return new RankThresholdProgress
         {
-            PersonalPointsPercent = Math.Round(p1, 2),
-            TeamPointsPercent = Math.Round(p2, 2),
-            EnrollmentTeamPercent = Math.Round(p3, 2),
-            SponsoredMembersPercent = Math.Round(p4, 2),
-            ExternalMembersPercent = Math.Round(p5, 2),
-            SalesVolumePercent = Math.Round(p6, 2),
-            OverallPercent = Math.Round(overall, 2)
+            PersonalPointsPercent = Math.Round(pp, 2),
+            TeamPointsPercent = Math.Round(dt, 2),
+            EnrollmentTeamPercent = Math.Round(et, 2),
+            SponsoredMembersPercent = Math.Round(sponsored, 2),
+            ExternalMembersPercent = Math.Round(external, 2),
+            SalesVolumePercent = Math.Round(sales, 2),
+            GatePercent = Math.Round(gate, 2),
+            Qualifies = r.Qualifies,
+            OverallPercent = r.Qualifies ? 100.0 : Math.Round(overall, 2, MidpointRounding.ToZero)
         };
     }
 }

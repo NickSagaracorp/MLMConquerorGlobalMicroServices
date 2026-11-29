@@ -15,7 +15,7 @@ namespace MLMConquerorGlobalEdition.CommissionEngine.Jobs;
 /// Un error real de cualquiera de los tres hace fallar el job (Hangfire lo reintenta); el dia ya calculado no.
 /// </summary>
 [Queue("commissions")]
-public class DailyResidualJob
+public class DailyResidualJob : MLMConquerorGlobalEdition.Repository.Jobs.IDailyResidualJob
 {
     private readonly IMediator _mediator;
     private readonly ILogger<DailyResidualJob> _logger;

@@ -1,11 +1,9 @@
 using MediatR;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
-using MLMConquerorGlobalEdition.AdminAPI.DTOs.RankRequirements;
 using MLMConquerorGlobalEdition.AdminAPI.DTOs.Ranks;
 using MLMConquerorGlobalEdition.AdminAPI.Features.RankRequirements.CreateRankRequirement;
 using MLMConquerorGlobalEdition.AdminAPI.Features.RankRequirements.DeleteRankRequirement;
-using MLMConquerorGlobalEdition.AdminAPI.Features.RankRequirements.GetRankDashboard;
 using MLMConquerorGlobalEdition.AdminAPI.Features.RankRequirements.GetRankRequirements;
 using MLMConquerorGlobalEdition.AdminAPI.Features.RankRequirements.UpdateRankRequirement;
 using MLMConquerorGlobalEdition.SharedKernel;
@@ -21,16 +19,8 @@ public class RankRequirementsController : ControllerBase
 
     public RankRequirementsController(IMediator mediator) => _mediator = mediator;
 
-    [HttpGet("dashboard")]
-    public async Task<IActionResult> GetDashboard(CancellationToken ct = default)
-    {
-        var result = await _mediator.Send(new GetRankDashboardQuery(), ct);
-
-        if (!result.IsSuccess)
-            return BadRequest(ApiResponse<RankDashboardDto>.Fail(result.ErrorCode!, result.Error!));
-
-        return Ok(ApiResponse<RankDashboardDto>.Ok(result.Value!));
-    }
+    // GET dashboard vive solo en RankDefinitionsController: dos acciones con la misma ruta y verbo daban
+    // AmbiguousMatchException (500) en /admin/config/ranks/dashboard.
 
     [HttpGet("{rankId:int}/requirements")]
     public async Task<IActionResult> GetRequirements(int rankId, CancellationToken ct = default)

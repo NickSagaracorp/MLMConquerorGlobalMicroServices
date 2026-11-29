@@ -192,6 +192,7 @@ services:
     environment:
       <<: [*comun, *datos]
       CertificateStorage__Provider: Local
+      CertificateStorage__AllowLocalOutsideDevelopment: "true"
       CertificateStorage__LocalPath: /app/wwwroot/certificates
       CertificateStorage__PublicBaseUrl: http://localhost:8109
     volumes:

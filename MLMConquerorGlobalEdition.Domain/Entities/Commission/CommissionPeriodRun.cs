@@ -16,6 +16,8 @@ public class CommissionPeriodRun : AuditChangesLongKey
     public const string DailyResidual = "DailyResidual";
     /// <summary>Dia del Matching Bonus (PeriodStart = el dia).</summary>
     public const string Matching = "Matching";
+    /// <summary>Un dia evaluado del Rank Achievement Bonus (PeriodStart = el dia). Sirve para saber que dias no corrio.</summary>
+    public const string RankAchievement = "RankAchievement";
 
     /// <summary>Que bono: <see cref="Boost"/>, <see cref="Car"/>, <see cref="Presidential"/>, <see cref="DailyResidual"/> o
     /// <see cref="Matching"/> (maximo 20 caracteres).</summary>
