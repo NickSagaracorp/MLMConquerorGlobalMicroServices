@@ -1436,4 +1436,19 @@
   <data name="Car.PersonalPointsOf" xml:space="preserve"><value>个人积分：{0} / {1}</value></data>
   <data name="Boost.LifetimeRankOf" xml:space="preserve"><value>终身级别：{0}</value></data>
   <data name="Boost.CountsForYou" xml:space="preserve"><value>计入你的业绩</value></data>
+  <data name="Points.Day" xml:space="preserve"><value>日期</value></data>
+  <data name="Points.Now" xml:space="preserve"><value>当前</value></data>
+  <data name="Points.ShowingDay" xml:space="preserve"><value>显示 {0} 截止时的积分。树结构为当前结构。</value></data>
+  <data name="Points.HistoryTitle" xml:space="preserve"><value>每日积分（最近 45 天）</value></data>
+  <data name="Points.HistoryHint" xml:space="preserve"><value>每天夜间截止时的积分、达标的级别和收入。第一行为实时数据。</value></data>
+  <data name="Points.LoadFailed" xml:space="preserve"><value>无法加载每日积分。</value></data>
+  <data name="Points.QualifiedRank" xml:space="preserve"><value>达标级别</value></data>
+  <data name="Points.Gate" xml:space="preserve"><value>基本条件</value></data>
+  <data name="Points.EnrollmentTeam" xml:space="preserve"><value>Enrollment Team</value></data>
+  <data name="Points.Earned" xml:space="preserve"><value>收入</value></data>
+  <data name="Points.NoDays" xml:space="preserve"><value>暂无每日积分。</value></data>
+  <data name="Points.Live" xml:space="preserve"><value>实时</value></data>
+  <data name="Points.NoActiveMembership" xml:space="preserve"><value>无有效会员资格</value></data>
+  <data name="Points.GateMet" xml:space="preserve"><value>满足基本条件</value></data>
+  <data name="Points.GateNotMet" xml:space="preserve"><value>未满足基本条件</value></data>
 </root>

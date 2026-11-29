@@ -4,5 +4,6 @@ using MLMConquerorGlobalEdition.SharedKernel;
 
 namespace MLMConquerorGlobalEdition.BizCenter.Features.Teams.GetDualTreeStats;
 
-public record GetDualTreeStatsQuery(string NodeMemberId)
+/// <param name="Day">Un dia pasado: las piernas de la foto diaria de ese dia. Null: las de ahora.</param>
+public record GetDualTreeStatsQuery(string NodeMemberId, DateTime? Day = null)
     : IRequest<Result<DualTreeStatsDto>>;

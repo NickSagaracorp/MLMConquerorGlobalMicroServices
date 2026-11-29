@@ -1,0 +1,59 @@
+@inject HttpClient Http
+@inject IStringLocalizer<SharedResources> L
+
+@* Selector de dia de los arboles: "Ahora" (en vivo) o uno de los dias con foto diaria de puntos (45 dias). Los dias
+   los da {DaysUrl}; el arbol que lo usa pide sus nodos con ?day=yyyy-MM-dd. *@
+<div class="d-flex align-items-center gap-2 points-day-selector">
+    <label class="form-label fs-12 fw-medium mb-0 text-nowrap" for="@_id">@L["Points.Day"]</label>
+    <select id="@_id" class="form-select form-select-sm" style="max-width:220px"
+            value="@(Value?.ToString("yyyy-MM-dd") ?? "")" disabled="@Busy" @onchange="OnChange">
+        <option value="">@L["Points.Now"]</option>
+        @foreach (var d in _days)
+        {
+            <option value="@d.ToString("yyyy-MM-dd")">@d.ToString("ddd, MMM dd, yyyy")</option>
+        }
+    </select>
+</div>
+@if (Value is DateTime dia)
+{
+    <div class="alert alert-info py-2 px-3 fs-13 mt-2 mb-0 points-day-notice">@string.Format(L["Points.ShowingDay"], dia.ToString("MMM dd, yyyy"))</div>
+}
+
+@code {
+    /// <summary>La ruta que devuelve los dias con foto (lista de fechas, de la mas nueva a la mas vieja).</summary>
+    [Parameter, EditorRequired] public string DaysUrl { get; set; } = string.Empty;
+
+    /// <summary>El dia elegido; null es "Ahora".</summary>
+    [Parameter] public DateTime? Value { get; set; }
+    [Parameter] public EventCallback<DateTime?> ValueChanged { get; set; }
+    [Parameter] public bool Busy { get; set; }
+
+    private readonly string _id = "pds-" + Guid.NewGuid().ToString("N")[..8];
+    private List<DateTime> _days = new();
+    private string? _loadedFrom;
+
+    protected override async Task OnParametersSetAsync()
+    {
+        if (string.Equals(_loadedFrom, DaysUrl, StringComparison.Ordinal)) return;
+        _loadedFrom = DaysUrl;
+        try
+        {
+            var resp = await Http.GetFromJsonAsync<ApiWrapper<List<DateTime>>>(DaysUrl);
+            _days = resp?.Success == true && resp.Data is not null ? resp.Data : new();
+        }
+        catch
+        {
+            _days = new();   // sin dias, el selector queda solo con "Ahora"
+        }
+    }
+
+    private Task OnChange(Microsoft.AspNetCore.Components.ChangeEventArgs e)
+    {
+        var raw = e.Value?.ToString();
+        DateTime? dia = DateTime.TryParse(raw, System.Globalization.CultureInfo.InvariantCulture,
+            System.Globalization.DateTimeStyles.None, out var d) ? d.Date : null;
+        return ValueChanged.InvokeAsync(dia);
+    }
+
+    private sealed class ApiWrapper<T> { public bool Success { get; set; } public T? Data { get; set; } }
+}

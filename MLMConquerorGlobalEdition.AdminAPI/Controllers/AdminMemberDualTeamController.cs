@@ -285,11 +285,24 @@ public class AdminMemberDualTeamController : ControllerBase
         string memberId,
         string nodeId,
         [FromServices] MLMConquerorGlobalEdition.Repository.Services.Teams.IDualTreeNodeService treeService,
+        [FromServices] MLMConquerorGlobalEdition.Repository.Services.Commissions.IDailyPointsHistoryService foto,
+        [FromQuery] DateTime? day = null,
         CancellationToken ct = default)
     {
         var view = await treeService.GetNodeAsync(nodeId, ct);
+        // Un dia pasado: puntos y estado de cada nodo de la foto diaria de ese dia.
+        if (day is DateTime dia) await foto.ApplyToDualTreeAsync(view, dia, ct);
         return Ok(ApiResponse<MLMConquerorGlobalEdition.Repository.Services.Teams.DualTreeNodeView>.Ok(view));
     }
+
+    /// <summary>GET .../team/points-days — los dias con foto diaria de puntos del miembro (selector de dia del arbol
+    /// binario), del mas nuevo al mas viejo. El mismo servicio que el BizCenter.</summary>
+    [HttpGet("points-days")]
+    public async Task<IActionResult> GetPointsDays(
+        string memberId,
+        [FromServices] MLMConquerorGlobalEdition.Repository.Services.Commissions.IDailyPointsHistoryService foto,
+        CancellationToken ct = default)
+        => Ok(ApiResponse<List<DateTime>>.Ok(await foto.GetDaysAsync(memberId, ct)));
 
     // ─── Binary Tree: Stats (leg points) ────────────────────────────────────
     [HttpGet("dual-tree/stats/{statsId}")]
@@ -297,6 +310,8 @@ public class AdminMemberDualTeamController : ControllerBase
         string memberId,
         string statsId,
         [FromServices] MLMConquerorGlobalEdition.Repository.Services.Teams.IDualTeamService dualTeamService,
+        [FromServices] MLMConquerorGlobalEdition.Repository.Services.Commissions.IDailyPointsHistoryService foto,
+        [FromQuery] DateTime? day = null,
         CancellationToken ct = default)
     {
         // Single source of truth shared with BizCenter — see IDualTeamService.GetDualTreeStatsAsync.
@@ -308,6 +323,13 @@ public class AdminMemberDualTeamController : ControllerBase
             NextRankLegCap = v.NextRankLegCap,
             NextRankName   = v.NextRankName
         };
+        // Un dia pasado: las piernas de la foto diaria de ese dia (el tope es el del siguiente rango de hoy).
+        if (day is DateTime dia)
+        {
+            var piernas = await foto.GetLegsAsync(statsId, dia, ct);
+            dto.LeftLegPoints  = piernas?.Left  ?? 0;
+            dto.RightLegPoints = piernas?.Right ?? 0;
+        }
 
         return Ok(ApiResponse<DualTreeStatsDto>.Ok(dto));
     }

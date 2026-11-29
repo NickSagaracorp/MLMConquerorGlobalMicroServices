@@ -1,12 +1,14 @@
 ﻿using MediatR;
 using Microsoft.EntityFrameworkCore;
 using MLMConquerorGlobalEdition.Domain.Entities.Commission;
+using MLMConquerorGlobalEdition.Domain.Entities.Membership;
 using MLMConquerorGlobalEdition.Domain.Entities.Rank;
 using MLMConquerorGlobalEdition.Domain.Enums;
 using MLMConquerorGlobalEdition.Repository.Context;
 using MLMConquerorGlobalEdition.CommissionEngine.DTOs;
 using MLMConquerorGlobalEdition.CommissionEngine.Services;
 using MLMConquerorGlobalEdition.SharedKernel;
+using MLMConquerorGlobalEdition.Repository.Services.Commissions;
 using MLMConquerorGlobalEdition.Repository.Services.Ranks;
 using MLMConquerorGlobalEdition.Repository.Services.Teams;
 
@@ -65,48 +67,38 @@ public class CalculateDailyResidualHandler
                 "ALREADY_CALCULATED",
                 $"Daily residual for period {periodDate:yyyy-MM-dd} was already calculated.");
 
-        // Single bulk query: stats for all active ambassadors.
-        // Include PersonalPoints for the snapshot field alongside DualTeamPoints and EnrollmentPoints.
-        var stats = await (
-            from s in _db.MemberStatistics.AsNoTracking()
-            join m in _db.MemberProfiles.AsNoTracking()
-                on s.MemberId equals m.MemberId
-            where m.MemberType == Domain.Enums.MemberType.Ambassador
-               && m.Status == Domain.Entities.Member.MemberAccountStatus.Active
-               && (s.DualTeamPoints > 0 || s.EnrollmentPoints > 0)
+        // Todos los miembros del arbol, activos o no: la foto del dia lleva a todos (una pierna cancelada sigue
+        // teniendo puntos debajo). Sin estadistica cuentan con 0.
+        var miembros = await (
+            from m in _db.MemberProfiles.AsNoTracking()
+            join st in _db.MemberStatistics.AsNoTracking() on m.MemberId equals st.MemberId into sts
+            from s in sts.DefaultIfEmpty()
             select new
             {
-                s.MemberId,
-                s.DualTeamPoints,
-                s.EnrollmentPoints,
-                s.PersonalPoints
+                m.MemberId,
+                m.MemberType,
+                m.Status,
+                DualTeamPoints   = s == null ? 0 : s.DualTeamPoints,
+                EnrollmentPoints = s == null ? 0 : s.EnrollmentPoints,
+                PersonalPoints   = s == null ? 0 : s.PersonalPoints
             }
         ).ToListAsync(ct);
 
-        if (stats.Count == 0)
-            return Result<CalculationResultResponse>.Success(new CalculationResultResponse
-            {
-                CommissionType = "DailyResidual",
-                RecordsCreated = 0,
-                TotalAmountCalculated = 0,
-                PeriodDate = periodDate,
-                SkippedReasons = new() { "No active ambassadors with qualifying points found." }
-            });
+        // Nivel de la membresia activa mas alta de cada miembro.
+        var niveles = new Dictionary<string, int>(StringComparer.Ordinal);
+        await foreach (var sub in _db.MembershipSubscriptions.AsNoTracking()
+                           .Where(x => !x.IsDeleted && x.SubscriptionStatus == MembershipStatus.Active)
+                           .Select(x => new { x.MemberId, x.MembershipLevelId })
+                           .AsAsyncEnumerable().WithCancellation(ct))
+            if (!niveles.TryGetValue(sub.MemberId, out var n) || sub.MembershipLevelId > n)
+                niveles[sub.MemberId] = sub.MembershipLevelId;
 
         // Plan de compensacion, p. 9 y 16: el residual de cada dia se calcula por el RANGO ACTUAL que el
         // ambassador califica ese dia. Antes se comparaban DualTeamPoints / EnrollmentPoints en bruto contra
         // TeamPoints: sin topes por pierna, sin la puerta universal y sin el Enrollment Team que piden los rangos
         // desde Titanium; y la foto guardaba como rango el de por vida. Ahora el rango sale de la misma
         // calificacion que usa el motor de rangos, con las fotos cargadas en bloque.
-        var memberIds = stats.Select(s => s.MemberId).ToList();
-
-        var ranks = (await _db.RankDefinitions.AsNoTracking()
-                .Where(r => r.Status == RankDefinitionStatus.Active && r.SortOrder > 0)
-                .Select(r => new { r.Id, r.SortOrder, Req = r.Requirements.OrderBy(q => q.LevelNo).FirstOrDefault() })
-                .ToListAsync(ct))
-            .Where(r => r.Req is not null)
-            .OrderByDescending(r => r.SortOrder)
-            .ToList();
+        var ranks = await RangoActual.RangosAsync(_db, ct);
 
         // Un tipo de residual por rango (CommissionType.CurrentRank = SortOrder del rango).
         var typeByRank = residualTypes
@@ -114,23 +106,48 @@ public class CalculateDailyResidualHandler
             .GroupBy(t => t.CurrentRank)
             .ToDictionary(g => g.Key, g => g.First());
 
-        var inputs = await _qualification.GetQualificationInputsForManyAsync(memberIds, ct);
+        var inputs = await _qualification.GetQualificationInputsForManyAsync(miembros.Select(m => m.MemberId).ToList(), ct);
         var userId = _currentUser.UserId;
         var earnings = new List<DailyResidualEarning>();
+        var foto = new List<DailyPointsSnapshot>(miembros.Count);
 
-        foreach (var s in stats)
+        foreach (var s in miembros)
         {
-            if (!inputs.TryGetValue(s.MemberId, out var foto)) continue;
+            inputs.TryGetValue(s.MemberId, out var entrada);
+            var fila = new DailyPointsSnapshot
+            {
+                SnapshotDate           = periodDate,
+                MemberId               = s.MemberId,
+                MemberType             = s.MemberType,
+                AccountStatus          = s.Status,
+                MembershipLevelId      = niveles.TryGetValue(s.MemberId, out var nivel) ? nivel : null,
+                MeetsGate              = entrada?.MeetsGate ?? false,
+                PersonalCustomerPoints = entrada?.PersonalCustomerPoints ?? 0,
+                PersonalPoints         = s.PersonalPoints,
+                LeftLegPoints          = entrada?.LeftLegPoints ?? 0,
+                RightLegPoints         = entrada?.RightLegPoints ?? 0,
+                EnrollmentPoints       = s.EnrollmentPoints
+            };
+            foto.Add(fila);
+
+            // Solo los ambassadors tienen rango.
+            if (entrada is null || s.MemberType != MemberType.Ambassador) continue;
 
             // El rango actual: el mas alto que califica hoy.
-            var current = ranks
-                .Select(r => new { Rank = r, Result = RankQualificationService.Evaluate(foto, r.Req!) })
-                .FirstOrDefault(x => x.Result.Qualifies);
-            if (current is null) continue;
-            if (!typeByRank.TryGetValue(current.Rank.SortOrder, out var type)) continue;
+            if (RangoActual.Evaluar(entrada, ranks) is not { } current) continue;
+            fila.QualifiedRankId              = current.Rango.Id;
+            fila.EligibleDualTeamPoints       = current.Resultado.EligibleDualTeamPoints;
+            fila.EligibleEnrollmentTeamPoints = current.Resultado.EligibleEnrollmentTeamPoints;
+
+            // El pago, como siempre: solo a los ambassadors activos con puntos de equipo.
+            var cobra = s.Status == Domain.Entities.Member.MemberAccountStatus.Active
+                        && (s.DualTeamPoints > 0 || s.EnrollmentPoints > 0);
+            if (!cobra) continue;
+            if (!typeByRank.TryGetValue(current.Rango.SortOrder, out var type)) continue;
 
             var amount = type.ActiveAmount ?? 0m;
             if (amount <= 0) continue;
+            fila.ResidualAmount = amount;
 
             earnings.Add(new DailyResidualEarning
             {
@@ -143,12 +160,16 @@ public class CalculateDailyResidualHandler
                 CreationDate                 = now,
 
                 // Foto del dia: el rango actual por el que se pago y los puntos que contaron (con topes).
-                CurrentRankId                = current.Rank.Id,
-                EligibleDualTeamPoints       = current.Result.EligibleDualTeamPoints,
-                EligibleEnrollmentTeamPoints = current.Result.EligibleEnrollmentTeamPoints,
+                CurrentRankId                = current.Rango.Id,
+                EligibleDualTeamPoints       = current.Resultado.EligibleDualTeamPoints,
+                EligibleEnrollmentTeamPoints = current.Resultado.EligibleEnrollmentTeamPoints,
                 PersonalPoints               = s.PersonalPoints
             });
         }
+
+        // Primero la foto (repetirla reemplaza el dia) y despues los pagos, que marcan el dia como calculado: si la
+        // foto falla, el dia se vuelve a correr entero.
+        await new DailyPointsSnapshotWriter(_db).WriteAsync(periodDate, foto, ct);
 
         if (earnings.Count > 0)
         {

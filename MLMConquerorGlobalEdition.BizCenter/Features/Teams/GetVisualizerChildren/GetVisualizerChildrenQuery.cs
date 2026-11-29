@@ -8,5 +8,5 @@ namespace MLMConquerorGlobalEdition.BizCenter.Features.Teams.GetVisualizerChildr
 /// Returns the direct children of <paramref name="ParentMemberId"/> in the enrollment tree,
 /// including member name, status code, enrollment points, and whether each child has children of its own.
 /// </summary>
-public record GetVisualizerChildrenQuery(string ParentMemberId)
+public record GetVisualizerChildrenQuery(string ParentMemberId, DateTime? Day = null)
     : IRequest<Result<IEnumerable<EnrollmentVisualizerNodeDto>>>;

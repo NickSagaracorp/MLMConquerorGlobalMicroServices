@@ -170,6 +170,18 @@ public class CommissionsController : ControllerBase
         return Ok(ApiResponse<MLMConquerorGlobalEdition.Repository.Services.Commissions.DailyResidualHistoryView>.Ok(data));
     }
 
+    /// <summary>
+    /// GET /api/v1/bizcenter/commissions/dual-residual/points-history — los puntos del miembro del token en cada dia
+    /// de la foto diaria (45 dias) y los de ahora, en vivo: para confirmar si califico al residual de cada dia.
+    /// </summary>
+    [HttpGet("dual-residual/points-history")]
+    public async Task<IActionResult> GetDailyPointsHistory(
+        [FromServices] MLMConquerorGlobalEdition.Repository.Services.Commissions.IDailyPointsHistoryService service,
+        [FromServices] ICurrentUserService currentUser,
+        CancellationToken ct = default)
+        => Ok(ApiResponse<MLMConquerorGlobalEdition.Repository.Services.Commissions.DailyPointsHistoryView>.Ok(
+            await service.GetHistoryAsync(currentUser.MemberId, ct)));
+
     /// <summary>GET /api/v1/bizcenter/commissions/fast-start-bonus — paged earnings</summary>
     [HttpGet("fast-start-bonus")]
     public async Task<IActionResult> GetFastStartBonus(

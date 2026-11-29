@@ -3,6 +3,7 @@ using Microsoft.EntityFrameworkCore;
 using MLMConquerorGlobalEdition.BizCenter.DTOs.Teams;
 using MLMConquerorGlobalEdition.Repository.Context;
 using MLMConquerorGlobalEdition.Repository.Queries;
+using MLMConquerorGlobalEdition.Repository.Services.Commissions;
 using MLMConquerorGlobalEdition.Repository.Services.Teams;
 using MLMConquerorGlobalEdition.SharedKernel;
 using ICurrentUserService = MLMConquerorGlobalEdition.BizCenter.Services.ICurrentUserService;
@@ -20,15 +21,18 @@ public class GetVisualizerChildrenHandler
     private readonly AppDbContext           _db;
     private readonly IEnrollmentTeamService _service;
     private readonly ICurrentUserService    _currentUser;
+    private readonly IDailyPointsHistoryService _foto;
 
     public GetVisualizerChildrenHandler(
         AppDbContext db,
         IEnrollmentTeamService service,
-        ICurrentUserService currentUser)
+        ICurrentUserService currentUser,
+        IDailyPointsHistoryService foto)
     {
         _db          = db;
         _service     = service;
         _currentUser = currentUser;
+        _foto        = foto;
     }
 
     public async Task<Result<IEnumerable<EnrollmentVisualizerNodeDto>>> Handle(
@@ -52,6 +56,7 @@ public class GetVisualizerChildrenHandler
         }
 
         var children = await _service.GetVisualizerChildrenAsync(request.ParentMemberId, ct);
+        if (request.Day is DateTime dia) await _foto.ApplyToVisualizerAsync(children, dia, ct);
         var dtos = children.Select(c => new EnrollmentVisualizerNodeDto
         {
             MemberId    = c.MemberId,

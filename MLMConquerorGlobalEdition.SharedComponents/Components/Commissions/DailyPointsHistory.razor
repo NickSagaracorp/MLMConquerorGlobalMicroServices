@@ -1,0 +1,188 @@
+@inject HttpClient Http
+@inject IStringLocalizer<SharedResources> L
+@using System.Net.Http.Json
+@using Microsoft.Extensions.Localization
+@using MLMConquerorGlobalEdition.SharedComponents.Resources
+
+@*
+    Puntos de cada dia para el Daily Residual: la fila de ahora (en vivo) y la foto diaria de los ultimos 45 dias,
+    con el rango que califico, las piernas, el Enrollment Team y lo que gano. Lee
+    {ApiBaseUrl}/commissions/dual-residual/points-history: en el BizCenter con el miembro del token y en el admin
+    con el de la ruta.
+*@
+
+<div class="card bg-white border-0 rounded-3 mb-4 daily-points">
+    <div class="card-body p-0">
+        <div class="p-4 pb-2">
+            <h5 class="fw-semibold mb-1">@L["Points.HistoryTitle"]</h5>
+            <p class="text-muted fs-13 mb-0">@L["Points.HistoryHint"]</p>
+        </div>
+
+        @if (_loading)
+        {
+            <LoadingSpinner IsLoading="true" />
+        }
+        else if (_error || _data is null)
+        {
+            <div class="alert alert-danger m-3 daily-points-error">@L["Points.LoadFailed"]</div>
+        }
+        else
+        {
+            <div class="default-table-area style-two default-table-width">
+                <div class="table-responsive">
+                    <table class="table align-middle mb-0">
+                        <thead>
+                            <tr>
+                                <th>@L["Points.Day"]</th>
+                                <th>@L["Points.QualifiedRank"]</th>
+                                <th>@L["Points.Gate"]</th>
+                                <th class="text-end">@L["Team.LeftLegPoints"]</th>
+                                <th class="text-end">@L["Team.RightLegPoints"]</th>
+                                <th class="text-end">@L["Points.EnrollmentTeam"]</th>
+                                <th class="text-end">@L["Reports.EligiblePoints"]</th>
+                                <th class="text-end">@L["Points.Earned"]</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            @if (_data.Now is { } ahora)
+                            {
+                                @Fila(ahora)
+                            }
+                            @if (_data.Days.Count == 0)
+                            {
+                                <tr><td colspan="8" class="text-center text-muted py-4">@L["Points.NoDays"]</td></tr>
+                            }
+                            @foreach (var d in _data.Days)
+                            {
+                                @Fila(d)
+                            }
+                        </tbody>
+                    </table>
+                </div>
+            </div>
+        }
+    </div>
+</div>
+
+@code {
+    /// <summary>Raiz del API: "api/v1/bizcenter" o "api/v1/admin/members/{id}".</summary>
+    [Parameter] public string ApiBaseUrl { get; set; } = "api/v1/bizcenter";
+
+    private bool        _loading = true;
+    private bool        _error;
+    private HistoryDto? _data;
+    private string?     _loadedFor;
+
+    protected override async Task OnParametersSetAsync()
+    {
+        if (string.Equals(_loadedFor, ApiBaseUrl, StringComparison.Ordinal)) return;
+        _loadedFor = ApiBaseUrl;
+        _loading   = true;
+        _error     = false;
+        try
+        {
+            var resp = await Http.GetFromJsonAsync<ApiWrapper<HistoryDto>>($"{ApiBaseUrl}/commissions/dual-residual/points-history");
+            if (resp?.Success == true && resp.Data is not null) _data = resp.Data;
+            else _error = true;
+        }
+        catch (Exception)
+        {
+            _error = true;
+        }
+        finally
+        {
+            _loading = false;
+        }
+    }
+
+    private RenderFragment Fila(RowDto r) => __builder =>
+    {
+        <tr class="@(r.IsLive ? "dp-row dp-live table-active" : "dp-row")">
+            <td class="text-nowrap">
+                @if (r.IsLive)
+                {
+                    <span class="fw-semibold">@L["Points.Now"]</span>
+                    <span class="badge bg-primary bg-opacity-10 text-primary ms-1 fw-normal">@L["Points.Live"]</span>
+                }
+                else
+                {
+                    @r.Date.ToString("ddd, MMM dd, yyyy")
+                }
+                @if (r.AccountStatus != "Active" || !r.HasActiveMembership)
+                {
+                    <div class="fs-12 text-muted">@(r.AccountStatus != "Active" ? r.AccountStatus : L["Points.NoActiveMembership"])</div>
+                }
+            </td>
+            <td>
+                @if (r.QualifiedRankName is { } rango)
+                {
+                    <span class="badge bg-success bg-opacity-10 text-success p-2 fs-12 fw-normal">@rango</span>
+                }
+                else
+                {
+                    <span class="badge bg-secondary bg-opacity-10 text-secondary p-2 fs-12 fw-normal">@L["Bonus.NotQualified"]</span>
+                }
+            </td>
+            <td>
+                @if (r.MeetsGate)
+                {
+                    <i class="ri-checkbox-circle-fill text-success" title="@L["Points.GateMet"]"></i>
+                }
+                else
+                {
+                    <i class="ri-close-circle-line text-danger" title="@L["Points.GateNotMet"]"></i>
+                }
+            </td>
+            <td class="text-end">@NumeroCorto.Cantidad(r.LeftLegPoints)</td>
+            <td class="text-end">@NumeroCorto.Cantidad(r.RightLegPoints)</td>
+            <td class="text-end">@NumeroCorto.Cantidad(r.EnrollmentPoints)</td>
+            <td class="text-end">
+                @if (r.QualifiedRankName is null)
+                {
+                    <span class="text-muted">—</span>
+                }
+                else
+                {
+                    @NumeroCorto.Cantidad(r.EligibleDualTeamPoints + r.EligibleEnrollmentTeamPoints)
+                }
+            </td>
+            <td class="text-end fw-semibold">
+                @if (r.ResidualAmount is decimal monto)
+                {
+                    @Money.Usd(monto)
+                }
+                else
+                {
+                    <span class="text-muted fw-normal fs-12">@L["Bonus.NotCalculatedYet"]</span>
+                }
+            </td>
+        </tr>
+    };
+
+    private sealed class ApiWrapper<T> { public bool Success { get; set; } public T? Data { get; set; } }
+
+    private sealed class HistoryDto
+    {
+        public string       MemberId { get; set; } = string.Empty;
+        public RowDto?      Now      { get; set; }
+        public List<RowDto> Days     { get; set; } = new();
+    }
+
+    private sealed class RowDto
+    {
+        public DateTime Date                         { get; set; }
+        public bool     IsLive                       { get; set; }
+        public string   AccountStatus                { get; set; } = string.Empty;
+        public bool     HasActiveMembership          { get; set; }
+        public bool     MeetsGate                    { get; set; }
+        public int      PersonalPoints               { get; set; }
+        public int      PersonalCustomerPoints       { get; set; }
+        public int      LeftLegPoints                { get; set; }
+        public int      RightLegPoints               { get; set; }
+        public int      EnrollmentPoints             { get; set; }
+        public string?  QualifiedRankName            { get; set; }
+        public int      EligibleDualTeamPoints       { get; set; }
+        public int      EligibleEnrollmentTeamPoints { get; set; }
+        public decimal? ResidualAmount               { get; set; }
+    }
+}

@@ -244,11 +244,11 @@ public class TeamController : ControllerBase
 
     /// <summary>GET /api/v1/bizcenter/team/dual-tree/node/{nodeMemberId} — node + immediate L/R children for the binary tree visualizer</summary>
     [HttpGet("dual-tree/node/{nodeMemberId}")]
-    public async Task<IActionResult> GetDualTreeNode(string nodeMemberId, CancellationToken ct)
+    public async Task<IActionResult> GetDualTreeNode(string nodeMemberId, CancellationToken ct, [FromQuery] DateTime? day = null)
     {
         if (!await _propiedad.PuedeVerNodoBinarioAsync(User, nodeMemberId, ct)) return Ajeno();
 
-        var result = await _mediator.Send(new GetDualTreeNodeQuery(nodeMemberId), ct);
+        var result = await _mediator.Send(new GetDualTreeNodeQuery(nodeMemberId, day), ct);
         if (!result.IsSuccess)
             return BadRequest(ApiResponse<DualTreeNodeDto>.Fail(result.ErrorCode!, result.Error!));
         return Ok(ApiResponse<DualTreeNodeDto>.Ok(result.Value!));
@@ -314,11 +314,11 @@ public class TeamController : ControllerBase
 
     /// <summary>GET /api/v1/bizcenter/team/dual-tree/stats/{nodeMemberId} — left/right leg points for a member's binary tree position</summary>
     [HttpGet("dual-tree/stats/{nodeMemberId}")]
-    public async Task<IActionResult> GetDualTreeStats(string nodeMemberId, CancellationToken ct)
+    public async Task<IActionResult> GetDualTreeStats(string nodeMemberId, CancellationToken ct, [FromQuery] DateTime? day = null)
     {
         if (!await _propiedad.PuedeVerNodoBinarioAsync(User, nodeMemberId, ct)) return Ajeno();
 
-        var result = await _mediator.Send(new GetDualTreeStatsQuery(nodeMemberId), ct);
+        var result = await _mediator.Send(new GetDualTreeStatsQuery(nodeMemberId, day), ct);
         if (!result.IsSuccess)
             return BadRequest(ApiResponse<DualTreeStatsDto>.Fail(result.ErrorCode!, result.Error!));
         return Ok(ApiResponse<DualTreeStatsDto>.Ok(result.Value!));
@@ -336,11 +336,20 @@ public class TeamController : ControllerBase
 
     /// <summary>GET /api/v1/bizcenter/team/enrollment/visualizer/children/{parentMemberId} — direct children for lazy tree expansion</summary>
     [HttpGet("enrollment/visualizer/children/{parentMemberId}")]
-    public async Task<IActionResult> GetVisualizerChildren(string parentMemberId, CancellationToken ct)
+    public async Task<IActionResult> GetVisualizerChildren(string parentMemberId, CancellationToken ct, [FromQuery] DateTime? day = null)
     {
-        var result = await _mediator.Send(new GetVisualizerChildrenQuery(parentMemberId), ct);
+        var result = await _mediator.Send(new GetVisualizerChildrenQuery(parentMemberId, day), ct);
         if (!result.IsSuccess)
             return BadRequest(ApiResponse<IEnumerable<EnrollmentVisualizerNodeDto>>.Fail(result.ErrorCode!, result.Error!));
         return Ok(ApiResponse<IEnumerable<EnrollmentVisualizerNodeDto>>.Ok(result.Value!));
     }
+
+    /// <summary>GET /api/v1/bizcenter/team/points-days — los dias con foto diaria de puntos del miembro del token,
+    /// del mas nuevo al mas viejo: el selector de dia de los dos arboles (dual-tree y visualizer llevan ?day=).</summary>
+    [HttpGet("points-days")]
+    [HttpGet("enrollment/visualizer/points-days")]
+    public async Task<IActionResult> GetPointsDays(
+        [FromServices] MLMConquerorGlobalEdition.Repository.Services.Commissions.IDailyPointsHistoryService foto,
+        CancellationToken ct)
+        => Ok(ApiResponse<List<DateTime>>.Ok(await foto.GetDaysAsync(_currentUser.MemberId, ct)));
 }

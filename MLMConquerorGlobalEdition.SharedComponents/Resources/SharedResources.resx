@@ -1598,4 +1598,19 @@
   <data name="Car.PersonalPointsOf" xml:space="preserve"><value>Personal points: {0} of {1}</value></data>
   <data name="Boost.LifetimeRankOf" xml:space="preserve"><value>Lifetime rank: {0}</value></data>
   <data name="Boost.CountsForYou" xml:space="preserve"><value>Counts for you</value></data>
+  <data name="Points.Day" xml:space="preserve"><value>Day</value></data>
+  <data name="Points.Now" xml:space="preserve"><value>Now</value></data>
+  <data name="Points.ShowingDay" xml:space="preserve"><value>Showing the points at the cut of {0}. The tree structure is the current one.</value></data>
+  <data name="Points.HistoryTitle" xml:space="preserve"><value>Daily points (last 45 days)</value></data>
+  <data name="Points.HistoryHint" xml:space="preserve"><value>The points of each day at the nightly cut, the rank you qualified and what you earned. The first row is live.</value></data>
+  <data name="Points.LoadFailed" xml:space="preserve"><value>Could not load the daily points.</value></data>
+  <data name="Points.QualifiedRank" xml:space="preserve"><value>Qualified rank</value></data>
+  <data name="Points.Gate" xml:space="preserve"><value>Gate</value></data>
+  <data name="Points.EnrollmentTeam" xml:space="preserve"><value>Enrollment Team</value></data>
+  <data name="Points.Earned" xml:space="preserve"><value>Earned</value></data>
+  <data name="Points.NoDays" xml:space="preserve"><value>No daily points yet.</value></data>
+  <data name="Points.Live" xml:space="preserve"><value>live</value></data>
+  <data name="Points.NoActiveMembership" xml:space="preserve"><value>No active membership</value></data>
+  <data name="Points.GateMet" xml:space="preserve"><value>Gate met</value></data>
+  <data name="Points.GateNotMet" xml:space="preserve"><value>Gate not met</value></data>
 </root>

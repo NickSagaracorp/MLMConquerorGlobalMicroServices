@@ -122,6 +122,12 @@
                 </div>
             </div>
 
+            @* Dia: ahora o uno de los 45 de la foto diaria de puntos *@
+            <div class="mb-3">
+                <PointsDaySelector DaysUrl="@($"{ApiBaseUrl}/points-days")" Value="_day" ValueChanged="OnDayChanged"
+                                   Busy="_treeLoading" />
+            </div>
+
             @* Tree body *@
             @if (_treeLoading)
             {
@@ -250,6 +256,19 @@
     private string? _treeError;
     private string? _search;
     private bool   _showCancelled = false;
+    private DateTime? _day;   // null = ahora; un dia = los puntos de la foto diaria de ese dia
+
+    private string DayQuery => _day is DateTime d ? $"?day={d:yyyy-MM-dd}" : string.Empty;
+
+    /// <summary>Otro dia: el arbol se vuelve a abrir desde arriba con los puntos y el estado de ese dia.</summary>
+    private async Task OnDayChanged(DateTime? day)
+    {
+        _day         = day;
+        _treeLoading = true;
+        _treeError   = null;
+        StateHasChanged();
+        await LoadRootNodesAsync();
+    }
 
     private StatsDto?          _stats;
     private List<TreeNode>     _allRootNodes = new();
@@ -301,7 +320,7 @@
         try
         {
             var resp = await Http.GetFromJsonAsync<ApiWrapper<List<NodeDto>>>(
-                $"{ApiBaseUrl}/children/{Uri.EscapeDataString(MemberProfileId)}");
+                $"{ApiBaseUrl}/children/{Uri.EscapeDataString(MemberProfileId)}{DayQuery}");
 
             if (resp?.Success == true && resp.Data is not null)
             {
@@ -347,7 +366,7 @@
         try
         {
             var resp = await Http.GetFromJsonAsync<ApiWrapper<List<NodeDto>>>(
-                $"{ApiBaseUrl}/children/{Uri.EscapeDataString(node.MemberId)}");
+                $"{ApiBaseUrl}/children/{Uri.EscapeDataString(node.MemberId)}{DayQuery}");
 
             if (resp?.Success == true && resp.Data is not null)
             {

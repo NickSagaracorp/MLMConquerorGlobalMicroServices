@@ -103,6 +103,7 @@ public class AppDbContext : IdentityDbContext<ApplicationUser, IdentityRole, str
     public DbSet<MemberCommissionCountDownHistory> CommissionCountDownHistories => Set<MemberCommissionCountDownHistory>();
     public DbSet<DailyResidualEarning> DailyResidualEarnings => Set<DailyResidualEarning>();
     public DbSet<CommissionPeriodRun> CommissionPeriodRuns => Set<CommissionPeriodRun>();
+    public DbSet<DailyPointsSnapshot> DailyPointsSnapshots => Set<DailyPointsSnapshot>();
 
     public DbSet<Product> Products => Set<Product>();
     public DbSet<ProductCommission> ProductCommissions => Set<ProductCommission>();

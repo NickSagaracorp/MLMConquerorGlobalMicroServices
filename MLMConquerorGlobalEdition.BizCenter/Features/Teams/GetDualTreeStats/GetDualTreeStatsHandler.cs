@@ -1,5 +1,6 @@
 using MediatR;
 using MLMConquerorGlobalEdition.BizCenter.DTOs.Teams;
+using MLMConquerorGlobalEdition.Repository.Services.Commissions;
 using MLMConquerorGlobalEdition.Repository.Services.Teams;
 using MLMConquerorGlobalEdition.SharedKernel;
 using ICacheService = MLMConquerorGlobalEdition.SharedKernel.Interfaces.ICacheService;
@@ -16,18 +17,31 @@ namespace MLMConquerorGlobalEdition.BizCenter.Features.Teams.GetDualTreeStats;
 /// </summary>
 public class GetDualTreeStatsHandler : IRequestHandler<GetDualTreeStatsQuery, Result<DualTreeStatsDto>>
 {
-    private readonly IDualTeamService _dualTeam;
-    private readonly ICacheService    _cache;
+    private readonly IDualTeamService           _dualTeam;
+    private readonly ICacheService              _cache;
+    private readonly IDailyPointsHistoryService _foto;
 
-    public GetDualTreeStatsHandler(IDualTeamService dualTeam, ICacheService cache)
+    public GetDualTreeStatsHandler(IDualTeamService dualTeam, ICacheService cache, IDailyPointsHistoryService foto)
     {
         _dualTeam = dualTeam;
         _cache    = cache;
+        _foto     = foto;
     }
 
     public async Task<Result<DualTreeStatsDto>> Handle(GetDualTreeStatsQuery request, CancellationToken ct)
     {
         var memberId = request.NodeMemberId;
+
+        // Un dia pasado sale de la foto diaria (una lectura por la clave): no se guarda en cache.
+        if (request.Day is DateTime dia)
+        {
+            var piernas = await _foto.GetLegsAsync(memberId, dia, ct);
+            return Result<DualTreeStatsDto>.Success(new DualTreeStatsDto
+            {
+                LeftLegPoints  = piernas?.Left  ?? 0,
+                RightLegPoints = piernas?.Right ?? 0
+            });
+        }
         var cacheKey = CacheKeys.DualTreeStats(memberId);
 
         var cached = await _cache.GetAsync<DualTreeStatsDto>(cacheKey, ct);

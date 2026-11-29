@@ -104,9 +104,23 @@ public class AdminMemberEnrollmentController : ControllerBase
 
     [HttpGet("visualizer/children/{parentMemberId}")]
     public async Task<IActionResult> GetVisualizerChildren(
-        string memberId, string parentMemberId, CancellationToken ct = default)
+        string memberId, string parentMemberId,
+        [FromServices] MLMConquerorGlobalEdition.Repository.Services.Commissions.IDailyPointsHistoryService foto,
+        [FromQuery] DateTime? day = null,
+        CancellationToken ct = default)
     {
         var result = await _service.GetVisualizerChildrenAsync(parentMemberId, ct);
+        // Un dia pasado: puntos y estado de cada hijo de la foto diaria de ese dia.
+        if (day is DateTime dia) await foto.ApplyToVisualizerAsync(result, dia, ct);
         return Ok(ApiResponse<IEnumerable<EnrollmentVisualizerChildView>>.Ok(result));
     }
+
+    /// <summary>GET .../team/enrollment/visualizer/points-days — los dias con foto diaria de puntos del miembro (selector de dia
+    /// de los arboles), del mas nuevo al mas viejo. El mismo servicio que el BizCenter.</summary>
+    [HttpGet("visualizer/points-days")]
+    public async Task<IActionResult> GetPointsDays(
+        string memberId,
+        [FromServices] MLMConquerorGlobalEdition.Repository.Services.Commissions.IDailyPointsHistoryService foto,
+        CancellationToken ct = default)
+        => Ok(ApiResponse<List<DateTime>>.Ok(await foto.GetDaysAsync(memberId, ct)));
 }

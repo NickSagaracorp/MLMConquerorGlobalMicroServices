@@ -137,6 +137,12 @@
 <div class="card bg-white border-0 rounded-3 mb-4">
     <div class="card-body p-4">
 
+        @* ── Dia: ahora o uno de los 45 de la foto diaria de puntos ─────────── *@
+        <div class="mb-3">
+            <PointsDaySelector DaysUrl="@($"{ApiBaseUrl}/points-days")" Value="_day" ValueChanged="OnDayChanged"
+                               Busy="@(_treeLoading || _statsLoading)" />
+        </div>
+
         @* ── Leg stats ─────────────────────────────────────────────────────── *@
         <div class="row g-3 mb-4">
             <div class="col-12 col-sm-6">
@@ -487,6 +493,9 @@
     // ── State ────────────────────────────────────────────────────────────────
     private bool   _treeLoading  = true;
     private bool   _statsLoading = true;
+    private DateTime? _day;   // null = ahora; un dia = los puntos de la foto diaria de ese dia
+
+    private string DayQuery => _day is DateTime d ? $"?day={d:yyyy-MM-dd}" : string.Empty;
     private string? _treeError;
     private string _currentRootId = string.Empty;
 
@@ -532,6 +541,7 @@
         {
             _currentRootId = MemberProfileId;
             _navStack.Clear();
+            _day = null;
             await Task.WhenAll(LoadNodeAsync(_currentRootId), LoadStatsAsync(_currentRootId));
         }
     }
@@ -563,7 +573,7 @@
         try
         {
             var resp = await Http.GetFromJsonAsync<ApiWrapper<DualTreeNodeDto>>(
-                $"{ApiBaseUrl}/dual-tree/node/{Uri.EscapeDataString(memberId)}");
+                $"{ApiBaseUrl}/dual-tree/node/{Uri.EscapeDataString(memberId)}{DayQuery}");
             _rootNode = resp?.Success == true ? resp.Data : null;
             if (_rootNode is null) _treeError = L["Team.LoadingError"];
         }
@@ -584,7 +594,7 @@
         try
         {
             var resp = await Http.GetFromJsonAsync<ApiWrapper<DualTreeStatsDto>>(
-                $"{ApiBaseUrl}/dual-tree/stats/{Uri.EscapeDataString(memberId)}");
+                $"{ApiBaseUrl}/dual-tree/stats/{Uri.EscapeDataString(memberId)}{DayQuery}");
             if (resp?.Success == true && resp.Data is not null)
             {
                 _leftLegPoints  = resp.Data.LeftLegPoints;
@@ -598,6 +608,13 @@
         {
             _statsLoading = false;
         }
+    }
+
+    /// <summary>Otro dia: el nodo que se esta viendo y las piernas de la raiz, con los puntos de ese dia.</summary>
+    private async Task OnDayChanged(DateTime? day)
+    {
+        _day = day;
+        await Task.WhenAll(LoadNodeAsync(_currentRootId), LoadStatsAsync(MemberProfileId));
     }
 
     // ── Navigation ───────────────────────────────────────────────────────────

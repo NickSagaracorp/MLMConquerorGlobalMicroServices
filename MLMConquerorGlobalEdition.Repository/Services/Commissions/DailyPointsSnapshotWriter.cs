@@ -1,0 +1,179 @@
+using System.Data;
+using Microsoft.Data.SqlClient;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Storage;
+using MLMConquerorGlobalEdition.Domain.Entities.Commission;
+using MLMConquerorGlobalEdition.Repository.Context;
+
+namespace MLMConquerorGlobalEdition.Repository.Services.Commissions;
+
+/// <summary>
+/// Escribe la foto diaria de puntos (<see cref="DailyPointsSnapshot"/>) de un dia completo y saca la que paso de
+/// <see cref="DiasQueSeGuardan"/> dias. Repetir un dia lo reemplaza entero.
+/// </summary>
+/// <remarks>
+/// En SQL Server la tabla esta particionada por dia (funcion <see cref="Funcion"/>, migracion FotoDiariaDePuntos):
+/// <list type="bullet">
+/// <item>antes de escribir se asegura una particion vacia por cada dia de aqui a <see cref="DiasAdelantados"/>, asi
+/// que partir la ultima nunca mueve filas;</item>
+/// <item>reescribir el dia es vaciar su particion (TRUNCATE) y cargarla con SqlBulkCopy, en una transaccion;</item>
+/// <item>los dias viejos se vacian y se funden con la particion anterior: es cambiar metadatos, no borrar filas.</item>
+/// </list>
+/// </remarks>
+public sealed class DailyPointsSnapshotWriter
+{
+    public const int DiasQueSeGuardan = 45;
+    public const int DiasAdelantados  = 7;
+
+    public const string Tabla   = "DailyPointsSnapshots";
+    public const string Funcion = "pf_DailyPointsSnapshots";
+    public const string Esquema = "ps_DailyPointsSnapshots";
+
+    private const int FilasPorLote = 50_000;
+
+    private readonly AppDbContext _db;
+
+    public DailyPointsSnapshotWriter(AppDbContext db) => _db = db;
+
+    /// <summary>El dia mas viejo que se conserva cuando la ultima foto es <paramref name="dia"/>.</summary>
+    public static DateTime PrimerDiaConservado(DateTime dia) => dia.Date.AddDays(-(DiasQueSeGuardan - 1));
+
+    public async Task WriteAsync(DateTime dia, IReadOnlyList<DailyPointsSnapshot> filas, CancellationToken ct = default)
+    {
+        dia = dia.Date;
+        foreach (var f in filas) f.SnapshotDate = dia;
+
+        if (!_db.Database.IsSqlServer())
+        {
+            var limite = PrimerDiaConservado(dia);
+            _db.DailyPointsSnapshots.RemoveRange(
+                await _db.DailyPointsSnapshots.Where(s => s.SnapshotDate == dia || s.SnapshotDate < limite).ToListAsync(ct));
+            _db.DailyPointsSnapshots.AddRange(filas);
+            await _db.SaveChangesAsync(ct);
+            _db.ChangeTracker.Clear();
+            return;
+        }
+
+        await _db.Database.OpenConnectionAsync(ct);
+        try
+        {
+            await PrepararParticionesAsync(dia, ct);
+
+            var estrategia = _db.Database.CreateExecutionStrategy();
+            await estrategia.ExecuteAsync(async () =>
+            {
+                // Dentro de una transaccion ajena (las pruebas contra SQL Server) se escribe en ella.
+                var propia = _db.Database.CurrentTransaction is null;
+                var tx = _db.Database.CurrentTransaction ?? await _db.Database.BeginTransactionAsync(ct);
+                try
+                {
+                    await VaciarDiaAsync(dia, ct);
+                    await CargarAsync(filas, (SqlTransaction)tx.GetDbTransaction(), ct);
+                    if (propia) await tx.CommitAsync(ct);
+                }
+                finally
+                {
+                    if (propia) await tx.DisposeAsync();
+                }
+            });
+
+            await SacarDiasViejosAsync(dia, ct);
+        }
+        finally
+        {
+            await _db.Database.CloseConnectionAsync();
+        }
+    }
+
+    /// <summary>Una frontera por cada dia de <paramref name="dia"/> a <paramref name="dia"/> + <see cref="DiasAdelantados"/>.</summary>
+    private Task PrepararParticionesAsync(DateTime dia, CancellationToken ct) =>
+        _db.Database.ExecuteSqlRawAsync($$"""
+            DECLARE @d date = {0}, @fin date = DATEADD(day, {{DiasAdelantados}}, {0});
+            WHILE @d <= @fin
+            BEGIN
+                IF NOT EXISTS (SELECT 1 FROM sys.partition_range_values v
+                               JOIN sys.partition_functions f ON f.function_id = v.function_id
+                               WHERE f.name = N'{{Funcion}}' AND CAST(v.value AS date) = @d)
+                BEGIN
+                    ALTER PARTITION SCHEME {{Esquema}} NEXT USED [PRIMARY];
+                    ALTER PARTITION FUNCTION {{Funcion}}() SPLIT RANGE (@d);
+                END
+                SET @d = DATEADD(day, 1, @d);
+            END
+            """, new object[] { dia }, ct);
+
+    private Task VaciarDiaAsync(DateTime dia, CancellationToken ct) =>
+        _db.Database.ExecuteSqlRawAsync($$"""
+            DECLARE @p int = $PARTITION.{{Funcion}}({0});
+            DECLARE @sql nvarchar(200) = N'TRUNCATE TABLE dbo.{{Tabla}} WITH (PARTITIONS (' + CAST(@p AS nvarchar(10)) + N'))';
+            EXEC (@sql);
+            """, new object[] { dia }, ct);
+
+    /// <summary>Vacia todo lo anterior a <see cref="PrimerDiaConservado"/> y funde esas fronteras.</summary>
+    private Task SacarDiasViejosAsync(DateTime dia, CancellationToken ct) =>
+        _db.Database.ExecuteSqlRawAsync($$"""
+            DECLARE @limite date = {0}, @b date, @p int, @sql nvarchar(200);
+            WHILE 1 = 1
+            BEGIN
+                SELECT TOP (1) @b = CAST(v.value AS date)
+                FROM sys.partition_range_values v
+                JOIN sys.partition_functions f ON f.function_id = v.function_id
+                WHERE f.name = N'{{Funcion}}' AND CAST(v.value AS date) < @limite
+                ORDER BY v.boundary_id;
+                IF @@ROWCOUNT = 0 BREAK;
+
+                SET @p = $PARTITION.{{Funcion}}(@b);
+                SET @sql = N'TRUNCATE TABLE dbo.{{Tabla}} WITH (PARTITIONS (1 TO ' + CAST(@p AS nvarchar(10)) + N'))';
+                EXEC (@sql);
+                ALTER PARTITION FUNCTION {{Funcion}}() MERGE RANGE (@b);
+            END
+            """, new object[] { PrimerDiaConservado(dia) }, ct);
+
+    private async Task CargarAsync(IReadOnlyList<DailyPointsSnapshot> filas, SqlTransaction tx, CancellationToken ct)
+    {
+        using var copia = new SqlBulkCopy((SqlConnection)_db.Database.GetDbConnection(), SqlBulkCopyOptions.CheckConstraints, tx)
+        {
+            DestinationTableName = Tabla,
+            BatchSize            = FilasPorLote,
+            BulkCopyTimeout      = 0
+        };
+
+        var tabla = Estructura();
+        foreach (DataColumn c in tabla.Columns) copia.ColumnMappings.Add(c.ColumnName, c.ColumnName);
+
+        for (var i = 0; i < filas.Count; i += FilasPorLote)
+        {
+            tabla.Clear();
+            foreach (var f in filas.Skip(i).Take(FilasPorLote))
+                tabla.Rows.Add(
+                    f.SnapshotDate, f.MemberId, (int)f.MemberType, (int)f.AccountStatus,
+                    f.MembershipLevelId is int nivel ? nivel : DBNull.Value,
+                    f.MeetsGate, f.PersonalCustomerPoints, f.PersonalPoints, f.LeftLegPoints, f.RightLegPoints,
+                    f.EnrollmentPoints,
+                    f.QualifiedRankId is int rango ? rango : DBNull.Value,
+                    f.EligibleDualTeamPoints, f.EligibleEnrollmentTeamPoints, f.ResidualAmount);
+            await copia.WriteToServerAsync(tabla, ct);
+        }
+    }
+
+    private static DataTable Estructura()
+    {
+        var t = new DataTable();
+        t.Columns.Add(nameof(DailyPointsSnapshot.SnapshotDate), typeof(DateTime));
+        t.Columns.Add(nameof(DailyPointsSnapshot.MemberId), typeof(string));
+        t.Columns.Add(nameof(DailyPointsSnapshot.MemberType), typeof(int));
+        t.Columns.Add(nameof(DailyPointsSnapshot.AccountStatus), typeof(int));
+        t.Columns.Add(nameof(DailyPointsSnapshot.MembershipLevelId), typeof(int));
+        t.Columns.Add(nameof(DailyPointsSnapshot.MeetsGate), typeof(bool));
+        t.Columns.Add(nameof(DailyPointsSnapshot.PersonalCustomerPoints), typeof(int));
+        t.Columns.Add(nameof(DailyPointsSnapshot.PersonalPoints), typeof(int));
+        t.Columns.Add(nameof(DailyPointsSnapshot.LeftLegPoints), typeof(int));
+        t.Columns.Add(nameof(DailyPointsSnapshot.RightLegPoints), typeof(int));
+        t.Columns.Add(nameof(DailyPointsSnapshot.EnrollmentPoints), typeof(int));
+        t.Columns.Add(nameof(DailyPointsSnapshot.QualifiedRankId), typeof(int));
+        t.Columns.Add(nameof(DailyPointsSnapshot.EligibleDualTeamPoints), typeof(int));
+        t.Columns.Add(nameof(DailyPointsSnapshot.EligibleEnrollmentTeamPoints), typeof(int));
+        t.Columns.Add(nameof(DailyPointsSnapshot.ResidualAmount), typeof(decimal));
+        return t;
+    }
+}

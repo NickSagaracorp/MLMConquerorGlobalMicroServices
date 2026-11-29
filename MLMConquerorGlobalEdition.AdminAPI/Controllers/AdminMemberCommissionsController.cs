@@ -115,6 +115,15 @@ public class AdminMemberCommissionsController : ControllerBase
         => Ok(ApiResponse<DailyResidualHistoryView>.Ok(
             await residuals.GetHistoryAsync(memberId, year, month, page, pageSize, ct)));
 
+    /// <summary>GET /api/v1/admin/members/{memberId}/commissions/dual-residual/points-history — los puntos del
+    /// miembro en cada dia de la foto diaria (45 dias) y los de ahora; lo mismo que ve el miembro.</summary>
+    [HttpGet("dual-residual/points-history")]
+    public async Task<IActionResult> GetDailyPointsHistory(
+        string memberId,
+        [FromServices] IDailyPointsHistoryService foto,
+        CancellationToken ct = default)
+        => Ok(ApiResponse<DailyPointsHistoryView>.Ok(await foto.GetHistoryAsync(memberId, ct)));
+
     // ─── Fast Start Bonus ─────────────────────────────────────────────────
 
     [HttpGet("fast-start-bonus/summary")]

@@ -122,6 +122,9 @@ builder.Services.AddScoped<MLMConquerorGlobalEdition.Repository.Services.Commiss
 
 builder.Services.AddScoped<MLMConquerorGlobalEdition.Repository.Services.Commissions.IDailyResidualReportService,
                             MLMConquerorGlobalEdition.Repository.Services.Commissions.DailyResidualReportService>();
+// Foto diaria de puntos (45 dias): historial del Daily Residual y selector de dia de los arboles.
+builder.Services.AddScoped<MLMConquerorGlobalEdition.Repository.Services.Commissions.IDailyPointsHistoryService,
+                            MLMConquerorGlobalEdition.Repository.Services.Commissions.DailyPointsHistoryService>();
 builder.Services.AddScoped<MLMConquerorGlobalEdition.Repository.Services.Teams.IEnrollmentActivityService,
                             MLMConquerorGlobalEdition.Repository.Services.Teams.EnrollmentActivityService>();
 builder.Services.AddScoped<MLMConquerorGlobalEdition.Repository.Services.Teams.ITeamStatusChangesService,

@@ -9,6 +9,7 @@ using MLMConquerorGlobalEdition.Domain.Entities.Rank;
 using MLMConquerorGlobalEdition.Domain.Entities.Tree;
 using MLMConquerorGlobalEdition.Domain.Enums;
 using MLMConquerorGlobalEdition.Repository.Context;
+using MLMConquerorGlobalEdition.Repository.Services.Commissions;
 using MLMConquerorGlobalEdition.Repository.Services.Ranks;
 
 namespace MLMConquerorGlobalEdition.CommissionEngine.Tests.Features;
@@ -215,5 +216,63 @@ public class CalculateDailyResidualHandlerTests
         await using var db = await EscenarioAsync(ramaB: 12, ramaC: 6, tipoDeA: MemberType.ExternalMember);
 
         (await CalcularAsync(db)).Should().BeEmpty();
+    }
+
+    // ── Foto diaria de puntos ────────────────────────────────────────────────────────────────────────────────────
+
+    [Fact]
+    public async Task La_foto_del_dia_lleva_a_todos_los_miembros_con_los_numeros_del_pago()
+    {
+        await using var db = await EscenarioAsync(ramaB: 12, ramaC: 6, izquierda: 40, derecha: 25);
+        // C cancelo su cuenta: no cobra, pero sigue en la foto con sus puntos (la pierna de A no los pierde).
+        db.MemberProfiles.Single(m => m.MemberId == "C").Status = MemberAccountStatus.Terminated;
+        // D: en el arbol sin estadistica ni membresia.
+        db.MemberProfiles.Add(new MemberProfile
+        {
+            UserId = Guid.NewGuid(), MemberId = "D", FirstName = "D", LastName = "T", Country = "US", SponsorMemberId = "A",
+            MemberType = MemberType.Ambassador, Status = MemberAccountStatus.Inactive, EnrollDate = Ahora, CreatedBy = "t",
+        });
+        await db.SaveChangesAsync();
+
+        await CalcularAsync(db);
+
+        var foto = db.DailyPointsSnapshots.ToDictionary(s => s.MemberId);
+        foto.Keys.Should().BeEquivalentTo(new[] { "A", "B", "C", "D" });
+        foto.Values.Should().OnlyContain(s => s.SnapshotDate == Ahora.Date);
+
+        var a = foto["A"];
+        a.QualifiedRankId.Should().Be(1);
+        a.ResidualAmount.Should().Be(db.DailyResidualEarnings.Single(e => e.BeneficiaryMemberId == "A").Amount);
+        a.EligibleEnrollmentTeamPoints.Should().Be(18);
+        a.LeftLegPoints.Should().Be(40);
+        a.RightLegPoints.Should().Be(25);
+        a.EnrollmentPoints.Should().Be(24);
+        a.MeetsGate.Should().BeTrue();
+        a.MembershipLevelId.Should().Be(3);
+
+        foto["C"].AccountStatus.Should().Be(MemberAccountStatus.Terminated);
+        foto["C"].EnrollmentPoints.Should().Be(6);
+        foto["C"].ResidualAmount.Should().Be(0);
+        foto["D"].MembershipLevelId.Should().BeNull();
+        foto["D"].EnrollmentPoints.Should().Be(0);
+        foto["D"].QualifiedRankId.Should().BeNull();
+    }
+
+    [Fact]
+    public async Task La_foto_de_un_dia_se_reemplaza_y_la_de_hace_mas_de_45_dias_sale()
+    {
+        await using var db = InMemoryDbHelper.Create();
+        var escritor = new DailyPointsSnapshotWriter(db);
+        DailyPointsSnapshot Fila(string id, int izquierda) => new() { MemberId = id, LeftLegPoints = izquierda };
+
+        await escritor.WriteAsync(Ahora.AddDays(-45), new[] { Fila("A", 1) });
+        await escritor.WriteAsync(Ahora.AddDays(-44), new[] { Fila("A", 2) });
+        await escritor.WriteAsync(Ahora, new[] { Fila("A", 3), Fila("B", 3) });
+        await escritor.WriteAsync(Ahora, new[] { Fila("A", 4) });
+
+        db.DailyPointsSnapshots.OrderBy(s => s.SnapshotDate).Select(s => new { s.MemberId, s.SnapshotDate, s.LeftLegPoints })
+            .ToList().Should().Equal(
+                new { MemberId = "A", SnapshotDate = Ahora.Date.AddDays(-44), LeftLegPoints = 2 },
+                new { MemberId = "A", SnapshotDate = Ahora.Date, LeftLegPoints = 4 });
     }
 }

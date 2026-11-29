@@ -1436,4 +1436,19 @@
   <data name="Car.PersonalPointsOf" xml:space="preserve"><value>პირადი ქულები: {0} / {1}</value></data>
   <data name="Boost.LifetimeRankOf" xml:space="preserve"><value>სამუდამო რანგი: {0}</value></data>
   <data name="Boost.CountsForYou" xml:space="preserve"><value>გეთვლება</value></data>
+  <data name="Points.Day" xml:space="preserve"><value>დღე</value></data>
+  <data name="Points.Now" xml:space="preserve"><value>ახლა</value></data>
+  <data name="Points.ShowingDay" xml:space="preserve"><value>ნაჩვენებია ქულები {0}-ის ჭრილით. ხის სტრუქტურა მიმდინარეა.</value></data>
+  <data name="Points.HistoryTitle" xml:space="preserve"><value>ქულები დღეების მიხედვით (ბოლო 45 დღე)</value></data>
+  <data name="Points.HistoryHint" xml:space="preserve"><value>თითოეული დღის ქულები ღამის ჭრილით, კვალიფიცირებული რანგი და შემოსავალი. პირველი სტრიქონი რეალურ დროშია.</value></data>
+  <data name="Points.LoadFailed" xml:space="preserve"><value>დღიური ქულების ჩატვირთვა ვერ მოხერხდა.</value></data>
+  <data name="Points.QualifiedRank" xml:space="preserve"><value>კვალიფიცირებული რანგი</value></data>
+  <data name="Points.Gate" xml:space="preserve"><value>პირობა</value></data>
+  <data name="Points.EnrollmentTeam" xml:space="preserve"><value>Enrollment Team</value></data>
+  <data name="Points.Earned" xml:space="preserve"><value>გამომუშავებული</value></data>
+  <data name="Points.NoDays" xml:space="preserve"><value>დღიური ქულები ჯერ არ არის.</value></data>
+  <data name="Points.Live" xml:space="preserve"><value>რეალურ დროში</value></data>
+  <data name="Points.NoActiveMembership" xml:space="preserve"><value>აქტიური წევრობა არ არის</value></data>
+  <data name="Points.GateMet" xml:space="preserve"><value>პირობა შესრულებულია</value></data>
+  <data name="Points.GateNotMet" xml:space="preserve"><value>პირობა არ არის შესრულებული</value></data>
 </root>

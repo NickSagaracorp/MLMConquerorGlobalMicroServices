@@ -1500,4 +1500,19 @@
   <data name="Car.PersonalPointsOf" xml:space="preserve"><value>개인 포인트: {0} / {1}</value></data>
   <data name="Boost.LifetimeRankOf" xml:space="preserve"><value>평생 등급: {0}</value></data>
   <data name="Boost.CountsForYou" xml:space="preserve"><value>내 실적으로 인정</value></data>
+  <data name="Points.Day" xml:space="preserve"><value>일자</value></data>
+  <data name="Points.Now" xml:space="preserve"><value>현재</value></data>
+  <data name="Points.ShowingDay" xml:space="preserve"><value>{0} 마감 기준 포인트입니다. 트리 구조는 현재 구조입니다.</value></data>
+  <data name="Points.HistoryTitle" xml:space="preserve"><value>일별 포인트 (최근 45일)</value></data>
+  <data name="Points.HistoryHint" xml:space="preserve"><value>매일 밤 마감 기준 포인트, 자격을 충족한 등급과 수익입니다. 첫 번째 행은 실시간입니다.</value></data>
+  <data name="Points.LoadFailed" xml:space="preserve"><value>일별 포인트를 불러오지 못했습니다.</value></data>
+  <data name="Points.QualifiedRank" xml:space="preserve"><value>자격 등급</value></data>
+  <data name="Points.Gate" xml:space="preserve"><value>기본 요건</value></data>
+  <data name="Points.EnrollmentTeam" xml:space="preserve"><value>Enrollment Team</value></data>
+  <data name="Points.Earned" xml:space="preserve"><value>수익</value></data>
+  <data name="Points.NoDays" xml:space="preserve"><value>아직 일별 포인트가 없습니다.</value></data>
+  <data name="Points.Live" xml:space="preserve"><value>실시간</value></data>
+  <data name="Points.NoActiveMembership" xml:space="preserve"><value>활성 멤버십 없음</value></data>
+  <data name="Points.GateMet" xml:space="preserve"><value>기본 요건 충족</value></data>
+  <data name="Points.GateNotMet" xml:space="preserve"><value>기본 요건 미충족</value></data>
 </root>

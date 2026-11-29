@@ -1,5 +1,6 @@
 using MediatR;
 using MLMConquerorGlobalEdition.BizCenter.DTOs.Teams;
+using MLMConquerorGlobalEdition.Repository.Services.Commissions;
 using MLMConquerorGlobalEdition.Repository.Services.Teams;
 using MLMConquerorGlobalEdition.SharedKernel;
 
@@ -11,14 +12,19 @@ namespace MLMConquerorGlobalEdition.BizCenter.Features.Teams.GetDualTreeNode;
 /// </summary>
 public class GetDualTreeNodeHandler : IRequestHandler<GetDualTreeNodeQuery, Result<DualTreeNodeDto>>
 {
-    private readonly IDualTreeNodeService _treeService;
+    private readonly IDualTreeNodeService        _treeService;
+    private readonly IDailyPointsHistoryService  _foto;
 
-    public GetDualTreeNodeHandler(IDualTreeNodeService treeService)
-        => _treeService = treeService;
+    public GetDualTreeNodeHandler(IDualTreeNodeService treeService, IDailyPointsHistoryService foto)
+    {
+        _treeService = treeService;
+        _foto        = foto;
+    }
 
     public async Task<Result<DualTreeNodeDto>> Handle(GetDualTreeNodeQuery request, CancellationToken ct)
     {
         var view = await _treeService.GetNodeAsync(request.NodeMemberId, ct);
+        if (request.Day is DateTime dia) await _foto.ApplyToDualTreeAsync(view, dia, ct);
         return Result<DualTreeNodeDto>.Success(MapToDto(view));
     }
 

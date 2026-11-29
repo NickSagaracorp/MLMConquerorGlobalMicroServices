@@ -6449,6 +6449,60 @@ namespace MLMConquerorGlobalEdition.Repository.Migrations
                         });
                 });
 
+            modelBuilder.Entity("MLMConquerorGlobalEdition.Domain.Entities.Commission.DailyPointsSnapshot", b =>
+                {
+                    b.Property<string>("MemberId")
+                        .HasMaxLength(20)
+                        .HasColumnType("nvarchar(20)");
+
+                    b.Property<DateTime>("SnapshotDate")
+                        .HasColumnType("date");
+
+                    b.Property<int>("AccountStatus")
+                        .HasColumnType("int");
+
+                    b.Property<int>("EligibleDualTeamPoints")
+                        .HasColumnType("int");
+
+                    b.Property<int>("EligibleEnrollmentTeamPoints")
+                        .HasColumnType("int");
+
+                    b.Property<int>("EnrollmentPoints")
+                        .HasColumnType("int");
+
+                    b.Property<int>("LeftLegPoints")
+                        .HasColumnType("int");
+
+                    b.Property<bool>("MeetsGate")
+                        .HasColumnType("bit");
+
+                    b.Property<int>("MemberType")
+                        .HasColumnType("int");
+
+                    b.Property<int?>("MembershipLevelId")
+                        .HasColumnType("int");
+
+                    b.Property<int>("PersonalCustomerPoints")
+                        .HasColumnType("int");
+
+                    b.Property<int>("PersonalPoints")
+                        .HasColumnType("int");
+
+                    b.Property<int?>("QualifiedRankId")
+                        .HasColumnType("int");
+
+                    b.Property<decimal>("ResidualAmount")
+                        .HasPrecision(19, 4)
+                        .HasColumnType("decimal(19,4)");
+
+                    b.Property<int>("RightLegPoints")
+                        .HasColumnType("int");
+
+                    b.HasKey("MemberId", "SnapshotDate");
+
+                    b.ToTable("DailyPointsSnapshots", (string)null);
+                });
+
             modelBuilder.Entity("MLMConquerorGlobalEdition.Domain.Entities.Commission.DailyResidualEarning", b =>
                 {
                     b.Property<long>("Id")

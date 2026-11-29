@@ -101,6 +101,9 @@ builder.Services.AddScoped<MLMConquerorGlobalEdition.Repository.Services.Commiss
                             MLMConquerorGlobalEdition.Repository.Services.Commissions.CommissionsService>();
 builder.Services.AddScoped<MLMConquerorGlobalEdition.Repository.Services.Commissions.IDailyResidualReportService,
                             MLMConquerorGlobalEdition.Repository.Services.Commissions.DailyResidualReportService>();
+// Foto diaria de puntos (45 dias): historial del Daily Residual y selector de dia de los arboles.
+builder.Services.AddScoped<MLMConquerorGlobalEdition.Repository.Services.Commissions.IDailyPointsHistoryService,
+                            MLMConquerorGlobalEdition.Repository.Services.Commissions.DailyPointsHistoryService>();
 builder.Services.AddScoped<MLMConquerorGlobalEdition.Repository.Services.Wallets.IMemberWalletService,
                             MLMConquerorGlobalEdition.Repository.Services.Wallets.MemberWalletService>();
 // Perfil de miembro del Admin: los mismos servicios que sirven al BizCenter (reportes del equipo,
