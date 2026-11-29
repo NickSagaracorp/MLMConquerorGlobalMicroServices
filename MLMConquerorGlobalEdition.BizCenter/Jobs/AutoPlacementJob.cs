@@ -6,6 +6,7 @@ using MLMConquerorGlobalEdition.Domain.Entities.Tree;
 using MLMConquerorGlobalEdition.Domain.Enums;
 using MLMConquerorGlobalEdition.Repository.Context;
 using MLMConquerorGlobalEdition.Repository.Services.Teams;
+using MLMConquerorGlobalEdition.SharedKernel;
 using MLMConquerorGlobalEdition.SharedKernel.Interfaces;
 
 namespace MLMConquerorGlobalEdition.BizCenter.Jobs;
@@ -26,7 +27,8 @@ namespace MLMConquerorGlobalEdition.BizCenter.Jobs;
 [Queue("bizcenter")]
 public class AutoPlacementJob
 {
-    private const int PlacementWindowDays = 30;
+    // El plazo de colocacion manual vive en ReglasDelAlta (lo comparte PlaceMemberHandler de SignupAPI).
+    private const int PlacementWindowDays = ReglasDelAlta.PlazoDeColocacionDias;
 
     private readonly IServiceScopeFactory _scopeFactory;
     private readonly ILogger<AutoPlacementJob> _logger;

@@ -46,7 +46,7 @@ public class MetodosAdmitidosEnElAltaTests
             new SignupActivationService(db, patrocinio.Object, Mock.Of<IFastStartBonusService>(),
                 Mock.Of<IRecurringBillingEnrollmentService>()),
             Mock.Of<ICryptoDepositAddressReader>(), new PuertaDeFondosDePrueba(db),
-            configuration: TarjetaDelAlta.Encendida());
+            configuration: TarjetaDelAlta.Encendida(), cardGateway: new PasarelaDePrueba(aprueba: true));
 
         var r = await handler.Handle(new CompleteSignupCommand(EscenarioEntrax.OrderId, new CompleteSignupRequest
         {

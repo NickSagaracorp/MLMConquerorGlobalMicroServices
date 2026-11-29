@@ -3,6 +3,7 @@ using Microsoft.EntityFrameworkCore;
 using MLMConquerorGlobalEdition.Repository.Context;
 using MLMConquerorGlobalEdition.SharedKernel;
 using MLMConquerorGlobalEdition.SignupAPI.DTOs;
+using MLMConquerorGlobalEdition.SignupAPI.Services;
 
 namespace MLMConquerorGlobalEdition.SignupAPI.Features.Signups.Queries.ValidateSponsor;
 
@@ -14,14 +15,13 @@ public class ValidateSponsorHandler : IRequestHandler<ValidateSponsorQuery, Resu
 
     public async Task<Result<SponsorInfoResponse>> Handle(ValidateSponsorQuery query, CancellationToken ct)
     {
-        var sponsor = await _db.MemberProfiles
-            .AsNoTracking()
-            .FirstOrDefaultAsync(x => x.MemberId == query.SponsorMemberId ||
-                                      x.ReplicateSiteSlug == query.SponsorMemberId, ct);
+        // La misma regla que la fase 1 (SignupSponsor): solo un patrocinador ACTIVO. Antes no se miraba el
+        // estado y la pantalla mostraba patrocinadores que la fase 1 rechazaba después.
+        var sponsor = await SignupSponsor.Eligible(_db, query.SponsorMemberId).FirstOrDefaultAsync(ct);
 
         if (sponsor is null)
             return Result<SponsorInfoResponse>.Failure(
-                "SPONSOR_NOT_FOUND", $"Sponsor '{query.SponsorMemberId}' not found.");
+                SignupSponsor.SponsorNotFoundCode, $"Sponsor '{query.SponsorMemberId}' not found or inactive.");
 
         var fullName = $"{sponsor.FirstName} {sponsor.LastName}".Trim();
         var displayName = sponsor.ShowBusinessName && !string.IsNullOrWhiteSpace(sponsor.BusinessName)

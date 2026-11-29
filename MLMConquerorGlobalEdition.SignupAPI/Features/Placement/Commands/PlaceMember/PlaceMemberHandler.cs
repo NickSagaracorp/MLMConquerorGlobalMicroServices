@@ -54,8 +54,8 @@ public class PlaceMemberHandler : IRequestHandler<PlaceMemberCommand, Result<boo
         if (member is null)
             return Result<bool>.Failure("MEMBER_NOT_FOUND", $"Member '{command.MemberId}' not found.");
 
-        // Validate 30-day placement window
-        if ((now - member.EnrollDate).TotalDays > 30)
+        // Plazo de colocacion manual (ReglasDelAlta, el mismo que usa AutoPlacementJob)
+        if ((now - member.EnrollDate).TotalDays > ReglasDelAlta.PlazoDeColocacionDias)
             throw new PlacementWindowExpiredException();
 
         var parent = await _db.MemberProfiles.AsNoTracking().FirstOrDefaultAsync(x => x.MemberId == command.PlaceUnderMemberId, ct);

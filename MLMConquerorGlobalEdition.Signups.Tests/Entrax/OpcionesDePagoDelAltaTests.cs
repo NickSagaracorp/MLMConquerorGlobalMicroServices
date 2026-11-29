@@ -1,3 +1,4 @@
+using MLMConquerorGlobalEdition.SignupAPI.Tests.Features.Signups;
 using System.Text.Json;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.Extensions.Configuration;
@@ -18,7 +19,9 @@ public class OpcionesDePagoDelAltaTests
 {
     private static EntraxSignupStatusService Servicio(IConfiguration? config)
         => new(InMemoryDbHelper.Create(), Mock.Of<IEntraxSignupSettlement>(), EscenarioEntrax.Opciones(),
-               EscenarioEntrax.Reloj().Object, NullLogger<EntraxSignupStatusService>.Instance, config);
+               EscenarioEntrax.Reloj().Object, NullLogger<EntraxSignupStatusService>.Instance, config,
+               // Con una pasarela que cobra: el stub no ofrece la tarjeta nunca (TarjetaSinCobroRealTests).
+               new PasarelaDePrueba(aprueba: true));
 
     [Fact]
     public void Sin_la_opcion_la_tarjeta_va_apagada()

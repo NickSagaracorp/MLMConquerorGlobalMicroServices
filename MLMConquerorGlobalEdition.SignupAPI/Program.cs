@@ -117,6 +117,10 @@ builder.Services.AddScoped<IFastStartBonusService, FastStartBonusService>();
 // Lo usan las dos vías que cobran — la inmediata (tarjeta, token, descuento) al completar, y la
 // de cripto al confirmar el cobro a mano — para que no existan dos versiones de lo mismo.
 builder.Services.AddScoped<ISignupActivationService, SignupActivationService>();
+// La pasarela de la tarjeta del alta. Hoy es el stub, que NO cobra: con Signup:CardEnabled encendido, el alta
+// con tarjeta se rechaza (CARD_GATEWAY_NOT_CHARGING) en vez de activar sin cobro. Al integrar el cobro real
+// con 3DS se registra aquí la pasarela de verdad.
+builder.Services.AddScoped<ISignupCardGateway, StubSignupCardGateway>();
 // La transición atómica del pedido de alta a Completed (un pedido se activa una sola vez).
 builder.Services.AddScoped<ISignupOrderClaim, SignupOrderClaim>();
 // Direcciones de depósito cripto configuradas en el admin: el alta las muestra.

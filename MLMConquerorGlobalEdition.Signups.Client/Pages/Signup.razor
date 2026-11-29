@@ -212,7 +212,17 @@
                                         <p class="plan-card__title mb-0">@p.Name</p>
                                         <span class="plan-selected-chip"><i class="ri-check-fill"></i> Selected</span>
                                     </div>
-                                    <p class="plan-card__subtitle">@NumeroCorto.Monto(p.Price) / month</p>
+                                    <p class="plan-card__subtitle">
+                                        @if (p.SetupFee > 0)
+                                        {
+                                            <span>@NumeroCorto.Monto(p.SetupFee) enrollment + @NumeroCorto.Monto(p.MonthlyFee) First month</span>
+                                        }
+                                        else
+                                        {
+                                            <span>@NumeroCorto.Monto(p.MonthlyFee) First month</span>
+                                        }
+                                        <br /><small>Then @NumeroCorto.Monto(p.MonthlyFee) / month</small>
+                                    </p>
                                 </div>
                                 @if (!string.IsNullOrEmpty(p.ImageUrl))
                                 {
@@ -224,7 +234,7 @@
                             {
                                 <div class="plan-card__desc"><HtmlSaneado Html="@p.Description" /></div>
                             }
-                            <span class="price-chip">@NumeroCorto.Monto(p.Price)</span>
+                            <span class="price-chip">@NumeroCorto.Monto(p.Price) today</span>
                         </div>
                     </label>
                 }
@@ -916,13 +926,25 @@
                 }
                 @if (selectedProduct is not null)
                 {
+                    @* Lo que se cobra hoy es alta + primera mensualidad (decisión de Nick): el mismo total que suma el pedido. *@
                     <div class="pricing-sidebar__line">
-                        <span class="label">@selectedProduct.Name</span>
+                        <span class="label fw-semibold">@selectedProduct.Name</span>
                         <span class="amount">@NumeroCorto.Monto(selectedProduct.Price)</span>
+                    </div>
+                    @if (selectedProduct.SetupFee > 0)
+                    {
+                        <div class="pricing-sidebar__line small text-muted">
+                            <span class="label ps-2">Enrollment fee</span>
+                            <span class="amount">@NumeroCorto.Monto(selectedProduct.SetupFee)</span>
+                        </div>
+                    }
+                    <div class="pricing-sidebar__line small text-muted">
+                        <span class="label ps-2">First month</span>
+                        <span class="amount">@NumeroCorto.Monto(selectedProduct.MonthlyFee)</span>
                     </div>
                     <div class="pricing-sidebar__line">
                         <span class="label">Monthly recurring</span>
-                        <span class="amount">@NumeroCorto.Monto(selectedProduct.Price)/mo</span>
+                        <span class="amount">@NumeroCorto.Monto(selectedProduct.MonthlyFee)/mo</span>
                     </div>
                 }
                 else
@@ -1934,7 +1956,9 @@
         decimal Price, decimal RenewalPrice, bool IsFree);
     private record ProductModel(string Id, string Name, string? Description,
         string? ImageUrl, string? ThemeClass, decimal Price,
-        string? Sku, bool CorporateFee, bool JoinPageMembership, int? MembershipLevelId);
+        string? Sku, bool CorporateFee, bool JoinPageMembership, int? MembershipLevelId,
+        // Price = SetupFee + MonthlyFee: lo que se cobra hoy, con su desglose.
+        decimal SetupFee = 0, decimal MonthlyFee = 0);
     private record SignupResponseModel(string SignupId, string MemberId, string Email,
         string MemberType, DateTime EnrollDate, string? AccessToken,
         string? RefreshToken, DateTime? TokenExpiry);

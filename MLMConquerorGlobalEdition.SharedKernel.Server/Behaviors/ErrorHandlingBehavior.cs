@@ -16,6 +16,8 @@ namespace MLMConquerorGlobalEdition.SharedKernel.Server.Behaviors;
 ///   3. Returns Result&lt;T&gt;.Failure("INTERNAL_ERROR", ...) so controllers never
 ///      receive a raw exception — keeping the Result pattern intact.
 ///
+/// Las excepciones de dominio (DomainException) no se tocan: las responde DomainExceptionMiddleware (422).
+///
 /// Register once per project:
 ///   cfg.AddBehavior(typeof(IPipelineBehavior&lt;,&gt;), typeof(ErrorHandlingBehavior&lt;,&gt;));
 /// </summary>
@@ -47,7 +49,10 @@ public class ErrorHandlingBehavior<TRequest, TResponse>
         {
             return await next();
         }
-        catch (Exception ex)
+        // Una excepción de dominio (sitio replicado ocupado, ventana vencida...) es un error de negocio con su
+        // código: sigue hasta DomainExceptionMiddleware, que responde 422 con ese código. Antes se convertía aquí
+        // en INTERNAL_ERROR y el middleware nunca la veía.
+        catch (Exception ex) when (!DomainExceptionMarker.Is(ex))
         {
             if (_env.IsDevelopment())
                 _logger.LogError(ex, "[ErrorHandlingBehavior] Unhandled exception in {Request}", typeof(TRequest).Name);

@@ -3,6 +3,9 @@ using MLMConquerorGlobalEdition.Billing.Services.Recurring;
 using MLMConquerorGlobalEdition.Domain.Entities.Member;
 using MLMConquerorGlobalEdition.Domain.Entities.Membership;
 using MLMConquerorGlobalEdition.Domain.Entities.Orders;
+using MLMConquerorGlobalEdition.Domain.Entities.Rank;
+using MLMConquerorGlobalEdition.Domain.Enums;
+using MLMConquerorGlobalEdition.Domain.Services;
 using MLMConquerorGlobalEdition.Repository.Context;
 using MLMConquerorGlobalEdition.Repository.Queries;
 using MLMConquerorGlobalEdition.SharedKernel;
@@ -88,6 +91,21 @@ public class SignupActivationService : ISignupActivationService
                     CreatedBy                      = actorEmail,
                     CreationDate                   = now
                 }, ct);
+
+                // La evaluación de rango de la línea de patrocinio (hasta GenealogyUpline.EnrollmentLevels), con el
+                // alta ya pagada. Antes se encolaba en la fase 1, también para altas que nunca se pagaban.
+                foreach (var uplineId in GenealogyUpline.Closest(sponsorNode.HierarchyPath, null))
+                {
+                    await _db.RankEvaluationQueue.AddAsync(new RankEvaluationQueue
+                    {
+                        TriggerMemberId  = member.MemberId,
+                        EvaluateMemberId = uplineId,
+                        TriggerEvent     = RankEvaluationTrigger.Enrollment,
+                        TriggerDate      = now,
+                        CreatedBy        = actorEmail,
+                        CreationDate     = now
+                    }, ct);
+                }
             }
         }
 

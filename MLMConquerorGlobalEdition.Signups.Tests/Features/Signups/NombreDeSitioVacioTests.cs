@@ -70,9 +70,12 @@ public class NombreDeSitioVacioTests
     }
 
     private static SignupAmbassadorHandler BuildAmbassadorHandler(
-        MLMConquerorGlobalEdition.Repository.Context.AppDbContext db) =>
-        new(db, BuildClock().Object, BuildUserManager().Object,
+        MLMConquerorGlobalEdition.Repository.Context.AppDbContext db)
+    {
+        RaizCorporativaDePrueba.Sembrar(db);
+        return new(db, BuildClock().Object, BuildUserManager().Object,
             BuildPush().Object, BuildEncryption().Object);
+    }
 
     private static MembershipLevel BuildLevel(int id = 1) => new()
     {

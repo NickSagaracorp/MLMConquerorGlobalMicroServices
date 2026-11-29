@@ -32,7 +32,7 @@ public class TarjetaApagadaEnElAltaTests
     private sealed record Montaje(
         CompleteSignupHandler Handler, Mock<IS3FileService> S3, Mock<ISponsorBonusService> Patrocinio);
 
-    private static Montaje Montar(AppDbContext db, IConfiguration? config)
+    private static Montaje Montar(AppDbContext db, IConfiguration? config, ISignupCardGateway? pasarela = null)
     {
         var s3 = new Mock<IS3FileService>();
         var patrocinio = new Mock<ISponsorBonusService>();
@@ -54,7 +54,7 @@ public class TarjetaApagadaEnElAltaTests
             new SignupActivationService(db, patrocinio.Object, Mock.Of<IFastStartBonusService>(),
                 Mock.Of<IRecurringBillingEnrollmentService>()),
             direcciones.Object, new PuertaDeFondosDePrueba(db),
-            configuration: config);
+            configuration: config, cardGateway: pasarela);
         return new Montaje(handler, s3, patrocinio);
     }
 
@@ -128,7 +128,8 @@ public class TarjetaApagadaEnElAltaTests
     {
         await using var db = InMemoryDbHelper.Create();
         await EscenarioEntrax.SembrarAltaAsync(db);
-        var m = Montar(db, TarjetaDelAlta.Encendida());
+        // Con una pasarela que cobra (TarjetaSinCobroRealTests cubre el stub, que se rechaza).
+        var m = Montar(db, TarjetaDelAlta.Encendida(), new PasarelaDePrueba(aprueba: true));
 
         var r = await m.Handler.Handle(new CompleteSignupCommand(EscenarioEntrax.OrderId, ConTarjeta()), default);
 

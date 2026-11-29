@@ -6,6 +6,15 @@ namespace MLMConquerorGlobalEdition.SharedKernel;
 /// </summary>
 public static class CacheKeys
 {
+    /// <summary>
+    /// Catálogo del alta (SignupAPI GetProducts), por país en ISO2 MAYÚSCULAS o "all". Lo invalida el admin al
+    /// cambiar los productos de un país. v2: el producto lleva el total (alta + primera mensualidad) y su desglose.
+    /// </summary>
+    public static string SignupProducts(string? countryIso2)
+        => string.IsNullOrWhiteSpace(countryIso2)
+            ? "signup:products:v2:all"
+            : $"signup:products:v2:{countryIso2.Trim().ToUpperInvariant()}";
+
     public static string MemberProfile(string memberId)      => $"member:{memberId}:profile";
     public static string MemberRank(string memberId)         => $"member:{memberId}:rank";
     public static string MemberStats(string memberId)        => $"member:{memberId}:stats";

@@ -6709,6 +6709,8 @@ namespace MLMConquerorGlobalEdition.Repository.Migrations
 
                     b.HasKey("Id");
 
+                    b.HasIndex("MemberId");
+
                     b.HasIndex("MemberId1");
 
                     b.ToTable("CommissionCountDowns");

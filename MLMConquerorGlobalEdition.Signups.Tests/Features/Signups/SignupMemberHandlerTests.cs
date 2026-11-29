@@ -59,12 +59,16 @@ public class SignupMemberHandlerTests
         MLMConquerorGlobalEdition.Repository.Context.AppDbContext db,
         Mock<UserManager<ApplicationUser>>? userMgr = null,
         Mock<IPushNotificationService>? push = null,
-        Mock<IEncryptionService>? encryption = null) =>
-        new(db,
+        Mock<IEncryptionService>? encryption = null)
+    {
+        // Sin patrocinador el alta cuelga del miembro corporativo (decision de Nick): se siembra en cada prueba.
+        RaizCorporativaDePrueba.Sembrar(db);
+        return new(db,
             BuildClock().Object,
             (userMgr ?? BuildUserManager()).Object,
             (push ?? BuildPush()).Object,
             (encryption ?? BuildEncryption()).Object);
+    }
 
     private static MemberSignupRequest BuildRequest(
         string email          = "new.member@example.com",
@@ -293,7 +297,7 @@ public class SignupMemberHandlerTests
         var node = await db.GenealogyTree
             .FirstOrDefaultAsync(g => g.MemberId == result.Value!.MemberId);
         node.Should().NotBeNull();
-        node!.ParentMemberId.Should().BeNull();
+        node!.ParentMemberId.Should().Be(RaizCorporativaDePrueba.MemberId, "sin patrocinador cuelga del corporativo");
         node.Level.Should().Be(1);
         node.HierarchyPath.Should().Contain(result.Value!.MemberId);
     }
@@ -333,7 +337,7 @@ public class SignupMemberHandlerTests
     }
 
     [Fact]
-    public async Task Handle_WhenValidWithSponsor_QueuesRankEvaluationForUpline()
+    public async Task Handle_WhenValidWithSponsor_DoesNotQueueRankEvaluationBeforePayment()
     {
         await using var db = InMemoryDbHelper.Create();
         await db.MembershipLevels.AddAsync(BuildLevel());
@@ -356,8 +360,7 @@ public class SignupMemberHandlerTests
             CancellationToken.None);
 
         var queue = await db.RankEvaluationQueue.ToListAsync();
-        queue.Should().NotBeEmpty();
-        queue.All(q => q.EvaluateMemberId == "AMB-000001").Should().BeTrue();
+        queue.Should().BeEmpty("la cola de rango la llena la activacion, con el alta pagada");
     }
 
     [Fact]
@@ -426,8 +429,9 @@ public class SignupMemberHandlerTests
         mgr.Setup(u => u.CreateAsync(It.IsAny<ApplicationUser>(), It.IsAny<string>()))
             .ReturnsAsync(IdentityResult.Failed(new IdentityError
             {
-                Code        = "DuplicateEmail",
-                Description = "Email already in use."
+                // Un correo repetido ahora es EMAIL_TAKEN (AltaAtomicaYCorporativaTests); aqui, otro fallo de Identity.
+                Code        = "PasswordTooShort",
+                Description = "Password too short."
             }));
 
         var handler = BuildHandler(db, userMgr: mgr);
@@ -490,7 +494,7 @@ public class SignupMemberHandlerTests
     }
 
     [Fact]
-    public async Task Handle_WhenValidWithNoSponsor_DoesNotSendPushNotification()
+    public async Task Handle_WhenValidWithNoSponsor_NotifiesCorporateMember()
     {
         await using var db = InMemoryDbHelper.Create();
         await db.MembershipLevels.AddAsync(BuildLevel());
@@ -504,8 +508,8 @@ public class SignupMemberHandlerTests
             CancellationToken.None);
 
         push.Verify(p => p.SendAsync(
-            It.IsAny<string>(), It.IsAny<string>(), It.IsAny<string>(),
-            It.IsAny<string>(), It.IsAny<CancellationToken>()), Times.Never);
+            RaizCorporativaDePrueba.MemberId, It.IsAny<string>(), It.IsAny<string>(),
+            It.IsAny<string>(), It.IsAny<CancellationToken>()), Times.Once);
     }
 
     // ─── Subscription-level config inherited from membership level ───────────────
@@ -614,7 +618,7 @@ public class SignupMemberHandlerTests
             new SignupMemberCommand(BuildRequest(sponsorSlug: "pedro-site")), CancellationToken.None);
 
         result.IsSuccess.Should().BeTrue();
-        (await db.GenealogyTree.SingleAsync(g => g.MemberId != "AMB-000001")).Node
+        (await db.GenealogyTree.SingleAsync(g => g.MemberId != "AMB-000001" && g.MemberId != RaizCorporativaDePrueba.MemberId)).Node
             .Should().Be(HierarchyId.Parse("/1/1/"));
     }
 }
