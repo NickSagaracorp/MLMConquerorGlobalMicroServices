@@ -84,22 +84,12 @@ public class SignupAmbassadorHandler : IRequestHandler<SignupAmbassadorCommand, 
                 throw new DuplicateReplicateSiteException(replicateSiteSlug);
         }
 
-        // Resolve sponsor by either replicate-site slug OR MemberId — referral links use both.
-        string? sponsorMemberId = null;
-        if (!string.IsNullOrEmpty(req.SponsorReplicateSite))
-        {
-            sponsorMemberId = await _db.MemberProfiles
-                .AsNoTracking()
-                .Where(x => (x.ReplicateSiteSlug == req.SponsorReplicateSite ||
-                             x.MemberId == req.SponsorReplicateSite)
-                         && x.Status == MemberAccountStatus.Active)
-                .Select(x => x.MemberId)
-                .FirstOrDefaultAsync(ct);
-
-            if (sponsorMemberId is null)
-                return Result<SignupResponse>.Failure(
-                    "SPONSOR_NOT_FOUND", $"Sponsor site '{req.SponsorReplicateSite}' not found or inactive.");
-        }
+        // Patrocinador: activo, por sitio replicado o MemberId; sin referencia, el miembro corporativo
+        // (decision de Nick). La misma regla que validate-sponsor (SignupSponsor).
+        var sponsorResult = await SignupSponsor.ResolveAsync(_db, req.SponsorReplicateSite, ct);
+        if (!sponsorResult.IsSuccess)
+            return Result<SignupResponse>.Failure(sponsorResult.ErrorCode!, sponsorResult.Error!);
+        string sponsorMemberId = sponsorResult.Value!;
 
         var membershipLevel = await _db.MembershipLevels
             .AsNoTracking()
@@ -232,6 +222,11 @@ public class SignupAmbassadorHandler : IRequestHandler<SignupAmbassadorCommand, 
         // invisible. El candado del patrocinador abarca el cálculo y el
         // SaveChanges: dos altas a la vez bajo el mismo patrocinador no calculan el mismo Node.
         await using var childrenTx = await GenealogyChildrenGate.EnterAsync(_db, sponsorNode?.MemberId, ct);
+        // Dos altas con el mismo correo (aunque sea bajo patrocinadores distintos) se serializan aqui y
+        // la segunda ve el usuario de la primera: EMAIL_TAKEN, sin dejar nada guardado.
+        await SignupAccount.LockEmailAsync(_db, req.Email, ct);
+        if (await _userManager.FindByEmailAsync(req.Email) is not null)
+            return Result<SignupResponse>.Failure(SignupAccount.EmailTakenCode, SignupAccount.EmailTakenMessage);
         var genealogyNodeId = await GenealogyNodes.NextChildAsync(_db, sponsorNode?.MemberId, ct);
 
         var genealogyNode = new GenealogyEntity
@@ -248,20 +243,20 @@ public class SignupAmbassadorHandler : IRequestHandler<SignupAmbassadorCommand, 
             LastUpdateDate = now
         };
 
-        // FSB countdown windows:
-        //   Normal W1: 7d  | Extended W1 (promo): 14d | W2: 7d (after W1) | W3: 7d (after W2)
+        // Ventanas del FSB: la regla vive en ReglasDelAlta (W1 0-7, W1 extendida 0-14, W2 7-14, W3 14-21).
+        var ventanas = ReglasDelAlta.VentanasIniciales(now);
         var fsbCountdown = new MemberCommissionCountDown
         {
             MemberId                     = member.UserId,
             Member                       = member,
-            FastStartBonus1Start         = now,
-            FastStartBonus1End           = now.AddDays(7),
-            FastStartBonus1ExtendedStart = now,
-            FastStartBonus1ExtendedEnd   = now.AddDays(14),
-            FastStartBonus2Start         = now.AddDays(7),
-            FastStartBonus2End           = now.AddDays(14),
-            FastStartBonus3Start         = now.AddDays(14),
-            FastStartBonus3End           = now.AddDays(21),
+            FastStartBonus1Start         = ventanas.W1Inicio,
+            FastStartBonus1End           = ventanas.W1Fin,
+            FastStartBonus1ExtendedStart = ventanas.W1ExtendidaInicio,
+            FastStartBonus1ExtendedEnd   = ventanas.W1ExtendidaFin,
+            FastStartBonus2Start         = ventanas.W2Inicio,
+            FastStartBonus2End           = ventanas.W2Fin,
+            FastStartBonus3Start         = ventanas.W3Inicio,
+            FastStartBonus3End           = ventanas.W3Fin,
             CreatedBy                    = req.Email,
             CreationDate                 = now,
             LastUpdateDate               = now
@@ -273,20 +268,9 @@ public class SignupAmbassadorHandler : IRequestHandler<SignupAmbassadorCommand, 
         await _db.GenealogyTree.AddAsync(genealogyNode, ct);
         await _db.CommissionCountDowns.AddAsync(fsbCountdown, ct);
 
-        // Sprint-15 Bug D — a sponsor-less ambassador (fresh tree root) used to
-        // get only a GenealogyEntity row; the binary tree had no corresponding
-        // DualTeamEntity. That left the new root unable to accumulate
-        // LeftLegPoints / RightLegPoints and made every downstream PlaceMember
-        // call against this root fail with "no root node". Mirror RootAmbassadorSeeder
-        // and seed the binary root here too. Members WITH a sponsor are placed
-        // separately by PlaceMember (auto or manual) so we deliberately do not
-        // create a binary node for them at signup time.
-        if (string.IsNullOrEmpty(sponsorMemberId))
-        {
-            // La raiz la construye DualTeamNodes (clave compacta con ordinal propio).
-            var dualTeamRoot = await DualTeamNodes.RootAsync(_db, memberId, now, req.Email, ct);
-            await _db.DualTeamTree.AddAsync(dualTeamRoot, ct);
-        }
+        // Ya no hay altas sin patrocinador (van al miembro corporativo): ninguna nace como raiz del binario;
+        // se colocan como las demas, a mano o con AutoPlacementJob.
+        var saved = new List<object> { member, order, subscription, genealogyNode, fsbCountdown };
 
         // Seed the preferred wallet from the country's default gateway. Status
         // is Pending so the ambassador must complete the gateway-specific
@@ -308,30 +292,22 @@ public class SignupAmbassadorHandler : IRequestHandler<SignupAmbassadorCommand, 
                 LastUpdateDate = now
             };
             await _db.Wallets.AddAsync(wallet, ct);
+            saved.Add(wallet);
         }
 
-        // Queue rank re-evaluation for the sponsor's genealogy upline (hasta 10 niveles)
-        if (sponsorNode is not null)
-        {
-            // La linea de patrocinio hasta GenealogyUpline.EnrollmentLevels, del mas cercano al mas lejano;
-            // mas alla evalua el barrido nocturno (RankEvaluationSweepJob).
-            var uplineIds = GenealogyUpline.Closest(sponsorNode.HierarchyPath, null);
-
-            foreach (var uplineId in uplineIds)
-            {
-                await _db.RankEvaluationQueue.AddAsync(new RankEvaluationQueue
-                {
-                    TriggerMemberId  = memberId,
-                    EvaluateMemberId = uplineId,
-                    TriggerEvent     = RankEvaluationTrigger.Enrollment,
-                    TriggerDate      = now,
-                    CreatedBy        = req.Email,
-                    CreationDate     = now
-                }, ct);
-            }
-        }
+        // La cola de rango NO se llena aqui (antes del pago): la llena la activacion (SignupActivationService).
 
             await _db.SaveChangesAsync(ct);
+
+            // El usuario de Identity en la MISMA transaccion: si falla, no queda nada del alta.
+            var identityError = await SignupAccount.CreateAsync(
+                _userManager, SignupAccount.NewInactiveUser(req.Email, memberId, now), req.Password, "Ambassador");
+            if (identityError is { } fallo)
+            {
+                await SignupRollback.DiscardAsync(_db, ownTransaction: childrenTx is not null, saved);
+                return Result<SignupResponse>.Failure(fallo.Code, fallo.Message);
+            }
+
             if (childrenTx is not null)
                 await childrenTx.CommitAsync(ct);
             break; // saved cleanly
@@ -352,7 +328,7 @@ public class SignupAmbassadorHandler : IRequestHandler<SignupAmbassadorCommand, 
             return Result<SignupResponse>.Failure(genealogyError.Code, genealogyError.Message);
         }
 
-        // Notify the sponsor's enrollment upline (hasta 10 niveles)
+        // El aviso a la linea sale solo con el alta ya confirmada, usuario incluido (hasta 10 niveles).
         if (sponsorNode is not null)
         {
             // La linea de patrocinio hasta GenealogyUpline.EnrollmentLevels, del mas cercano al mas lejano;
@@ -369,29 +345,6 @@ public class SignupAmbassadorHandler : IRequestHandler<SignupAmbassadorCommand, 
                     ct);
             }
         }
-
-        var appUser = new ApplicationUser
-        {
-            Id                 = Guid.NewGuid().ToString(),
-            UserName           = req.Email,
-            NormalizedUserName = req.Email.ToUpperInvariant(),
-            Email              = req.Email,
-            NormalizedEmail    = req.Email.ToUpperInvariant(),
-            EmailConfirmed     = false,
-            MemberProfileId    = memberId,
-            IsActive           = false,
-            CreationDate       = now,
-            CreatedBy          = req.Email
-        };
-
-        var createResult = await _userManager.CreateAsync(appUser, req.Password);
-        if (!createResult.Succeeded)
-        {
-            var errors = string.Join("; ", createResult.Errors.Select(e => e.Description));
-            return Result<SignupResponse>.Failure("IDENTITY_CREATE_FAILED", errors);
-        }
-
-        await _userManager.AddToRoleAsync(appUser, "Ambassador");
 
         return Result<SignupResponse>.Success(new SignupResponse
         {

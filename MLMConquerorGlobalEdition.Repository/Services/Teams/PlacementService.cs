@@ -3,6 +3,7 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Storage;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
+using MLMConquerorGlobalEdition.Domain.Entities.Member;
 using MLMConquerorGlobalEdition.Domain.Entities.Rank;
 using MLMConquerorGlobalEdition.Domain.Entities.Tree;
 using MLMConquerorGlobalEdition.Domain.Enums;
@@ -423,10 +424,17 @@ public class PlacementService : IPlacementService
         var unicos = pairs.DistinctBy(p => p.MemberId).ToList();
         var ids = unicos.Select(p => p.MemberId).ToList();
         var altas = new Dictionary<string, DateTime>();
+        var colocables = new HashSet<string>();
         foreach (var trozo in ids.Chunk(1000))
             foreach (var m in await _db.MemberProfiles.AsNoTracking().Where(m => trozo.Contains(m.MemberId))
-                         .Select(m => new { m.MemberId, m.EnrollDate }).ToListAsync(ct))
+                         .Select(m => new { m.MemberId, m.EnrollDate, m.MemberType, m.Status }).ToListAsync(ct))
+            {
                 altas[m.MemberId] = m.EnrollDate;
+                // Al binario en tanda solo van ambassadors activos (la regla de PendingPlacements): ni clientes ni
+                // altas sin pagar, aunque quien llama los pase.
+                if (m.MemberType == MemberType.Ambassador && m.Status == MemberAccountStatus.Active)
+                    colocables.Add(m.MemberId);
+            }
 
         var porMiembro = unicos.ToDictionary(p => p.MemberId);
         var ordenados = unicos
@@ -452,6 +460,7 @@ public class PlacementService : IPlacementService
                 }
                 pila.Pop();
                 hechos.Add(actual.MemberId);
+                if (!colocables.Contains(actual.MemberId)) { skipped++; continue; }
                 var r = await PlaceAsync(actual.MemberId, actual.SponsorMemberId, ct);
                 if (!r.IsSuccess) failed++;
                 else if (r.Value!.AlreadyPlaced) skipped++;

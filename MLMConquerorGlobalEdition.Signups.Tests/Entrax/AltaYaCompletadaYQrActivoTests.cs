@@ -1,3 +1,4 @@
+using MLMConquerorGlobalEdition.SignupAPI.Tests.Features.Signups;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.AspNetCore.Mvc;
@@ -38,7 +39,7 @@ public class AltaYaCompletadaYQrActivoTests
                entraxCheckout: checkout,
                // Encendida a propósito: estas pruebas miran qué pasa con el pedido, no el interruptor
                // de la tarjeta (TarjetaApagadaEnElAltaTests).
-               configuration: TarjetaDelAlta.Encendida());
+               configuration: TarjetaDelAlta.Encendida(), cardGateway: new PasarelaDePrueba(aprueba: true));
 
     /// <summary>Direcciones de cripto configuradas: sin ellas el alta con cripto se rechaza antes de mirar el pedido.</summary>
     private static ICryptoDepositAddressReader Direcciones()

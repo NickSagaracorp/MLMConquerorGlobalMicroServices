@@ -162,7 +162,6 @@ public class CountriesController : ControllerBase
 
     // ── Country → Product Mappings ─────────────────────────────────────────
 
-    private const string ProductsCacheKeyPrefix = "signup:products:";
 
     /// <summary>GET /api/v1/admin/countries/{id}/products — list active mappings.</summary>
     [HttpGet("{id:int}/products")]
@@ -234,7 +233,7 @@ public class CountriesController : ControllerBase
         await _db.CountryProducts.AddRangeAsync(newMappings, ct);
         await _db.SaveChangesAsync(ct);
 
-        await _cache.RemoveAsync($"{ProductsCacheKeyPrefix}{country.Iso2.ToLowerInvariant()}", ct);
+        await _cache.RemoveAsync(CacheKeys.SignupProducts(country.Iso2), ct);
 
         return Ok(ApiResponse<object>.Ok(new { countryId = id, productCount = newMappings.Count }));
     }
@@ -271,7 +270,7 @@ public class CountriesController : ControllerBase
         await _db.CountryProducts.AddAsync(mapping, ct);
         await _db.SaveChangesAsync(ct);
 
-        await _cache.RemoveAsync($"{ProductsCacheKeyPrefix}{country.Iso2.ToLowerInvariant()}", ct);
+        await _cache.RemoveAsync(CacheKeys.SignupProducts(country.Iso2), ct);
 
         return StatusCode(201, ApiResponse<object>.Ok(new { id = mapping.Id, countryId = id, productId }));
     }
@@ -294,7 +293,7 @@ public class CountriesController : ControllerBase
         _db.CountryProducts.Remove(mapping);
         await _db.SaveChangesAsync(ct);
 
-        await _cache.RemoveAsync($"{ProductsCacheKeyPrefix}{country.Iso2.ToLowerInvariant()}", ct);
+        await _cache.RemoveAsync(CacheKeys.SignupProducts(country.Iso2), ct);
 
         return Ok(ApiResponse<object>.Ok(new { countryId = id, productId, removed = true }));
     }

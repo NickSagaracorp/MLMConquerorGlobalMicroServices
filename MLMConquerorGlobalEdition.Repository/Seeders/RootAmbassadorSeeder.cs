@@ -15,7 +15,8 @@ namespace MLMConquerorGlobalEdition.Repository.Seeders;
 
 public static class RootAmbassadorSeeder
 {
-    private const string RootMemberCode = "ROOT001";
+    /// <summary>MemberId de la raiz corporativa. El alta sin patrocinador cuelga de ella si no se configura otra (SignupSponsor).</summary>
+    public const string RootMemberCode = "ROOT001";
 
     public static async Task SeedAsync(
         AppDbContext db,

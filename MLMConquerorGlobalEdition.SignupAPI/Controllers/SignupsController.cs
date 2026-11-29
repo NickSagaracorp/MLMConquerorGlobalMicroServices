@@ -94,7 +94,10 @@ public class SignupsController : ControllerBase
         return result.ErrorCode switch
         {
             SignupGenealogyErrors.SponsorBusy     => Conflict(body),
+            SignupGenealogyErrors.EmailBusy       => Conflict(body),
             SignupGenealogyErrors.SponsorNotReady => StatusCode(StatusCodes.Status503ServiceUnavailable, body),
+            // Alta sin patrocinador y sin miembro corporativo activo: configuración, no un error del aspirante.
+            SignupSponsor.CorporateSponsorNotConfiguredCode => StatusCode(StatusCodes.Status503ServiceUnavailable, body),
             _                                     => BadRequest(body)
         };
     }
@@ -146,6 +149,9 @@ public class SignupsController : ControllerBase
                     or EntraxSignupErrors.QrAlreadyActive or EntraxSignupErrors.PaymentConfirming
                     or CompleteSignupHandler.SignupAlreadySettledCode => Conflict(body),
                 EntraxSignupErrors.Unavailable => StatusCode(StatusCodes.Status502BadGateway, body),
+                // Tarjeta encendida sin pasarela que cobre: 503, no se hizo nada; rechazada por la pasarela: 402.
+                SignupCardPayments.GatewayNotChargingCode => StatusCode(StatusCodes.Status503ServiceUnavailable, body),
+                SignupCardPayments.CardDeclinedCode => StatusCode(StatusCodes.Status402PaymentRequired, body),
                 _ => BadRequest(body)
             };
         }

@@ -575,7 +575,7 @@ public class CompleteSignupHandlerTests
             Mock.Of<MLMConquerorGlobalEdition.Repository.Services.Crypto.ICryptoDepositAddressReader>(),
             new PuertaDeFondosDePrueba(db),
             // La tarjeta del alta va apagada por defecto (Signup:CardEnabled): esta prueba la enciende.
-            configuration: TarjetaDelAlta.Encendida());
+            configuration: TarjetaDelAlta.Encendida(), cardGateway: new PasarelaDePrueba(aprueba: true));
 
         var ccRequest = new CompleteSignupRequest
         {

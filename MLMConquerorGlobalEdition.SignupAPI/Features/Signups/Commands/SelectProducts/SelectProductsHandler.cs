@@ -98,6 +98,8 @@ public class SelectProductsHandler : IRequestHandler<SelectProductsCommand, Resu
             OrderId      = order.Id,
             ProductId    = p.Id,
             Quantity     = 1,
+            // Decisión de Nick: el alta cobra la cuota de alta y la primera mensualidad. La pantalla muestra
+            // este mismo total con su desglose (GetProductsHandler).
             UnitPrice    = p.SetupFee + p.MonthlyFee,
             CreatedBy    = member.Email,
             CreationDate = now
@@ -106,6 +108,29 @@ public class SelectProductsHandler : IRequestHandler<SelectProductsCommand, Resu
         await _db.OrderDetails.AddRangeAsync(newDetails, ct);
 
         order.TotalAmount    = products.Sum(p => p.SetupFee + p.MonthlyFee);
+
+        // El nivel de la suscripción sale de lo que se compra (el más alto de los productos, la regla de
+        // OrderMembershipLevelQueries), no del cuerpo de la fase 1: los bonos usan el nivel del pedido y la
+        // suscripción tiene que decir lo mismo. Sin productos de membresía se deja el de la fase 1.
+        var productLevel = products.Where(p => p.MembershipLevelId.HasValue)
+            .Select(p => p.MembershipLevelId!.Value).DefaultIfEmpty(0).Max();
+        if (productLevel > 0 && order.MembershipSubscriptionId is not null)
+        {
+            var subscription = await _db.MembershipSubscriptions
+                .FirstOrDefaultAsync(s => s.Id == order.MembershipSubscriptionId, ct);
+            if (subscription is not null && subscription.MembershipLevelId != productLevel)
+            {
+                var level = await _db.MembershipLevels.AsNoTracking().FirstOrDefaultAsync(l => l.Id == productLevel, ct);
+                if (level is null)
+                    return Result<bool>.Failure("MEMBERSHIP_LEVEL_NOT_FOUND",
+                        "The membership level of the selected products does not exist.");
+                subscription.MembershipLevelId = productLevel;
+                subscription.IsFree            = level.IsFree;
+                subscription.IsAutoRenew       = level.IsAutoRenew;
+                subscription.LastUpdateDate    = now;
+                subscription.LastUpdateBy      = member.Email;
+            }
+        }
         order.LastUpdateDate = now;
         order.LastUpdateBy   = member.Email;
 

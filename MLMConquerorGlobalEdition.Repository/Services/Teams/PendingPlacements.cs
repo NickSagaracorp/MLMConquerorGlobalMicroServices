@@ -1,4 +1,6 @@
 using Microsoft.EntityFrameworkCore;
+using MLMConquerorGlobalEdition.Domain.Entities.Member;
+using MLMConquerorGlobalEdition.Domain.Enums;
 using MLMConquerorGlobalEdition.Repository.Context;
 
 namespace MLMConquerorGlobalEdition.Repository.Services.Teams;
@@ -19,6 +21,8 @@ public sealed class PendingPlacement
 /// <item>una raiz provisional: tiene nodo, no tiene padre y su patrocinador SI esta en el binario. Se trata igual
 /// que un miembro sin nodo, con el mismo plazo y las mismas reglas: al colocarla sube con todo su equipo.</item>
 /// </list>
+/// Solo AMBASSADORS ACTIVOS: un cliente (ExternalMember) no va al binario y un alta sin pagar o no activa
+/// (Pending, Inactive, Suspended, Terminated) espera; antes AutoPlacementJob los colocaba igual a los 30 dias.
 /// Las raices del sistema (sin patrocinador) no estan nunca pendientes. Orden: por fecha de alta, para que un
 /// patrocinador pendiente se coloque antes que sus patrocinados.
 /// </summary>
@@ -28,7 +32,8 @@ public static class PendingPlacements
     public static IQueryable<PendingPlacement> Query(AppDbContext db, DateTime? enrolledUpTo = null)
     {
         var miembros = db.MemberProfiles.AsNoTracking()
-            .Where(m => !m.IsDeleted && m.SponsorMemberId != null);
+            .Where(m => !m.IsDeleted && m.SponsorMemberId != null
+                        && m.MemberType == MemberType.Ambassador && m.Status == MemberAccountStatus.Active);
         if (enrolledUpTo is not null)
             miembros = miembros.Where(m => m.EnrollDate <= enrolledUpTo.Value);
 

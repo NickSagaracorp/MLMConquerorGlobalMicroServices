@@ -23,9 +23,8 @@ public class GetProductsHandler : IRequestHandler<GetProductsQuery, Result<IEnum
     public async Task<Result<IEnumerable<ProductDto>>> Handle(GetProductsQuery query, CancellationToken ct)
     {
         var iso2 = query.CountryIso2?.Trim().ToUpperInvariant();
-        var cacheKey = string.IsNullOrEmpty(iso2)
-            ? "signup:products:all"
-            : $"signup:products:{iso2}";
+        // La misma clave que invalida el admin (CacheKeys.SignupProducts).
+        var cacheKey = CacheKeys.SignupProducts(iso2);
 
         List<ProductDto>? cached = null;
         try
@@ -73,7 +72,10 @@ public class GetProductsHandler : IRequestHandler<GetProductsQuery, Result<IEnum
                             Description        = p.Description,
                             ImageUrl           = p.ImageUrl,
                             ThemeClass         = p.ThemeClass,
-                            Price              = p.SetupFee > 0 ? p.SetupFee : p.MonthlyFee,
+                            // Lo que se cobra hoy: alta + primera mensualidad (lo que suma SelectProducts).
+                            Price              = p.SetupFee + p.MonthlyFee,
+                            SetupFee           = p.SetupFee,
+                            MonthlyFee         = p.MonthlyFee,
                             Sku                = p.OldSystemProductId > 0 ? p.OldSystemProductId.ToString() : null,
                             CorporateFee       = p.CorporateFee,
                             JoinPageMembership = p.JoinPageMembership,
@@ -100,7 +102,9 @@ public class GetProductsHandler : IRequestHandler<GetProductsQuery, Result<IEnum
                 Description        = p.Description,
                 ImageUrl           = p.ImageUrl,
                 ThemeClass         = p.ThemeClass,
-                Price              = p.SetupFee > 0 ? p.SetupFee : p.MonthlyFee,
+                Price              = p.SetupFee + p.MonthlyFee,
+                SetupFee           = p.SetupFee,
+                MonthlyFee         = p.MonthlyFee,
                 Sku                = p.OldSystemProductId > 0 ? p.OldSystemProductId.ToString() : null,
                 CorporateFee       = p.CorporateFee,
                 JoinPageMembership = p.JoinPageMembership,

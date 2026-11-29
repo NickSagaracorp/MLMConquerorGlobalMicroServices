@@ -167,7 +167,7 @@ public class CountryProductMappingTests
         result.Should().BeOfType<OkObjectResult>();
         db.CountryProducts.Where(cp => cp.CountryId == country.Id).Should().HaveCount(1);
         db.CountryProducts.First(cp => cp.CountryId == country.Id).ProductId.Should().Be(prodElite.Id);
-        cache.Verify(c => c.RemoveAsync(It.Is<string>(k => k.Contains("br")), It.IsAny<CancellationToken>()), Times.Once);
+        cache.Verify(c => c.RemoveAsync(MLMConquerorGlobalEdition.SharedKernel.CacheKeys.SignupProducts("BR"), It.IsAny<CancellationToken>()), Times.Once);
     }
 
     // ── AddProduct ────────────────────────────────────────────────────────
@@ -226,7 +226,7 @@ public class CountryProductMappingTests
 
         result.Should().BeOfType<ObjectResult>().Which.StatusCode.Should().Be(201);
         db.CountryProducts.Should().ContainSingle(cp => cp.CountryId == country.Id && cp.ProductId == product.Id);
-        cache.Verify(c => c.RemoveAsync(It.Is<string>(k => k.Contains("pe")), It.IsAny<CancellationToken>()), Times.Once);
+        cache.Verify(c => c.RemoveAsync(MLMConquerorGlobalEdition.SharedKernel.CacheKeys.SignupProducts("PE"), It.IsAny<CancellationToken>()), Times.Once);
     }
 
     // ── RemoveProduct ─────────────────────────────────────────────────────
@@ -269,6 +269,6 @@ public class CountryProductMappingTests
 
         result.Should().BeOfType<OkObjectResult>();
         db.CountryProducts.Should().BeEmpty();
-        cache.Verify(c => c.RemoveAsync(It.Is<string>(k => k.Contains("bo")), It.IsAny<CancellationToken>()), Times.Once);
+        cache.Verify(c => c.RemoveAsync(MLMConquerorGlobalEdition.SharedKernel.CacheKeys.SignupProducts("BO"), It.IsAny<CancellationToken>()), Times.Once);
     }
 }

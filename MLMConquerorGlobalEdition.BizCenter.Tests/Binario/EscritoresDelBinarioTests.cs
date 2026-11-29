@@ -35,8 +35,6 @@ public class EscritoresDelBinarioTests
             "anade la hoja o la raiz que construye DualTeamNodes, con el candado del hueco o del arbol",
         ["MLMConquerorGlobalEdition.SignupAPI/Features/Placement/Commands/PlaceMember/PlaceMemberHandler.cs"] =
             "anade la hoja o la raiz que construye DualTeamNodes, con el candado del hueco",
-        ["MLMConquerorGlobalEdition.SignupAPI/Features/Signups/Commands/SignupAmbassador/SignupAmbassadorHandler.cs"] =
-            "anade la raiz del alta que construye DualTeamNodes (no ocupa hueco)",
         ["MLMConquerorGlobalEdition.Repository/Seeders/RootAmbassadorSeeder.cs"] =
             "anade la raiz inicial que construye DualTeamNodes (no ocupa hueco)",
         ["Scripts/sql/plan-p/01-reparar-huecos-binario.sql"] = "reparacion local con cerrojos y candado dual-tree",

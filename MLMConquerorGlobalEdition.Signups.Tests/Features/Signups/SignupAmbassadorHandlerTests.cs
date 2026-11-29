@@ -61,12 +61,16 @@ public class SignupAmbassadorHandlerTests
         MLMConquerorGlobalEdition.Repository.Context.AppDbContext db,
         Mock<UserManager<ApplicationUser>>? userMgr = null,
         Mock<IPushNotificationService>? push = null,
-        Mock<IEncryptionService>? encryption = null) =>
-        new(db,
+        Mock<IEncryptionService>? encryption = null)
+    {
+        // Sin patrocinador el alta cuelga del miembro corporativo (decision de Nick): se siembra en cada prueba.
+        RaizCorporativaDePrueba.Sembrar(db);
+        return new(db,
             BuildClock().Object,
             (userMgr ?? BuildUserManager()).Object,
             (push ?? BuildPush()).Object,
             (encryption ?? BuildEncryption()).Object);
+    }
 
     private static AmbassadorSignupRequest BuildRequest(
         string email              = "new.ambassador@example.com",
@@ -380,7 +384,7 @@ public class SignupAmbassadorHandlerTests
         var node = await db.GenealogyTree
             .FirstOrDefaultAsync(g => g.MemberId == result.Value!.MemberId);
         node.Should().NotBeNull();
-        node!.ParentMemberId.Should().BeNull();
+        node!.ParentMemberId.Should().Be(RaizCorporativaDePrueba.MemberId, "sin patrocinador cuelga del corporativo");
         node.HierarchyPath.Should().Contain(result.Value!.MemberId);
         node.Level.Should().Be(1);
     }
@@ -420,7 +424,7 @@ public class SignupAmbassadorHandlerTests
     }
 
     [Fact]
-    public async Task Handle_WhenValidWithSponsor_QueuesRankEvaluationForUpline()
+    public async Task Handle_WhenValidWithSponsor_DoesNotQueueRankEvaluationBeforePayment()
     {
         await using var db = InMemoryDbHelper.Create();
         await db.MembershipLevels.AddAsync(BuildLevel());
@@ -444,8 +448,7 @@ public class SignupAmbassadorHandlerTests
             CancellationToken.None);
 
         var queue = await db.RankEvaluationQueue.ToListAsync();
-        queue.Should().NotBeEmpty();
-        queue.All(q => q.EvaluateMemberId == "AMB-000001").Should().BeTrue();
+        queue.Should().BeEmpty("la cola de rango la llena la activacion, con el alta pagada");
     }
 
     [Fact]
@@ -576,7 +579,7 @@ public class SignupAmbassadorHandlerTests
     }
 
     [Fact]
-    public async Task Handle_WhenValidWithNoSponsor_DoesNotSendPushNotification()
+    public async Task Handle_WhenValidWithNoSponsor_NotifiesCorporateMember()
     {
         await using var db = InMemoryDbHelper.Create();
         await db.MembershipLevels.AddAsync(BuildLevel());
@@ -590,8 +593,8 @@ public class SignupAmbassadorHandlerTests
             CancellationToken.None);
 
         push.Verify(p => p.SendAsync(
-            It.IsAny<string>(), It.IsAny<string>(), It.IsAny<string>(),
-            It.IsAny<string>(), It.IsAny<CancellationToken>()), Times.Never);
+            RaizCorporativaDePrueba.MemberId, It.IsAny<string>(), It.IsAny<string>(),
+            It.IsAny<string>(), It.IsAny<CancellationToken>()), Times.Once);
     }
 
     // ─── Subscription-level config inherited from membership level ───────────────
@@ -789,7 +792,7 @@ public class SignupAmbassadorHandlerTests
     /// and the binary tree was left empty for the root.
     /// </summary>
     [Fact]
-    public async Task Handle_WhenNoSponsor_CreatesDualTeamRootRow()
+    public async Task Handle_WhenNoSponsor_DoesNotCreateDualTeamRoot()
     {
         await using var db = InMemoryDbHelper.Create();
         await db.MembershipLevels.AddAsync(BuildLevel());
@@ -805,13 +808,9 @@ public class SignupAmbassadorHandlerTests
         var dualNode = await db.DualTeamTree
             .FirstOrDefaultAsync(d => d.MemberId == result.Value!.MemberId);
 
-        dualNode.Should().NotBeNull(
-            "a sponsor-less signup must seed the binary tree's root node — " +
-            "see RootAmbassadorSeeder for the canonical shape.");
-        dualNode!.ParentMemberId.Should().BeNull();
-        dualNode.Depth.Should().Be(0);
-        dualNode.LeftLegPoints.Should().Be(0);
-        dualNode.RightLegPoints.Should().Be(0);
+        // Decision de Nick: sin patrocinador el alta cuelga del miembro corporativo; ya no nace una raiz del
+        // binario, se coloca como cualquier alta.
+        dualNode.Should().BeNull();
     }
 
     /// <summary>
@@ -865,14 +864,14 @@ public class SignupAmbassadorHandlerTests
             new SignupAmbassadorCommand(BuildRequest(sponsorSlug: "maria-site", slug: "nodo-site")), CancellationToken.None);
 
         result.IsSuccess.Should().BeTrue();
-        (await db.GenealogyTree.SingleAsync(g => g.MemberId != "AMB-000001")).Node
+        (await db.GenealogyTree.SingleAsync(g => g.MemberId != "AMB-000001" && g.MemberId != RaizCorporativaDePrueba.MemberId)).Node
             .Should().Be(HierarchyId.Parse("/1/1/"));
     }
 
     // ─── Plan Q (DQ5): la linea de patrocinio hasta GenealogyUpline.EnrollmentLevels ─────────────────────
 
     [Fact]
-    public async Task Handle_ConPatrocinadorA15Niveles_EncolaYAvisaSoloALos10MasCercanos()
+    public async Task Handle_ConPatrocinadorA15Niveles_AvisaSoloALos10MasCercanosYNoEncolaAntesDelPago()
     {
         await using var db = InMemoryDbHelper.Create();
         await db.MembershipLevels.AddAsync(BuildLevel());
@@ -899,7 +898,7 @@ public class SignupAmbassadorHandlerTests
         var esperados = linea[^10..];   // AMB-000006 .. AMB-000015
         (await db.RankEvaluationQueue.Where(q => q.TriggerEvent == RankEvaluationTrigger.Enrollment)
                 .Select(q => q.EvaluateMemberId).ToListAsync())
-            .Should().BeEquivalentTo(esperados);
+            .Should().BeEmpty("la cola de rango la llena la activacion, con el alta pagada");
         foreach (var id in linea)
             push.Verify(p => p.SendAsync(id, NotificationEvents.DownlineEnrolled, It.IsAny<string>(), It.IsAny<string>(),
                 It.IsAny<CancellationToken>()), esperados.Contains(id) ? Times.Once() : Times.Never());

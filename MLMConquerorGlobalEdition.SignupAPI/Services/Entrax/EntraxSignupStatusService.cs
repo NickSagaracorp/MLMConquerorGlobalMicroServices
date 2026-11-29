@@ -35,8 +35,11 @@ public sealed class EntraxSignupStatusService : IEntraxSignupStatusService
         AppDbContext db, IEntraxSignupSettlement settlement, EntraxOptions options,
         IDateTimeProvider clock, ILogger<EntraxSignupStatusService> logger,
         // Sin configuración la tarjeta se anuncia apagada. El contenedor inyecta IConfiguration.
-        IConfiguration? configuration = null)
+        IConfiguration? configuration = null,
+        // Sin pasarela que cobre, la tarjeta no se ofrece aunque el interruptor esté encendido.
+        ISignupCardGateway? cardGateway = null)
     {
+        _cardGateway = cardGateway;
         _db         = db;
         _settlement = settlement;
         _options    = options;
@@ -44,6 +47,8 @@ public sealed class EntraxSignupStatusService : IEntraxSignupStatusService
         _logger     = logger;
         _configuration = configuration;
     }
+
+    private readonly ISignupCardGateway? _cardGateway;
 
     public async Task<EntraxSignupStatusDto?> GetAsync(string signupId, string? paymentRef, CancellationToken ct)
     {
@@ -117,7 +122,7 @@ public sealed class EntraxSignupStatusService : IEntraxSignupStatusService
         => new()
         {
             EntraxCountries = _options.Enabled ? _options.EffectiveCountries : [],
-            CardEnabled     = SignupCardPayments.IsEnabled(_configuration)
+            CardEnabled     = SignupCardPayments.IsUsable(_configuration, _cardGateway)
         };
 
     private Task<EntraxPayment?> ReadAsync(string signupId, string paymentRef, CancellationToken ct)

@@ -54,21 +54,12 @@ public class SignupMemberHandler : IRequestHandler<SignupMemberCommand, Result<S
         if (emailTaken is not null)
             return Result<SignupResponse>.Failure("EMAIL_TAKEN", "This email is already registered.");
 
-        string? sponsorMemberId = null;
-        if (!string.IsNullOrEmpty(req.SponsorReplicateSite))
-        {
-            sponsorMemberId = await _db.MemberProfiles
-                .AsNoTracking()
-                .Where(x => (x.ReplicateSiteSlug == req.SponsorReplicateSite ||
-                             x.MemberId == req.SponsorReplicateSite)
-                         && x.Status == MemberAccountStatus.Active)
-                .Select(x => x.MemberId)
-                .FirstOrDefaultAsync(ct);
-
-            if (sponsorMemberId is null)
-                return Result<SignupResponse>.Failure(
-                    "SPONSOR_NOT_FOUND", $"Sponsor site '{req.SponsorReplicateSite}' not found or inactive.");
-        }
+        // Patrocinador: activo, por sitio replicado o MemberId; sin referencia, el miembro corporativo
+        // (decision de Nick). La misma regla que validate-sponsor (SignupSponsor).
+        var sponsorResult = await SignupSponsor.ResolveAsync(_db, req.SponsorReplicateSite, ct);
+        if (!sponsorResult.IsSuccess)
+            return Result<SignupResponse>.Failure(sponsorResult.ErrorCode!, sponsorResult.Error!);
+        string sponsorMemberId = sponsorResult.Value!;
 
         var membershipLevel = await _db.MembershipLevels
             .AsNoTracking()
@@ -172,6 +163,11 @@ public class SignupMemberHandler : IRequestHandler<SignupMemberCommand, Result<S
         // invisible. El candado del patrocinador abarca el cálculo y el
         // SaveChanges: dos altas a la vez bajo el mismo patrocinador no calculan el mismo Node.
         await using var childrenTx = await GenealogyChildrenGate.EnterAsync(_db, sponsorNode?.MemberId, ct);
+        // Dos altas con el mismo correo (aunque sea bajo patrocinadores distintos) se serializan aqui y
+        // la segunda ve el usuario de la primera: EMAIL_TAKEN, sin dejar nada guardado.
+        await SignupAccount.LockEmailAsync(_db, req.Email, ct);
+        if (await _userManager.FindByEmailAsync(req.Email) is not null)
+            return Result<SignupResponse>.Failure(SignupAccount.EmailTakenCode, SignupAccount.EmailTakenMessage);
         var genealogyNodeId = await GenealogyNodes.NextChildAsync(_db, sponsorNode?.MemberId, ct);
 
         var genealogyNode = new GenealogyEntity
@@ -192,29 +188,21 @@ public class SignupMemberHandler : IRequestHandler<SignupMemberCommand, Result<S
         await _db.Orders.AddAsync(order, ct);
         await _db.MembershipSubscriptions.AddAsync(subscription, ct);
         await _db.GenealogyTree.AddAsync(genealogyNode, ct);
+        var saved = new List<object> { member, order, subscription, genealogyNode };
 
-        // Queue rank re-evaluation for the sponsor's genealogy upline (hasta 10 niveles)
-        if (sponsorNode is not null)
-        {
-            // La linea de patrocinio hasta GenealogyUpline.EnrollmentLevels, del mas cercano al mas lejano;
-            // mas alla evalua el barrido nocturno (RankEvaluationSweepJob).
-            var uplineIds = GenealogyUpline.Closest(sponsorNode.HierarchyPath, null);
-
-            foreach (var uplineId in uplineIds)
-            {
-                await _db.RankEvaluationQueue.AddAsync(new RankEvaluationQueue
-                {
-                    TriggerMemberId  = memberId,
-                    EvaluateMemberId = uplineId,
-                    TriggerEvent     = RankEvaluationTrigger.Enrollment,
-                    TriggerDate      = now,
-                    CreatedBy        = req.Email,
-                    CreationDate     = now
-                }, ct);
-            }
-        }
+        // La cola de rango NO se llena aqui (antes del pago): la llena la activacion (SignupActivationService).
 
             await _db.SaveChangesAsync(ct);
+
+            // El usuario de Identity en la MISMA transaccion: si falla, no queda nada del alta.
+            var identityError = await SignupAccount.CreateAsync(
+                _userManager, SignupAccount.NewInactiveUser(req.Email, memberId, now), req.Password, "Member");
+            if (identityError is { } fallo)
+            {
+                await SignupRollback.DiscardAsync(_db, ownTransaction: childrenTx is not null, saved);
+                return Result<SignupResponse>.Failure(fallo.Code, fallo.Message);
+            }
+
             if (childrenTx is not null)
                 await childrenTx.CommitAsync(ct);
             break; // saved cleanly
@@ -235,7 +223,7 @@ public class SignupMemberHandler : IRequestHandler<SignupMemberCommand, Result<S
             return Result<SignupResponse>.Failure(genealogyError.Code, genealogyError.Message);
         }
 
-        // Notify the sponsor's enrollment upline (hasta 10 niveles)
+        // El aviso a la linea sale solo con el alta ya confirmada, usuario incluido (hasta 10 niveles).
         if (sponsorNode is not null)
         {
             // La linea de patrocinio hasta GenealogyUpline.EnrollmentLevels, del mas cercano al mas lejano;
@@ -252,29 +240,6 @@ public class SignupMemberHandler : IRequestHandler<SignupMemberCommand, Result<S
                     ct);
             }
         }
-
-        var appUser = new ApplicationUser
-        {
-            Id                 = Guid.NewGuid().ToString(),
-            UserName           = req.Email,
-            NormalizedUserName = req.Email.ToUpperInvariant(),
-            Email              = req.Email,
-            NormalizedEmail    = req.Email.ToUpperInvariant(),
-            EmailConfirmed     = false,
-            MemberProfileId    = memberId,
-            IsActive           = false,
-            CreationDate       = now,
-            CreatedBy          = req.Email
-        };
-
-        var createResult = await _userManager.CreateAsync(appUser, req.Password);
-        if (!createResult.Succeeded)
-        {
-            var errors = string.Join("; ", createResult.Errors.Select(e => e.Description));
-            return Result<SignupResponse>.Failure("IDENTITY_CREATE_FAILED", errors);
-        }
-
-        await _userManager.AddToRoleAsync(appUser, "Member");
 
         return Result<SignupResponse>.Success(new SignupResponse
         {

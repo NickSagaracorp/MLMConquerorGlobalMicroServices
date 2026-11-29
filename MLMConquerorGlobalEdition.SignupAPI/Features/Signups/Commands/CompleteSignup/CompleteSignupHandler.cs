@@ -73,6 +73,8 @@ public class CompleteSignupHandler : IRequestHandler<CompleteSignupCommand, Resu
     private readonly IEntraxSignupCheckout?       _entraxCheckout;
     private readonly ISignupOrderClaim            _orderClaim;
     private readonly IConfiguration?              _configuration;
+    private readonly ISignupCardGateway?          _cardGateway;
+    private readonly IErrorTrackingService?       _errorTracking;
 
     /// <summary>La tarjeta del alta está apagada (Signup:CardEnabled): no se hizo nada. 400.</summary>
     public const string CardPaymentsDisabledCode = TokenPurchaseErrors.CardPaymentsDisabled;
@@ -129,6 +131,22 @@ public class CompleteSignupHandler : IRequestHandler<CompleteSignupCommand, Resu
         return Result<SignupResponse>.Failure("SIGNUP_NOT_FOUND", "Pending signup not found.");
     }
 
+    private async Task<Result<SignupResponse>> CardGatewayNotChargingAsync(string signupId)
+    {
+        if (_errorTracking is not null)
+            await _errorTracking.TrackAsync(
+                apiName: "SignupAPI",
+                endpoint: $"POST api/v1/signups/{signupId}/complete",
+                codeSection: nameof(CompleteSignupHandler),
+                errorCode: SignupCardPayments.GatewayNotChargingCode,
+                exception: new InvalidOperationException(
+                    "Signup:CardEnabled is on but the signup card gateway does not charge (stub). The card signup was rejected."),
+                httpStatusCode: StatusCodes.Status503ServiceUnavailable,
+                ct: CancellationToken.None);
+        return Result<SignupResponse>.Failure(SignupCardPayments.GatewayNotChargingCode,
+            "Card payments are not available right now. Please choose another payment method.");
+    }
+
     private const string TokenNotValidMessage = "This token is not valid for this signup.";
 
     public CompleteSignupHandler(
@@ -148,7 +166,12 @@ public class CompleteSignupHandler : IRequestHandler<CompleteSignupCommand, Resu
         // Opcional por lo mismo; el contenedor inyecta SignupOrderClaim.
         ISignupOrderClaim? orderClaim = null,
         // Sin configuración la tarjeta va apagada (falla cerrada). El contenedor inyecta IConfiguration.
-        IConfiguration? configuration = null)
+        IConfiguration? configuration = null,
+        // Sin pasarela, la tarjeta no cobra: el alta con tarjeta falla cerrada aunque el interruptor esté
+        // encendido. El contenedor inyecta la registrada (hoy StubSignupCardGateway, que no cobra).
+        ISignupCardGateway? cardGateway = null,
+        // Para dejar en ErrorLogs el intento de alta con tarjeta sin pasarela que cobre.
+        IErrorTrackingService? errorTracking = null)
     {
         _db              = db;
         _dateTime        = dateTime;
@@ -163,6 +186,8 @@ public class CompleteSignupHandler : IRequestHandler<CompleteSignupCommand, Resu
         _entraxCheckout  = entraxCheckout;
         _orderClaim      = orderClaim ?? new SignupOrderClaim(db);
         _configuration   = configuration;
+        _cardGateway     = cardGateway;
+        _errorTracking   = errorTracking;
     }
 
     public async Task<Result<SignupResponse>> Handle(CompleteSignupCommand command, CancellationToken ct)
@@ -181,7 +206,10 @@ public class CompleteSignupHandler : IRequestHandler<CompleteSignupCommand, Resu
         var methodRejection = req.PaymentMethod switch
         {
             PaymentMethodType.Token or PaymentMethodType.Crypto or PaymentMethodType.Entrax => null,
-            PaymentMethodType.CreditCard when SignupCardPayments.IsEnabled(_configuration) => null,
+            PaymentMethodType.CreditCard when SignupCardPayments.IsUsable(_configuration, _cardGateway) => null,
+            // Encendida pero sin pasarela que cobre (el stub de hoy): falla cerrada y queda en ErrorLogs.
+            // Nunca se activa una membresía sin cobro.
+            PaymentMethodType.CreditCard when SignupCardPayments.IsEnabled(_configuration) => await CardGatewayNotChargingAsync(command.SignupId),
             PaymentMethodType.CreditCard => Result<SignupResponse>.Failure(CardPaymentsDisabledCode,
                 "Card payments are not available right now. Please choose another payment method."),
             PaymentMethodType.DiscountCode => Result<SignupResponse>.Failure(DiscountCodesDisabledCode,
@@ -318,6 +346,14 @@ public class CompleteSignupHandler : IRequestHandler<CompleteSignupCommand, Resu
             if (req.PaymentMethod == PaymentMethodType.CreditCard && req.CreditCard is not null)
             {
                 var cc = req.CreditCard;
+
+                // El cobro del total del pedido, ANTES de guardar la tarjeta y de activar. Rechazado: no se
+                // toca nada y el pedido sigue en Pending. (Solo se llega aquí con una pasarela que cobra.)
+                var charge = await _cardGateway!.ChargeAsync(order.Id, order.TotalAmount, cc, ct);
+                if (!charge.Approved)
+                    return Result<SignupResponse>.Failure(SignupCardPayments.CardDeclinedCode,
+                        "Your card was declined. Please try another card or payment method.");
+
                 await _db.CreditCards.AddAsync(new MemberCreditCard
                 {
                     MemberId         = member.MemberId,
