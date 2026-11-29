@@ -32,6 +32,7 @@ using MLMConquerorGlobalEdition.Repository.Services.Ranks;
 //     --boost-semanas yyyy-MM-dd,...  corre el Boost real de esas semanas (lunes) y reparte por nivel
 //     --medir        corre los procesos de comisiones reales y mide tiempo y viajes a la base
 //     --medir-fsb    mide el barrido de Fast Start como era y como queda (cada uno se deshace)
+//     --medir-barridos  Boost, Car y Presidential como sus barridos, dos veces (la segunda sale por la marca)
 //     --fsb-solo-despues  con --medir-fsb, solo la version nueva (la vieja pasa de 2 h 20 min en escala)
 //     --escala       leer la base de escala (solo con la transaccion que se deshace)
 //     --guardar      dejar los cambios (solo en la base local)
@@ -352,6 +353,55 @@ if (o.MedirFsb)
         db.ChangeTracker.Clear();
         await tx.RollbackToSavepointAsync("fsb");
     }
+}
+
+// ── 9. Barridos del Boost, Car y Presidential: dos corridas seguidas (la segunda debe salir por la marca) ──
+if (args.Contains("--medir-barridos"))
+{
+    Console.WriteLine();
+    Console.WriteLine($"{"Barrido",-34}{"Tiempo",10}{"Viajes",10}  Resultado por periodo");
+    var ahoraB = DateTime.Now;
+    var relojB = new Reloj(ahoraB);
+    var lunesActual = ahoraB.Date.AddDays(-(((int)ahoraB.DayOfWeek + 6) % 7));
+    var mesActual = new DateTime(ahoraB.Year, ahoraB.Month, 1);
+    string Res<T>(MLMConquerorGlobalEdition.SharedKernel.Result<T> r) where T : MLMConquerorGlobalEdition.CommissionEngine.DTOs.CalculationResultResponse
+        => r.IsSuccess ? $"{r.Value!.RecordsCreated:N0} reg" : (r.ErrorCode == "ALREADY_CALCULATED" ? "ya" : r.ErrorCode ?? "?");
+    var pasos = new (string Nombre, Func<Task<string>> Correr)[]
+    {
+        // Como BoostBonusSweepJob: las 4 semanas completas anteriores.
+        ("Boost (4 semanas)", async () =>
+        {
+            var partes = new List<string>();
+            for (var i = 1; i <= 4; i++)
+                partes.Add(Res(await new CalculateBoostBonusHandler(db, relojB, new Usuario())
+                    .Handle(new CalculateBoostBonusCommand(lunesActual.AddDays(-7 * i)), CancellationToken.None)));
+            return string.Join(", ", partes);
+        }),
+        // Como CarBonusSweepJob: los 3 meses completos anteriores.
+        ("Car (3 meses)", async () =>
+        {
+            var partes = new List<string>();
+            for (var i = 1; i <= 3; i++)
+                partes.Add(Res(await new CalculateCarBonusHandler(db, relojB, new Usuario())
+                    .Handle(new CalculateCarBonusCommand(mesActual.AddMonths(-i)), CancellationToken.None)));
+            return string.Join(", ", partes);
+        }),
+        ("Presidential (mes anterior)", async () => Res(await new CalculatePresidentialBonusHandler(db, relojB, new Usuario())
+            .Handle(new CalculatePresidentialBonusCommand(mesActual.AddMonths(-1)), CancellationToken.None))),
+    };
+    foreach (var corrida in new[] { "1a", "2a" })
+        foreach (var (nombre, correr) in pasos)
+        {
+            db.ChangeTracker.Clear();
+            viajes.N = 0;
+            var w = Stopwatch.StartNew();
+            string detalle;
+            try { detalle = await correr(); }
+            catch (Exception ex) { detalle = "ERROR " + ex.GetBaseException().Message; }
+            w.Stop();
+            Console.WriteLine($"{corrida + " " + nombre,-34}{w.Elapsed.TotalSeconds,9:N1}s{viajes.N,10:N0}  {detalle}");
+        }
+    Console.WriteLine($"Marcas dentro de la transaccion: {await db.CommissionPeriodRuns.CountAsync()}");
 }
 
 // ── 6. Boost real por semana: quien cobra cada nivel ───────────────────────────────────────────
