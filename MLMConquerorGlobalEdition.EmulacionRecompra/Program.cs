@@ -17,6 +17,7 @@ using MLMConquerorGlobalEdition.Domain.Enums;
 using MLMConquerorGlobalEdition.Repository.Context;
 using MLMConquerorGlobalEdition.Repository.Services.Commissions;
 using MLMConquerorGlobalEdition.Repository.Services.Ranks;
+using MLMConquerorGlobalEdition.Repository.Services.Teams;
 
 // ─────────────────────────────────────────────────────────────────────────────────────────────────
 // Emulacion de recompras (plan p. 4 y 8) y del Rank Achievement Bonus (p. 6 y 12).
@@ -36,6 +37,7 @@ using MLMConquerorGlobalEdition.Repository.Services.Ranks;
 //     --fsb-solo-despues  con --medir-fsb, solo la version nueva (la vieja pasa de 2 h 20 min en escala)
 //     --sql-lentos   imprime las consultas de mas de 200 ms
 //     --medir-pantallas   pantallas del Car (mes anterior) y del Boost (semana anterior) para un equipo grande y uno mediano
+//     --medir-foto   escribe la foto diaria de puntos de ayer sin pagos y mide las lecturas de las pantallas (se deshace)
 //     --escala       leer la base de escala (solo con la transaccion que se deshace)
 //     --guardar      dejar los cambios (solo en la base local)
 //
@@ -441,6 +443,103 @@ if (args.Contains("--medir-pantallas"))
             w.Stop();
             Console.WriteLine($"{quien + " " + nombre,-40}{w.Elapsed.TotalSeconds,9:N1}s{viajes.N,10:N0}  {detalle}");
         }
+}
+
+// ── 11. Foto diaria de puntos sin dinero: escribir el dia de ayer y leerlo como las pantallas ─────────
+if (args.Contains("--medir-foto"))
+{
+    Console.WriteLine();
+    var ahoraF = DateTime.Now;
+    var ayer = ahoraF.Date.AddDays(-1);
+    var califF = new RankQualificationService(db, new EnrollmentTeamPointsService(db), new PersonalCustomerPointsService(db));
+    var historial = new DailyPointsHistoryService(db, califF, new RelojDePantalla(ahoraF));
+    var raiz = await db.GenealogyTree.AsNoTracking().OrderBy(g => g.Level).ThenBy(g => g.Id).Select(g => g.MemberId).FirstAsync();
+    var nivelRaiz = await db.GenealogyTree.AsNoTracking().Where(g => g.MemberId == raiz).Select(g => g.Level).FirstAsync();
+    var mediano = await db.GenealogyTree.AsNoTracking().Where(g => g.Level == nivelRaiz + 4).OrderBy(g => g.Id)
+        .Select(g => g.MemberId).FirstAsync();
+
+    async Task<string> Paso(string nombre, Func<Task<string>> correr)
+    {
+        db.ChangeTracker.Clear();
+        viajes.N = 0;
+        var w = Stopwatch.StartNew();
+        string detalle;
+        try { detalle = await correr(); }
+        catch (Exception ex) { detalle = "ERROR " + ex.GetBaseException().Message; }
+        w.Stop();
+        Console.WriteLine($"{nombre,-44}{w.Elapsed.TotalSeconds,9:N2}s{viajes.N,10:N0}  {detalle}");
+        return detalle;
+    }
+
+    Console.WriteLine($"{"Paso",-44}{"Tiempo",10}{"Viajes",10}  Resultado (foto del {ayer:dd-MMM-yyyy}, sin pagos)");
+    await Paso("Foto del dia (armar y escribir)", async () =>
+    {
+        var r = await new CalculateDailyResidualHandler(db, new Reloj(ahoraF), new Usuario(), califF)
+            .Handle(new CalculateDailyResidualCommand(ayer, SoloFoto: true), CancellationToken.None);
+        var pagos = await db.DailyResidualEarnings.CountAsync(e => e.EarnedDate == ahoraF);
+        return r.IsSuccess ? $"{r.Value!.RecordsCreated:N0} filas · pagos creados: {pagos}" : $"{r.ErrorCode} {r.Error}";
+    });
+    await Paso("  (filas en la tabla ese dia)", async () => $"{await db.DailyPointsSnapshots.CountAsync(s => s.SnapshotDate == ayer):N0}");
+    if (args.Contains("--foto-desglose"))
+    {
+        // Las dos partes por separado: la calificacion de todos y la escritura sola (las mismas filas otra vez).
+        await Paso("  desglose: calificacion de todos", async () =>
+        {
+            var ids = await db.MemberProfiles.AsNoTracking().Select(m => m.MemberId).ToListAsync();
+            var entradas = await califF.GetQualificationInputsForManyAsync(ids);
+            return $"{entradas.Count:N0} miembros";
+        });
+        await Paso("  desglose: cola de piernas", async () =>
+        {
+            await MLMConquerorGlobalEdition.Repository.Services.Teams.LegPointMaintenance.DrainAsync(db, lockTimeoutMs: 120_000);
+            return "";
+        });
+        await Paso("  desglose: perfiles con estadisticas", async () =>
+            $"{(await (from m in db.MemberProfiles.AsNoTracking()
+                       join st in db.MemberStatistics.AsNoTracking() on m.MemberId equals st.MemberId into sts
+                       from s in sts.DefaultIfEmpty()
+                       select new { m.MemberId, m.MemberType, m.Status, Stat = s }).ToListAsync()).Count:N0}");
+        await Paso("  desglose: membresias activas", async () =>
+            $"{await db.MembershipSubscriptions.AsNoTracking().Where(x => !x.IsDeleted && x.SubscriptionStatus == MembershipStatus.Active).Select(x => new { x.MemberId, x.MembershipLevelId }).CountAsync():N0}");
+        await Paso("  desglose: arboles (upline y sponsor)", async () =>
+        {
+            var a = await db.DualTeamTree.AsNoTracking().Where(d => d.ParentMemberId != null).Select(d => new { d.MemberId, d.ParentMemberId, d.Side }).ToListAsync();
+            var b = await db.GenealogyTree.AsNoTracking().Where(g => g.ParentMemberId != null).Select(g => new { g.MemberId, g.ParentMemberId }).ToListAsync();
+            return $"{a.Count:N0} + {b.Count:N0}";
+        });
+        var filas = await db.DailyPointsSnapshots.AsNoTracking().Where(s => s.SnapshotDate == ayer).ToListAsync();
+        await Paso("  desglose: escritura sola (vaciar y cargar)", async () =>
+        {
+            await new DailyPointsSnapshotWriter(db).WriteAsync(ayer, filas);
+            return $"{filas.Count:N0} filas";
+        });
+    }
+
+    foreach (var (quien, miembro) in new[] { ("raiz", raiz), ("mediano", mediano) })
+    {
+        await Paso($"{quien} historial 45 dias (con fila de ahora)", async () =>
+        {
+            var h = await historial.GetHistoryAsync(miembro);
+            return $"{h.Days.Count} dias · ahora: izq {h.Now?.LeftLegPoints:N0} der {h.Now?.RightLegPoints:N0}, rango {h.Now?.QualifiedRankName ?? "-"}";
+        });
+        await Paso($"{quien} selector de dias", async () => $"{(await historial.GetDaysAsync(miembro)).Count} dias");
+        await Paso($"{quien} piernas del dia (stats)", async () =>
+            (await historial.GetLegsAsync(miembro, ayer)) is { } p ? $"izq {p.Left:N0} der {p.Right:N0}" : "sin foto");
+        var nodo = await new DualTreeNodeService(db).GetNodeAsync(miembro);
+        await Paso($"{quien} arbol binario: foto sobre el nodo", async () =>
+        {
+            await historial.ApplyToDualTreeAsync(nodo, ayer);
+            return $"puntos {nodo.Points:N0}, estado {nodo.StatusCode}";
+        });
+        var hijos = await db.GenealogyTree.AsNoTracking().Where(g => g.ParentMemberId == miembro)
+            .Select(g => new MLMConquerorGlobalEdition.Repository.Services.Teams.EnrollmentVisualizerChildView { MemberId = g.MemberId })
+            .ToListAsync();
+        await Paso($"{quien} visualizador: foto sobre {hijos.Count:N0} hijos", async () =>
+        {
+            await historial.ApplyToVisualizerAsync(hijos, ayer);
+            return $"{hijos.Sum(h => h.Points):N0} puntos de inscripcion";
+        });
+    }
 }
 
 // ── 6. Boost real por semana: quien cobra cada nivel ───────────────────────────────────────────

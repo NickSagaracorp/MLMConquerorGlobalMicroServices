@@ -17,7 +17,10 @@ namespace MLMConquerorGlobalEdition.Repository.Services.Commissions;
 /// <list type="bullet">
 /// <item>antes de escribir se asegura una particion vacia por cada dia de aqui a <see cref="DiasAdelantados"/>, asi
 /// que partir la ultima nunca mueve filas;</item>
-/// <item>reescribir el dia es vaciar su particion (TRUNCATE) y cargarla con SqlBulkCopy, en una transaccion;</item>
+/// <item>el dia se carga con SqlBulkCopy en una tabla aparte (monton con TABLOCK y despues su clave agrupada
+/// comprimida de una vez) y entra con SWITCH tras vaciar la particion: las pantallas solo esperan ese cambio de
+/// metadatos. Con el millon de escala la escritura tarda 22 s (cargando directo en la tabla tardaba 53 s y las
+/// lecturas esperaban todo ese tiempo);</item>
 /// <item>los dias viejos se vacian y se funden con la particion anterior: es cambiar metadatos, no borrar filas.</item>
 /// </list>
 /// </remarks>
@@ -60,23 +63,40 @@ public sealed class DailyPointsSnapshotWriter
         {
             await PrepararParticionesAsync(dia, ct);
 
-            var estrategia = _db.Database.CreateExecutionStrategy();
-            await estrategia.ExecuteAsync(async () =>
+            // La carga va a una tabla aparte (sin tocar la de las pantallas) y entra con SWITCH, que solo cambia
+            // metadatos: las lecturas de la foto esperan milisegundos, no lo que tarda cargar un millon de filas.
+            var carga = $"{Tabla}_Carga_{dia:yyyyMMdd}";
+            await CrearCargaAsync(carga, dia, ct);
+            try
             {
-                // Dentro de una transaccion ajena (las pruebas contra SQL Server) se escribe en ella.
-                var propia = _db.Database.CurrentTransaction is null;
-                var tx = _db.Database.CurrentTransaction ?? await _db.Database.BeginTransactionAsync(ct);
-                try
+                await CargarAsync(filas, carga, (SqlTransaction?)_db.Database.CurrentTransaction?.GetDbTransaction(), ct);
+                await IndexarCargaAsync(carga, ct);
+
+                var estrategia = _db.Database.CreateExecutionStrategy();
+                await estrategia.ExecuteAsync(async () =>
                 {
-                    await VaciarDiaAsync(dia, ct);
-                    await CargarAsync(filas, (SqlTransaction)tx.GetDbTransaction(), ct);
-                    if (propia) await tx.CommitAsync(ct);
-                }
-                finally
-                {
-                    if (propia) await tx.DisposeAsync();
-                }
-            });
+                    // Dentro de una transaccion ajena (las pruebas contra SQL Server) se escribe en ella.
+                    var propia = _db.Database.CurrentTransaction is null;
+                    var tx = _db.Database.CurrentTransaction ?? await _db.Database.BeginTransactionAsync(ct);
+                    try
+                    {
+                        await VaciarDiaAsync(dia, ct);
+                        await EntrarCargaAsync(carga, dia, ct);
+                        if (propia) await tx.CommitAsync(ct);
+                    }
+                    finally
+                    {
+                        if (propia) await tx.DisposeAsync();
+                    }
+                });
+            }
+            finally
+            {
+                // Tras el SWITCH queda vacia. Si algo fallo antes, no se tapa ese error con el del DROP (la siguiente
+                // corrida la borra al crearla).
+                try { await _db.Database.ExecuteSqlRawAsync($"DROP TABLE IF EXISTS dbo.{carga};", CancellationToken.None); }
+                catch (SqlException) { }
+            }
 
             await SacarDiasViejosAsync(dia, ct);
         }
@@ -101,6 +121,40 @@ public sealed class DailyPointsSnapshotWriter
                 END
                 SET @d = DATEADD(day, 1, @d);
             END
+            """, new object[] { dia }, ct);
+
+    /// <summary>
+    /// La tabla de carga: las mismas columnas, la misma clave y compresion, y un CHECK que la limita al dia (lo pide
+    /// SWITCH para aceptarla como la particion de ese dia).
+    /// </summary>
+    private Task CrearCargaAsync(string carga, DateTime dia, CancellationToken ct)
+    {
+        var d = dia.ToString("yyyy-MM-dd");
+        var siguiente = dia.AddDays(1).ToString("yyyy-MM-dd");
+        return _db.Database.ExecuteSqlRawAsync($"""
+            DROP TABLE IF EXISTS dbo.{carga};
+            SELECT TOP (0) * INTO dbo.{carga} FROM dbo.{Tabla};
+            ALTER TABLE dbo.{carga} ADD CONSTRAINT CK_{carga}
+                CHECK (SnapshotDate IS NOT NULL AND SnapshotDate >= '{d}' AND SnapshotDate < '{siguiente}');
+            """, ct);
+    }
+
+    /// <summary>
+    /// Cargada como monton (lo mas rapido con TABLOCK), se le pone la clave agrupada comprimida de una vez: un solo
+    /// ordenamiento en paralelo, en vez de ordenar y comprimir fila por fila al insertar.
+    /// </summary>
+    private Task IndexarCargaAsync(string carga, CancellationToken ct) =>
+        _db.Database.ExecuteSqlRawAsync($"""
+            ALTER TABLE dbo.{carga} ADD CONSTRAINT PK_{carga} PRIMARY KEY CLUSTERED (MemberId, SnapshotDate)
+                WITH (DATA_COMPRESSION = PAGE, SORT_IN_TEMPDB = ON);
+            """, ct);
+
+    /// <summary>La carga pasa a ser la particion del dia (vacia, recien vaciada): solo metadatos.</summary>
+    private Task EntrarCargaAsync(string carga, DateTime dia, CancellationToken ct) =>
+        _db.Database.ExecuteSqlRawAsync($$"""
+            DECLARE @p int = $PARTITION.{{Funcion}}({0});
+            DECLARE @sql nvarchar(400) = N'ALTER TABLE dbo.{{carga}} SWITCH TO dbo.{{Tabla}} PARTITION ' + CAST(@p AS nvarchar(10));
+            EXEC (@sql);
             """, new object[] { dia }, ct);
 
     private Task VaciarDiaAsync(DateTime dia, CancellationToken ct) =>
@@ -130,11 +184,13 @@ public sealed class DailyPointsSnapshotWriter
             END
             """, new object[] { PrimerDiaConservado(dia) }, ct);
 
-    private async Task CargarAsync(IReadOnlyList<DailyPointsSnapshot> filas, SqlTransaction tx, CancellationToken ct)
+    private async Task CargarAsync(IReadOnlyList<DailyPointsSnapshot> filas, string carga, SqlTransaction? tx, CancellationToken ct)
     {
-        using var copia = new SqlBulkCopy((SqlConnection)_db.Database.GetDbConnection(), SqlBulkCopyOptions.CheckConstraints, tx)
+        // TABLOCK sobre la tabla de carga (nadie mas la usa): carga con registro minimo en el log.
+        using var copia = new SqlBulkCopy((SqlConnection)_db.Database.GetDbConnection(),
+            SqlBulkCopyOptions.CheckConstraints | SqlBulkCopyOptions.TableLock, tx)
         {
-            DestinationTableName = Tabla,
+            DestinationTableName = carga,
             BatchSize            = FilasPorLote,
             BulkCopyTimeout      = 0
         };

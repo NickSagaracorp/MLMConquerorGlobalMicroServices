@@ -303,6 +303,22 @@ public class CalculateDailyResidualHandlerTests
     }
 
     [Fact]
+    public async Task Solo_la_foto_escribe_la_foto_con_lo_que_ganaria_y_no_crea_pagos_ni_marca_el_dia()
+    {
+        await using var db = await EscenarioAsync(ramaB: 12, ramaC: 6);
+
+        var r = await Manejador(db).Handle(new CalculateDailyResidualCommand(Ahora.Date, SoloFoto: true), CancellationToken.None);
+
+        r.IsSuccess.Should().BeTrue();
+        r.Value!.RecordsCreated.Should().Be(3);
+        db.DailyResidualEarnings.Should().BeEmpty();
+        db.DailyPointsSnapshots.Single(s => s.MemberId == "A").ResidualAmount.Should().Be(4m, "lo que habria ganado queda en la foto");
+
+        // El dia no queda calculado: el residual de verdad todavia paga.
+        (await CalcularAsync(db)).Single().Amount.Should().Be(4m);
+    }
+
+    [Fact]
     public async Task La_foto_de_un_dia_se_reemplaza_y_la_de_hace_mas_de_45_dias_sale()
     {
         await using var db = InMemoryDbHelper.Create();

@@ -62,25 +62,27 @@ public class CalculateDailyResidualHandler
         var alreadyRan = await _db.DailyResidualEarnings
             .AnyAsync(e => e.EarnedDate.Date == periodDate, ct);
 
-        if (alreadyRan)
+        if (alreadyRan && !command.SoloFoto)
             return Result<CalculationResultResponse>.Failure(
                 "ALREADY_CALCULATED",
                 $"Daily residual for period {periodDate:yyyy-MM-dd} was already calculated.");
 
         // Todos los miembros del arbol, activos o no: la foto del dia lleva a todos (una pierna cancelada sigue
         // teniendo puntos debajo). Sin estadistica cuentan con 0.
-        var miembros = await (
-            from m in _db.MemberProfiles.AsNoTracking()
-            join st in _db.MemberStatistics.AsNoTracking() on m.MemberId equals st.MemberId into sts
-            from s in sts.DefaultIfEmpty()
-            select new
-            {
-                m.MemberId,
-                m.MemberType,
-                m.Status,
-                Stat = s
-            }
-        ).ToListAsync(ct);
+        // Dos lecturas planas, solo con las columnas de la foto (traer la entidad entera con el join tardaba 12 s con
+        // el millon).
+        var miembros = await _db.MemberProfiles.AsNoTracking()
+            .Select(m => new { m.MemberId, m.MemberType, m.Status })
+            .ToListAsync(ct);
+        var estadisticas = new Dictionary<string, Estadistica>(StringComparer.Ordinal);
+        await foreach (var e in _db.MemberStatistics.AsNoTracking()
+                           .Select(s => new Estadistica(s.MemberId, s.PersonalPoints, s.EnrollmentPoints, s.ExternalCustomerPoints,
+                               s.DualTeamSize, s.EnrollmentTeamSize, s.EnrollmentQualifiedTeamMembers, s.DualTeamPoints,
+                               s.QualifiedSponsoredMembers, s.QualifiedSponsoredExternalCustomers, s.EnrollmentTeamGrowth,
+                               s.DualteamGrowth, s.EnrollmentTeamPointsGrowth, s.DualTeamPointsGrowth,
+                               s.CurrentWeekIncomeGrowth, s.CurrentMonthIncomeGrowth, s.CurrentYearIncomeGrowth))
+                           .AsAsyncEnumerable().WithCancellation(ct))
+            estadisticas.TryAdd(e.MemberId, e);
 
         // Donde estaba cada uno en los dos arboles: su upline del Dual Team con su pierna, y su sponsor.
         var duales = new Dictionary<string, (string Upline, TreeSide Lado)>(StringComparer.Ordinal);
@@ -128,7 +130,7 @@ public class CalculateDailyResidualHandler
 
         foreach (var m in miembros)
         {
-            var st = m.Stat;
+            var st = estadisticas.GetValueOrDefault(m.MemberId);
             inputs.TryGetValue(m.MemberId, out var entrada);
             var enDual = duales.TryGetValue(m.MemberId, out var dual);
             var fila = new DailyPointsSnapshot
@@ -226,6 +228,17 @@ public class CalculateDailyResidualHandler
         // foto falla, el dia se vuelve a correr entero.
         await new DailyPointsSnapshotWriter(_db).WriteAsync(periodDate, foto, ct);
 
+        // Solo la foto: ningun pago (lo que habria ganado cada uno queda en la foto, no en DailyResidualEarnings).
+        if (command.SoloFoto)
+            return Result<CalculationResultResponse>.Success(new CalculationResultResponse
+            {
+                CommissionType        = "DailyPointsSnapshot",
+                RecordsCreated        = foto.Count,
+                TotalAmountCalculated = 0m,
+                PeriodDate            = periodDate,
+                SkippedReasons        = new()
+            });
+
         if (earnings.Count > 0)
         {
             await _db.DailyResidualEarnings.AddRangeAsync(earnings, ct);
@@ -241,5 +254,12 @@ public class CalculateDailyResidualHandler
             SkippedReasons = new()
         });
     }
+
+    /// <summary>Las columnas de MemberStatistics que lleva la foto.</summary>
+    private sealed record Estadistica(
+        string MemberId, int PersonalPoints, int EnrollmentPoints, int ExternalCustomerPoints, int DualTeamSize,
+        int EnrollmentTeamSize, int EnrollmentQualifiedTeamMembers, int DualTeamPoints, int QualifiedSponsoredMembers,
+        int QualifiedSponsoredExternalCustomers, int EnrollmentTeamGrowth, int DualteamGrowth, int EnrollmentTeamPointsGrowth,
+        int DualTeamPointsGrowth, decimal CurrentWeekIncomeGrowth, decimal CurrentMonthIncomeGrowth, decimal CurrentYearIncomeGrowth);
 }
 
