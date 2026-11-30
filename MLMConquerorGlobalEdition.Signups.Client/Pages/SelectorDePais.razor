@@ -1,0 +1,85 @@
+@using Microsoft.Extensions.Localization
+@using MLMConquerorGlobalEdition.SharedComponents.Lite.Resources
+@inject IStringLocalizer<LiteResources> L
+
+@*
+    La ventana de "Selecciona tu pais" del alta: UNA sola para Signup (ambassador) y MemberJoin (cliente); antes
+    cada pagina tenia su copia y se veian distintas. Estilos en joinpage.css (.country-grid, .country-item).
+
+    padding-top en el contenedor: la cabecera del alta queda por encima de los modales (para usar el selector de
+    idioma con la ventana abierta) y sin ese margen el borde de arriba de la ventana quedaba debajo de la cabecera.
+*@
+
+<div class="modal d-block signup-country-modal" tabindex="-1" style="background:rgba(0,0,0,.6); z-index:2000; padding-top:64px;">
+    <div class="modal-dialog modal-lg modal-dialog-centered modal-dialog-scrollable">
+        <div class="modal-content border-0 rounded-4 shadow-lg">
+            <div class="modal-header border-0 pb-0">
+                <div class="w-100 text-center">
+                    <h5 class="modal-title fw-bold mb-1">
+                        <i class="ri-earth-line me-2 text-primary"></i>@L["Signup.CountryModal.Title"]
+                    </h5>
+                    <p class="text-muted small mb-0">@L["Signup.CountryModal.Subtitle"]</p>
+                </div>
+                @if (PuedeCerrar)
+                {
+                    <button type="button" class="btn-close position-absolute top-0 end-0 mt-3 me-3"
+                            @onclick="() => AlCerrar.InvokeAsync()"></button>
+                }
+            </div>
+            <div class="modal-body pt-3">
+                <div class="mb-3">
+                    <input class="form-control" placeholder="🔍 @L["Signup.CountryModal.SearchPlaceholder"]"
+                           @bind="_busqueda" @bind:event="oninput" />
+                </div>
+                @{
+                    var filtrados = Paises
+                        .Where(c => string.IsNullOrEmpty(_busqueda) ||
+                                    c.NameEn.Contains(_busqueda, StringComparison.OrdinalIgnoreCase))
+                        .ToList();
+                }
+                @if (filtrados.Count == 0)
+                {
+                    <p class="text-center text-muted py-4">@L["Signup.CountryModal.NoResults", _busqueda]</p>
+                }
+                else
+                {
+                    <div class="country-grid">
+                        @foreach (var ct in filtrados)
+                        {
+                            var pais = ct;
+                            <button type="button"
+                                    class="country-item @(Seleccionado == pais.NameEn ? "is-selected" : "")"
+                                    @onclick="() => AlElegir.InvokeAsync(pais.Iso2)">
+                                <img class="country-flag"
+                                     src="https://flagcdn.com/w40/@(pais.Iso2.ToLowerInvariant()).png"
+                                     alt="@pais.NameEn"
+                                     onerror="this.style.display='none'" />
+                                <span class="country-item-name">@pais.NameEn</span>
+                            </button>
+                        }
+                    </div>
+                }
+            </div>
+        </div>
+    </div>
+</div>
+
+@code {
+    /// <summary>Un pais de la lista: codigo ISO2 y nombre (en ingles, como viene de la base).</summary>
+    public sealed record Pais(string Iso2, string NameEn);
+
+    [Parameter, EditorRequired] public IReadOnlyList<Pais> Paises { get; set; } = [];
+
+    /// <summary>Nombre del pais ya elegido (se marca en la lista).</summary>
+    [Parameter] public string? Seleccionado { get; set; }
+
+    /// <summary>Si ya hay pais elegido se puede cerrar sin elegir otro.</summary>
+    [Parameter] public bool PuedeCerrar { get; set; }
+
+    /// <summary>Recibe el ISO2 del pais elegido.</summary>
+    [Parameter] public EventCallback<string> AlElegir { get; set; }
+
+    [Parameter] public EventCallback AlCerrar { get; set; }
+
+    private string _busqueda = string.Empty;
+}
