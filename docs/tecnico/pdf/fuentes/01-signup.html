@@ -1,0 +1,627 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<title>Signup: alta de ambassadors y clientes</title>
+<link rel="stylesheet" href="../estilo.css">
+<style>@page { @top-left { content: "Signup: alta de ambassadors y clientes"; font: 8pt "Segoe UI", sans-serif; color: #6b7280; } }</style>
+<script src="https://cdn.jsdelivr.net/npm/mermaid@11.4.1/dist/mermaid.min.js"></script>
+</head>
+<body>
+
+<section class="portada">
+  <div>
+    <div class="serie">Documentación técnica interna · Parte 01</div>
+    <div class="titulo">Signup: alta de ambassadors y clientes</div>
+    <div class="bajada">Cómo una persona que llega por un enlace se convierte en miembro activo, pagado y colocado, en nueve idiomas, y qué pone en marcha en el resto del sistema.</div>
+  </div>
+  <div class="datos">
+    <p><span class="sello">INTERNO — NO VIAJA AL CLIENTE</span></p>
+    <p>Código de referencia: <b>master b93fbb4</b> · 30-nov-2026 (hora de Nueva York)</p>
+    <p>Servicios: <b>Signups (host Blazor) · Signups.Client (WebAssembly) · SignupAPI · Repository · AdminAPI/AdminWeb · BizCenter · RankEngine</b> · Lectura estimada: <b>45 min</b></p>
+    <p>Referencia exhaustiva: <b>docs/tecnico/signup.md</b></p>
+  </div>
+</section>
+
+<section class="indice">
+  <h1>Contenido</h1>
+  <ol>
+    <li>En una página</li>
+    <li>Dónde vive cada cosa (proyectos y relaciones)</li>
+    <li>Arquitectura y estándares de los servicios involucrados</li>
+    <li>Cómo funciona, paso a paso, y por qué</li>
+    <li>Modelo de datos</li>
+    <li>API y pantallas</li>
+    <li>Procesos recurrentes</li>
+    <li>Reglas, parámetros y decisiones del negocio</li>
+    <li>Dónde revisar un error</li>
+    <li>Dónde modificar</li>
+    <li>Pruebas</li>
+    <li>Riesgos y pendientes abiertos</li>
+    <li>Glosario</li>
+  </ol>
+  <div class="caja idea"><span class="etiqueta">Para el que llega nuevo</span>
+    <p>Este PDF es la explicación guiada. Cuando necesites la lista completa (todos los códigos de error, todas las columnas, todas las líneas), ve a <code>docs/tecnico/signup.md</code>; aquí se cita la sección (§) donde está.</p>
+    <p>Las rutas de archivo son relativas a la raíz del repositorio. Si una línea se movió, busca el nombre del método.</p>
+  </div>
+</section>
+
+<!-- ============================================================ 1 -->
+<h2>1. En una página</h2>
+<div class="tarjetas">
+  <div class="tarjeta"><b>Qué hace</b><span>Da de alta a un <b>ambassador</b> (<code>/ambassador-join</code>) o a un <b>cliente</b> (<code>/member-join</code>) en tres pasos: crear el alta, elegir productos y pagar. Al pagar, activa al miembro y dispara puntos, rango y bonos.</span></div>
+  <div class="tarjeta"><b>Quién lo usa</b><span>El aspirante, sin sesión, desde el enlace de su patrocinador. La casa (admin) confirma los cobros en cripto y hace Re-check de Entrax.</span></div>
+  <div class="tarjeta"><b>Cuándo corre</b><span>En línea, en cada alta. Después, jobs de Hangfire cada 1, 2, 5, 10 minutos, cada 6 horas y a la 1:00 (hora de Nueva York).</span></div>
+  <div class="tarjeta"><b>Dónde vive</b><span>Pantallas en <span class="proy web">Signups</span> + <span class="proy web">Signups.Client</span>; lógica en <span class="proy api">SignupAPI</span>; reglas compartidas en <span class="proy datos">Repository</span>.</span></div>
+  <div class="tarjeta"><b>Qué dispara</b><span>Member Bonus, Builder Bonus, Fast Start Bonus, puntos personales y de piernas, estadísticas de la línea, cola de rango, cobro recurrente y, a los 30 días, la colocación en el binario.</span></div>
+  <div class="tarjeta"><b>Qué decide el negocio</b><span>Se cobra cuota de alta + primera mensualidad; sin patrocinador va al corporativo; reversos solo en 14 días; el nombre del producto no se traduce; todo en hora de Nueva York.</span></div>
+</div>
+
+<h3>Ideas clave</h3>
+<ol>
+  <li><b>Tres llamadas, un solo pedido.</b> La fase 1 crea todo en estado pendiente y devuelve el <code>signupId</code>, que es el <code>Orders.Id</code>. Las fases 2 y 3 trabajan sobre ese pedido.</li>
+  <li><b>Todo o nada.</b> La fase 1 guarda perfil, pedido, suscripción, nodo del árbol y usuario de Identity en <b>una</b> transacción. Si algo falla, no queda nada.</li>
+  <li><b>Activar es un solo sitio.</b> <code>SignupActivationService.ActivateAsync</code> lo usan las tres vías de pago (token o tarjeta en el acto; cripto y Entrax después). Así un alta se activa igual llegue por donde llegue.</li>
+  <li><b>No hay bus de mensajes.</b> Los "eventos" del alta son filas en tablas compartidas (<code>MemberStatisticDeltas</code>, <code>DualLegDeltas</code>, <code>RankEvaluationQueue</code>) que vacían jobs de otros servicios.</li>
+  <li><b>El número de tarjeta no toca nuestros servidores.</b> Por eso las páginas son <code>InteractiveWebAssembly</code> prerenderizadas, y por eso la cultura viaja en el <code>appsettings.json</code> que sirve el host.</li>
+  <li><b>La tarjeta está cerrada.</b> Hasta que exista una pasarela que cobre de verdad (3DS de Spreedly), el alta se paga con token, cripto o Entrax.</li>
+</ol>
+
+<!-- ============================================================ 2 -->
+<h2 class="salto">2. Dónde vive cada cosa</h2>
+<p>El alta cruza seis proyectos de código y cuatro servicios en ejecución. La regla para orientarse: <b>lo que se ve</b> está en Signups y Signups.Client; <b>lo que decide</b> está en SignupAPI; <b>lo que se comparte con otros servicios</b> (reglas de bonos, interceptores, árboles, jobs comunes) está en Repository.</p>
+<figure><pre class="mermaid">
+flowchart TB
+  subgraph FRONT["Front del alta"]
+    S["Signups<br/>host Blazor, 7147"]
+    SC["Signups.Client<br/>WebAssembly"]
+    LITE["SharedComponents.Lite<br/>idioma, banderas, pagos"]
+  end
+  subgraph API["SignupAPI, 7005"]
+    CTRL["Controladores"]
+    MED["Handlers MediatR"]
+    SRV["Servicios: activación,<br/>patrocinador, cuenta, Entrax"]
+    JOBS["Jobs cola signups"]
+  end
+  REP["Repository<br/>AppDbContext, interceptores,<br/>reglas de bonos, reverso"]
+  DB[("SQL Server")]
+  ADM["AdminWeb / AdminAPI"]
+  BZ["BizCenter<br/>cola bizcenter"]
+  RK["RankEngine<br/>cola rank"]
+  EX["Entrax externo"]
+  SC --> LITE
+  S --> LITE
+  SC -- "HTTP JSON" --> CTRL
+  S -- "prerender HTTP" --> CTRL
+  CTRL --> MED --> SRV
+  SRV --> REP
+  JOBS --> REP
+  REP --> DB
+  ADM -- "reenvía Bearer:<br/>confirmar cripto, Re-check" --> CTRL
+  SRV -- "QR y consulta" --> EX
+  EX -- "callback firmado" --> CTRL
+  BZ -- "DualLegDeltas,<br/>auto-placement" --> DB
+  RK -- "RankEvaluationQueue" --> DB
+</pre><figcaption>Figura 1. Relaciones del alta. Mira las flechas hacia SQL Server: SignupAPI escribe y BizCenter y RankEngine leen las mismas tablas; esa es toda la comunicación entre servicios (no hay bus). AdminAPI no activa nada por sí mismo: reenvía a SignupAPI.</figcaption></figure>
+
+<table>
+  <thead><tr><th>Pieza</th><th>Proyecto</th><th>Capa</th><th>Para qué</th></tr></thead>
+  <tbody>
+    <tr><td><code>Pages/Signup.razor</code>, <code>Pages/MemberJoin.razor</code></td><td><span class="proy web">Signups.Client</span></td><td>Pantalla (WASM)</td><td>Los dos asistentes: ambassador y cliente.</td></tr>
+    <tr><td><code>Pages/SelectorDePais.razor</code></td><td><span class="proy web">Signups.Client</span></td><td>Componente</td><td>La única ventana de "Selecciona tu país" de las dos altas.</td></tr>
+    <tr><td><code>PaisRecordado</code></td><td><span class="proy web">Signups.Client</span></td><td>Utilidad</td><td>Guarda el país en el <code>sessionStorage</code> de la pestaña (clave <code>signup.pais</code>).</td></tr>
+    <tr><td><code>Payments/EntraxSignupFlow.razor</code>, <code>Localization/SignupMessages.cs</code></td><td><span class="proy web">Signups.Client</span></td><td>Pantalla / textos</td><td>Flujo del QR de Entrax; errores de la API traducidos por código.</td></tr>
+    <tr><td><code>PortalSessionBounceMiddleware</code>, <code>ClientConfigurationMiddleware</code>, <code>ServerSideCardTokenizationGuard</code></td><td><span class="proy web">Signups</span></td><td>Host</td><td>Rebote de sesiones, <code>appsettings.json</code> del cliente con URL y cultura, guardián PCI.</td></tr>
+    <tr><td><code>LanguageSwitcher</code>, <code>BanderaDeIdioma</code>, <code>CulturaDelCliente</code>, <code>LiteResources*.resx</code></td><td><span class="proy comun">SharedComponents.Lite</span></td><td>Biblioteca ligera</td><td>Selector de idioma, banderas SVG, cultura en WASM, textos en nueve idiomas.</td></tr>
+    <tr><td><code>IdiomaDeLaPagina</code>, <code>CookieDeIdioma</code></td><td><span class="proy comun">SharedKernel.Server</span></td><td>Hosting</td><td>Cultura por petición y endpoint <code>/culture</code>.</td></tr>
+    <tr><td><code>SignupsController</code>, <code>EntraxSignupsController</code></td><td><span class="proy api">SignupAPI</span></td><td>Controlador</td><td>Endpoints del alta y de Entrax.</td></tr>
+    <tr><td><code>SignupAmbassadorHandler</code>, <code>SignupMemberHandler</code>, <code>SelectProductsHandler</code>, <code>CompleteSignupHandler</code>, <code>GetProductsHandler</code></td><td><span class="proy api">SignupAPI</span></td><td>Aplicación (MediatR)</td><td>Fases 1, 2 y 3, y el catálogo traducido.</td></tr>
+    <tr><td><code>SignupActivationService</code>, <code>SignupSponsor</code>, <code>SignupAccount</code>, <code>SignupCardPayments</code>, <code>TokenRedemptionService</code></td><td><span class="proy api">SignupAPI</span></td><td>Servicios</td><td>Activación, patrocinador y corporativo, usuario de Identity, interruptor de tarjeta, canje de token.</td></tr>
+    <tr><td><code>BonoDePatrocinio</code>, <code>FastStartReglas</code>, <code>SignupCommissionReversal</code>, <code>MembershipPointsDeltas</code></td><td><span class="proy datos">Repository</span></td><td>Reglas compartidas</td><td>Member/Builder, FSB, reverso de 14 días, puntos por membresía activa.</td></tr>
+    <tr><td><code>ApplyMemberStatisticDeltasJob</code>, <code>GenealogyChildrenGate</code></td><td><span class="proy datos">Repository</span></td><td>Jobs / consultas</td><td>Vaciado de estadísticas; candado del patrocinador.</td></tr>
+    <tr><td><code>ProductTranslation</code>, <code>MemberProfile</code>, <code>Orders</code>, <code>MembershipSubscription</code></td><td><span class="proy dominio">Domain</span></td><td>Entidades</td><td>El modelo del alta.</td></tr>
+    <tr><td><code>ReglasDelAlta</code>, <code>IdiomasDeProducto</code>, <code>CacheKeys</code>, <code>HoraNuevaYork</code></td><td><span class="proy comun">SharedKernel</span></td><td>Constantes</td><td>Plazos, idiomas traducibles, claves de caché, hora de Nueva York.</td></tr>
+    <tr><td><code>AdminCryptoSignups</code>, <code>AdminEntraxSignups</code>, <code>AdminProducts</code></td><td><span class="proy web">AdminWeb</span></td><td>Pantalla</td><td>Confirmar cripto, Re-check, traducciones de producto.</td></tr>
+    <tr><td><code>MLMConquerorGlobalEdition.Signups.Tests</code></td><td><span class="proy prueba">Signups.Tests</span></td><td>Pruebas</td><td>150 archivos, 1.078 pruebas (xUnit, bUnit, InMemory y SQL Server).</td></tr>
+  </tbody>
+</table>
+
+<!-- ============================================================ 3 -->
+<h2 class="salto">3. Arquitectura y estándares de los servicios involucrados</h2>
+<p>La arquitectura común (microservicios sobre una sola base, MediatR, <code>ApiResponse</code>, Hangfire por colas) se explica en <b>00-arquitectura-general</b>. Aquí va solo lo que cambia o importa en el alta.</p>
+
+<h3>3.1 SignupAPI</h3>
+<ul>
+  <li><b>Carpetas por función.</b> <code>Features/Signups/Commands/{SignupAmbassador, SignupMember, SelectProducts, CompleteSignup, ConfirmCryptoPayment}</code> y <code>Features/Signups/Queries/{GetProducts, GetMembershipLevels, ValidateSponsor, ValidateReplicateSite}</code>; además <code>Features/Placement</code>, <code>Features/Membership</code>, <code>Features/Tokens</code>, <code>Features/Countries</code> y <code>Features/Auth</code> (login y 2FA, fuera de este PDF). Cada carpeta: comando o consulta, handler y, si aplica, validador.</li>
+  <li><b>Controladores delgados.</b> Reciben el DTO, llaman a <code>IMediator.Send</code> y traducen el <code>Result</code> a <code>ApiResponse&lt;T&gt;</code> (<code>success</code>, <code>data</code>, <code>errorCode</code>, <code>message</code>, <code>traceId</code>). Cerrados por defecto con <code>[Authorize]</code>; lo público lleva <code>[AllowAnonymous]</code>.</li>
+  <li><b>Validación en dos capas.</b> FluentValidation en el <i>model binding</i> (<code>AddFluentValidationAutoValidation</code>) y reglas de negocio en el handler.</li>
+  <li><b>Errores.</b> <code>ErrorHandlingBehavior</code> (pipeline de MediatR) guarda lo inesperado en <code>ErrorLogs</code> y responde <code>INTERNAL_ERROR</code>; las <code>DomainException</code> las deja pasar y <code>DomainExceptionMiddleware</code> responde 422 con su código.</li>
+  <li><b>Caché.</b> <code>ICacheService</code> sobre Redis (<code>AddStackExchangeRedisCache</code>) con respaldo en memoria; <code>/health/cache</code> dice si está en el respaldo. Escrituras de caché siempre <i>best-effort</i>.</li>
+  <li><b>Hangfire.</b> Servidor que escucha solo la cola <code>signups</code>; cada recurrente se registra con <code>QueueName = "signups"</code> y <code>TimeZone = HoraNuevaYork.Zona</code>. Las clases de jobs compartidos (<code>ApplyMemberStatisticDeltasJob</code>) viven en Repository.</li>
+  <li><b>Migraciones automáticas al arrancar.</b> <code>Program.cs</code> llama <code>db.Database.MigrateAsync()</code> y luego siembra roles, <code>ROOT001</code>, países, productos y productos por país.</li>
+  <li><b>Hora.</b> <code>IDateTimeProvider.Now</code> = <code>HoraNuevaYork.Ahora</code>; <code>UtcNow</code> queda solo para JWT y protocolos.</li>
+  <li><b>Límites por IP</b> (<code>IpRateLimiting</code>): 5/min para crear altas, 10/min para validar token, 30/min para el estado de Entrax.</li>
+</ul>
+<div class="caja porque"><span class="etiqueta">Por qué funciona así</span>
+<p>Carpetas por función y MediatR hacen que "¿dónde está la fase 2?" tenga una sola respuesta: <code>Features/Signups/Commands/SelectProducts</code>. El pipeline concentra el registro de errores para que ningún handler lo olvide. Y migrar al arrancar garantiza que el código nunca corre contra un esquema viejo.</p></div>
+
+<h3>3.2 Signups (host) y Signups.Client (WebAssembly)</h3>
+<ul>
+  <li>El host registra servidor y WebAssembly, pero las dos páginas declaran <code>@rendermode InteractiveWebAssembly</code>: se <b>prerenderizan</b> en el servidor (HTML estático, sin campos usables) y se vuelven interactivas ya en el navegador.</li>
+  <li>Sin autenticación a propósito: es un asistente público; no hay una sola ruta protegida.</li>
+  <li>El host sirve el <code>appsettings.json</code> del cliente desde su configuración (<code>ClientConfigurationMiddleware</code>): URL pública de SignupAPI y cultura. La misma imagen sirve en local, Docker y EKS.</li>
+  <li>La tokenización de tarjeta se registra solo en el contenedor WASM; en el servidor hay un guardián que lanza si alguien lo intenta.</li>
+  <li>Biblioteca ligera (<span class="proy comun">SharedComponents.Lite</span>), sin Syncfusion: el navegador del alta descarga solo lo que usa.</li>
+</ul>
+<div class="caja porque"><span class="etiqueta">Por qué InteractiveWebAssembly y no Auto</span>
+<p>Con <code>InteractiveAuto</code> la primera visita corre en un circuito del servidor y cada tecla de un <code>@oninput</code> viaja al servidor, incluida la del número de tarjeta. Eso metía nuestra infraestructura en el alcance de PCI DSS. Con WebAssembly lo tecleado se queda en el dispositivo y a la API solo viajan los tokens de la pasarela.</p></div>
+
+<h3>3.3 Repository, AdminAPI, BizCenter y RankEngine</h3>
+<p><span class="proy datos">Repository</span> concentra lo que más de un servicio necesita igual: las reglas de bonos (una sola regla para el alta, el barrido, el admin y el motor), el reverso del alta, los interceptores de EF que generan puntos y el historial de estados, y los candados de SQL (<code>sp_getapplock</code>). <span class="proy api">AdminAPI</span> no toca el alta directamente: reenvía a SignupAPI con el Bearer del administrador, así la regla de activación sigue en un sitio. <span class="proy api">BizCenter</span> aplica las piernas del binario y coloca; <span class="proy api">RankEngine</span> evalúa rangos de la cola.</p>
+
+<!-- ============================================================ 4 -->
+<h2 class="salto">4. Cómo funciona, paso a paso, y por qué</h2>
+
+<h3>4.1 Las dos altas y lo que comparten</h3>
+<table>
+  <thead><tr><th>Alta</th><th>Ruta</th><th>Endpoint fase 1</th><th>MemberId</th><th>Diferencias</th></tr></thead>
+  <tbody>
+    <tr><td>Ambassador</td><td><code>/ambassador-join/{SponsorSlug}</code></td><td><code>POST api/v1/signups/ambassador</code></td><td><code>AMB-######</code></td><td>18 años mínimo; sitio replicado, EIN, WhatsApp; contador del Fast Start (<code>CommissionCountDowns</code>) y billetera por país. Va al binario.</td></tr>
+    <tr><td>Cliente</td><td><code>/member-join/{SponsorSlug}</code></td><td><code>POST api/v1/signups/member</code></td><td><code>MBR-######</code></td><td>Sin sitio replicado, sin contador FSB, sin billetera. Nunca va al binario.</td></tr>
+  </tbody>
+</table>
+<p>Las dos páginas comparten piezas para no duplicar (componentes unificados):</p>
+<ul>
+  <li><b><code>SelectorDePais</code></b> (Signups.Client): la ventana de país, con banderas, búsqueda y el país elegido marcado. Se puede cerrar si ya hay país. Deja sitio a la cabecera, que va por encima de los modales.</li>
+  <li><b><code>LanguageSwitcher</code></b> (SharedComponents.Lite): el mismo selector de idioma de los portales. Enlaces simples a <code>/culture</code> con <code>data-enhance-nav="false"</code>.</li>
+  <li><b><code>BanderaDeIdioma</code></b> (SharedComponents.Lite): bandera en SVG dentro del marcado, porque Windows no dibuja los emojis de bandera.</li>
+  <li><b><code>PaisRecordado</code></b> (Signups.Client): el país en el <code>sessionStorage</code> de la pestaña.</li>
+</ul>
+<div class="caja porque"><span class="etiqueta">Por qué hacen falta data-enhance-nav="false" y PaisRecordado</span>
+<p>Cambiar de idioma tiene que <b>recargar la página entera</b>. Con la navegación mejorada de Blazor, la página que ya corría en WebAssembly conservaba su instancia con el idioma anterior y el cambio solo funcionaba una vez. Y como la página se recarga, sin recordar el país el modal volvía a abrirse encima de la cabecera y tapaba el selector. Se guarda solo en la pestaña: una visita nueva vuelve a preguntar.</p></div>
+
+<h3>4.2 Render e idioma</h3>
+<figure><pre class="mermaid">
+sequenceDiagram
+  autonumber
+  actor N as Navegador
+  participant H as Signups host
+  participant C as Signups.Client WASM
+  N->>H: GET /ambassador-join/slug
+  H->>H: UseRequestLocalization: cookie, Accept-Language o inglés
+  H->>H: PortalSessionBounce cierra sesiones de los portales
+  H-->>N: HTML prerenderizado en el idioma elegido
+  N->>H: GET /appsettings.json
+  H-->>N: SignupApiBaseUrl y Culture, con Vary Cookie y Accept-Language
+  N->>C: arranca WASM
+  C->>C: CulturaDelCliente.Aplicar antes de construir el host
+  C->>C: página interactiva en el mismo idioma
+  N->>H: clic en idioma: GET /culture?culture=es-ES
+  H-->>N: escribe la cookie y redirige, carga completa
+</pre><figcaption>Figura 2. El idioma se decide una vez, en el servidor, y viaja al WebAssembly dentro del appsettings.json. Fíjate en el paso 6: es la única vía, porque la cookie de idioma es HttpOnly y el navegador no puede leerla.</figcaption></figure>
+<ul>
+  <li><b>Nueve idiomas</b> (los de <code>LanguageCodeMapper</code>): en, es, pt, fr, de, zh, it, ko (código de app <code>kr</code>) y ka (código de app <code>ge</code>). Variantes regionales aceptadas: <code>es-MX</code> → <code>es-ES</code>.</li>
+  <li><b>Textos</b> en <code>SharedComponents.Lite/Resources/LiteResources*.resx</code>, un archivo por idioma (claves <code>Signup.*</code>, <code>Lang.*</code>). Ningún texto escrito a mano en los <code>.razor</code>.</li>
+  <li><b>Errores de la API</b> traducidos por código (<code>Signup.Error.{CODIGO}</code>); un código sin traducción deja pasar el texto del servidor en inglés.</li>
+  <li><b>Formatos</b>: ICU completo en WASM (<code>BlazorWebAssemblyLoadAllGlobalizationData</code>) para que los importes salgan con los separadores del idioma elegido, no del navegador.</li>
+</ul>
+
+<h3>4.3 Descripción de los productos por idioma</h3>
+<p>El nombre del producto es marca y no se traduce; la descripción sí. La página pide <code>GET api/v1/signups/products?countryIso2=..&amp;lang=es-ES</code>. <code>GetProductsHandler</code> busca el catálogo del país en caché (clave <code>signup:products:v2:{ISO2|all}</code>, 1 h), y luego cambia la descripción por la de <code>ProductTranslations</code> sobre <b>copias</b> de la lista, para no ensuciar la caché. Todas las traducciones van en una sola clave (<code>signup:product-translations:v1</code>, 1 h). <code>IdiomasDeProducto.Normalizar</code> convierte <code>es-MX</code> → <code>es</code>, <code>kr</code> → <code>ko</code>, <code>ge</code> → <code>ka</code>; inglés o desconocido → descripción original.</p>
+<p>En el admin, Productos → botón <b>Traducciones</b> (<code>AdminProducts.razor</code>, <code>/admin/config/products</code>) edita cada idioma junto al original. Guardar o borrar invalida la caché. La migración <code>20261130124620_TraduccionesDeProducto</code> sembró los seis productos en los ocho idiomas, una sola vez y solo si la descripción en inglés de esa base coincide exactamente (comparación SHA-256).</p>
+<div class="caja ojo"><span class="etiqueta">Ojo</span><p>Si cambia la descripción en inglés de un producto, sus traducciones <b>no</b> se actualizan solas: hay que revisarlas en el admin. Los nombres de países siguen en inglés (vienen así de la base).</p></div>
+
+<h3>4.4 El alta completa de punta a punta</h3>
+<figure><pre class="mermaid">
+sequenceDiagram
+  autonumber
+  actor A as Aspirante
+  participant UI as Signups.Client
+  participant API as SignupAPI
+  participant DB as SQL Server
+  participant AD as Admin
+  participant EX as Entrax
+  UI->>API: GET countries, products, payment-options
+  UI->>API: POST validate-sponsor y validate-replicate-site
+  A->>UI: rellena datos
+  UI->>API: POST signups/ambassador o member
+  API->>DB: huella antifraude
+  API->>DB: 1 transacción: perfil, pedido, suscripción, nodo, usuario inactivo
+  API-->>UI: signupId
+  UI->>API: POST signups/id/select-products
+  API->>DB: líneas, total, nivel de la suscripción
+  UI->>API: POST signups/id/complete
+  alt Token o tarjeta real
+    API->>DB: canje o cobro, Pending a Completed, activación
+    API-->>UI: AccessToken y RefreshToken
+  else Cripto
+    API->>DB: pedido Processing, confirmación AwaitingPayment
+    AD->>API: confirm-crypto-payment
+    API->>DB: activación
+  else Entrax
+    API->>EX: crear QR en USD
+    EX-->>API: callback firmado o consulta de estado
+    API->>EX: re-consulta el pago
+    API->>DB: activación
+  end
+</pre><figcaption>Figura 3. Las tres fases. Mira que las tres ramas del pago terminan en la misma "activación": es SignupActivationService en todos los casos. Lo que dispara la activación está en la figura 4.</figcaption></figure>
+
+<h4>Fase 1: crear el alta</h4>
+<ol>
+  <li><b>Antifraude</b> antes del handler: <code>FraudFingerprintService</code> registra <code>VisitorId</code>, IP y User-Agent; 3 intentos en 24 h → <code>400 SIGNUP_BLOCKED</code>.</li>
+  <li><b>Validación del DTO</b>: contraseña fuerte, país ISO2, SSN si es <code>US</code>, edad 18–120 en ambassador.</li>
+  <li><b>Patrocinador</b> con <code>SignupSponsor.ResolveAsync</code>: por slug o <code>MemberId</code> y solo <code>Active</code>. <b>Sin referencia, el miembro corporativo</b> (<code>GlobalParameters</code> <code>Signup.CorporateSponsorMemberId</code> o <code>ROOT001</code>); si no está activo, <code>503 CORPORATE_SPONSOR_NOT_CONFIGURED</code>.</li>
+  <li><b>Construcción</b> con hasta 5 reintentos ante choque de <code>MemberId</code> o de <code>Node</code>: perfil <code>Pending</code>, pedido <code>Pending</code> con total 0, suscripción <code>Pending</code>, nodo en <code>GenealogyTree</code> bajo el nodo vigente del patrocinador. Solo ambassador: ventanas del FSB y billetera.</li>
+  <li><b>Candados</b>: <code>genealogy-children:{patrocinador}</code> (15 s) para calcular el <code>Node</code> y <code>signup-email:{CORREO}</code> (15 s) para que dos altas con el mismo correo dejen solo una.</li>
+  <li><b>Usuario de Identity</b> (<code>SignupAccount</code>) en la misma transacción, inactivo y sin correo confirmado. Si falla, <code>SignupRollback</code> deshace todo. Solo después de confirmar sale el aviso push a 10 niveles de la línea.</li>
+</ol>
+
+<h4>Fase 2: elegir productos</h4>
+<p><code>SelectProductsHandler</code> solo sobre pedidos <code>Pending</code>. Respeta <code>CountryProducts</code> si el país tiene filas activas. Cada línea vale <code>SetupFee + MonthlyFee</code> y el total del pedido es la suma. Alinea el nivel de la suscripción con el producto de nivel más alto y guarda <code>SignupMembershipLevelId</code>.</p>
+
+<h4>Fase 3: pagar y completar</h4>
+<table>
+  <thead><tr><th>Método</th><th>Qué pasa</th><th>Cuándo se activa</th></tr></thead>
+  <tbody>
+    <tr><td>Token</td><td>Candado <code>member-funds:{dueño}</code>; <code>TokenRedemptionService</code> valida tipo, productos y vigencia, marca el código <code>Used</code> y resta el saldo.</td><td>En el acto.</td></tr>
+    <tr><td>Tarjeta</td><td>Solo si <code>Signup:CardEnabled = true</code> <b>y</b> la pasarela cobra de verdad (<code>ChargesRealMoney</code>). Hoy la registrada es <code>StubSignupCardGateway</code>: encendida responde <code>503 CARD_GATEWAY_NOT_CHARGING</code>; apagada, <code>400 CARD_PAYMENTS_DISABLED</code>. Con pasarela real cobra el total antes de guardar nada; rechazo → <code>402 CARD_DECLINED</code>.</td><td>En el acto (cuando exista pasarela real).</td></tr>
+    <tr><td>Cripto (BTC, ETH, USDT)</td><td>Pedido a <code>Processing</code>, fila <code>CryptoPaymentConfirmations</code> en <code>AwaitingPayment</code>. Un administrador confirma el cobro en <code>/admin/billing/crypto-signups</code>.</td><td>Al confirmar.</td></tr>
+    <tr><td>Entrax (rublos por SBP)</td><td>Solo países de <code>Entrax:Countries</code> (hoy <code>RU</code>) y si está encendido. Pedido a <code>Processing</code>, <code>EntraxPayments</code> y QR en USD con el importe del servidor.</td><td>Cuando Entrax dice "paid": callback, pantalla, barrido o Re-check.</td></tr>
+    <tr><td>Código de descuento</td><td>Siempre <code>DISCOUNT_CODES_DISABLED</code>.</td><td>Nunca.</td></tr>
+  </tbody>
+</table>
+<div class="caja porque"><span class="etiqueta">Por qué un UPDATE condicional para completar</span>
+<p>Un mismo pedido puede intentar pagarse dos veces a la vez (dos pestañas, un QR y una transferencia cripto). <code>SignupOrderClaim</code> hace un <code>UPDATE ... WHERE Status = Pending</code>: solo uno gana; el otro recibe <code>409 SIGNUP_ALREADY_SETTLED</code> (o, en Entrax, el pago queda <code>ToReview</code>). Así nunca hay dos activaciones ni dobles comisiones.</p></div>
+
+<h3>4.5 La activación y lo que dispara</h3>
+<figure><pre class="mermaid">
+flowchart LR
+  ACT["SignupActivationService<br/>.ActivateAsync"]
+  ACT --> O["Pedido Completed,<br/>miembro Active"]
+  ACT --> SU["Suscripción Active,<br/>1 mes desde hoy"]
+  ACT --> SD["1 fila MemberStatisticDeltas<br/>sobre el patrocinador"]
+  ACT --> RQ["RankEvaluationQueue<br/>hasta 10 niveles"]
+  ACT --> SB["Member Bonus y Builder Bonus<br/>BonoDePatrocinio"]
+  ACT --> FS["Fast Start Bonus<br/>FastStartReglas"]
+  ACT --> RB["SubscriptionBillingStates<br/>cobro recurrente"]
+  SU -. "interceptor EF" .-> PT["Puntos: MemberStatistics,<br/>MemberStatisticDeltas, DualLegDeltas"]
+  SD --> J1["apply-member-statistic-deltas<br/>SignupAPI, cada minuto"]
+  PT --> J2["apply-dual-leg-deltas<br/>BizCenter, cada minuto"]
+  RQ --> J3["process-rank-queue<br/>RankEngine, cada 5 min"]
+  SB -. "lo que falte" .-> J4["builder-bonus-sweep, 10 min"]
+  FS -. "lo que falte" .-> J5["fsb-sweep, 5 min"]
+  O -. "pedidos completados" .-> J6["contest-points-sweep, 10 min"]
+  O -. "30 días sin colocar" .-> J7["auto-placement<br/>BizCenter, cada 6 h"]
+</pre><figcaption>Figura 4. Qué escribe la activación (centro) y qué job lo consume (derecha). Las líneas punteadas son redes de seguridad: si el alta no pagó un bono, el barrido lo repone.</figcaption></figure>
+<ul>
+  <li><b>Puntos.</b> No los escribe el handler: al pasar la suscripción a <code>Active</code>, el interceptor (<code>MembershipPointsDeltas</code>) suma los puntos del producto al miembro, a su línea de patrocinio y a las piernas del binario.</li>
+  <li><b>Estadísticas.</b> Una sola fila de delta por alta; el job la expande en SQL por los ascendientes. Antes era una fila por ascendiente (29,4 millones con un millón de altas).</li>
+  <li><b>Rango.</b> La cola se llena en la activación, no en la fase 1, para no evaluar rangos por altas que nunca se pagan.</li>
+  <li><b>Sponsor Bonus</b> (Member + Builder diferencial) con nivel de pedido ≥ 2; <b>FSB</b> cuando el patrocinador tiene dos reclutas Elite/Turbo activos en una ventana abierta: mitad ahora y mitad retenida hasta la recompra.</li>
+  <li><b>Idempotencia.</b> Índice único <code>(SourceOrderId, CommissionTypeId)</code> en <code>CommissionEarnings</code>: si la activación corriera dos veces no habría comisión duplicada.</li>
+  <li>Otras comisiones (Boost, Car, Daily Residual) <b>no</b> salen del alta: el motor lee estas tablas en sus propios periodos.</li>
+</ul>
+
+<h3>4.6 Colocación en los árboles</h3>
+<p>Hay dos árboles. El <b>Enrollment Tree</b> (<code>GenealogyTree</code>, patrocinio) se escribe en la fase 1: el nodo cuelga del nodo vigente del patrocinador. El <b>binario</b> (<code>DualTeamTree</code>) <b>no</b> se toca en el alta: el patrocinador o el miembro colocan a mano en 30 días (<code>ReglasDelAlta.PlazoDeColocacionDias</code>); si no, <code>AutoPlacementJob</code> (BizCenter) coloca a los ambassadors activos vencidos. Los clientes nunca van al binario. Ninguna alta nace como raíz: sin patrocinador, cuelga del miembro corporativo.</p>
+
+<h3>4.7 Estados del pedido y de la membresía</h3>
+<figure><pre class="mermaid">
+stateDiagram-v2
+  direction LR
+  [*] --> Pending: fase 1
+  Pending --> Pending: fase 2 o tarjeta rechazada
+  Pending --> Completed: token o tarjeta real
+  Pending --> Processing: cripto o Entrax
+  Processing --> Completed: confirmación o paid
+  Completed --> Refunded: devolución total
+  Completed --> [*]
+</pre><figcaption>Figura 5. Estados de Orders en el alta. Mira que de Pending a Completed y de Processing a Completed se pasa con un UPDATE condicional: solo un pago gana.</figcaption></figure>
+<figure><pre class="mermaid">
+stateDiagram-v2
+  direction LR
+  [*] --> Pendiente: fase 1
+  Pendiente --> Activa: activación
+  Activa --> Cancelada: cancelación inmediata o programada
+  Activa --> Suspendida: admin suspende o termina
+  Suspendida --> Activa: admin reactiva
+  Cancelada --> [*]
+</pre><figcaption>Figura 6. Membresía y miembro vistos juntos (MembershipSubscriptions y MemberProfiles). La regla clave: entrar en Activa suma puntos y salir de ella revierte las comisiones del alta, pero el reverso solo actúa si el cobro fue hace 14 días o menos; volver a Activa no devuelve nada.</figcaption></figure>
+<p class="pequeno">Valores reales en el código: <code>OrderStatus</code> Pending=1, Paid=2, Processing=3, Completed=4, Cancelled=5, Refunded=6. <code>MembershipStatus</code> Active=1, Pending=2, OnHold=3, Cancelled=4, Expired=5, HoldByBilling=6. <code>MemberAccountStatus</code> Active=1, Inactive=2, Suspended=3, Terminated=4, Pending=5. Una cancelación deja al miembro <code>Inactive</code>; "Terminada" no se reactiva.</p>
+
+<h3>4.8 Reverso de las comisiones del alta</h3>
+<p>Una sola lógica, <code>SignupCommissionReversal</code> (Repository), que no guarda: guarda quien la llama junto con el cambio que la disparó. La ventana es <code>WindowDays = 14</code> contados <b>desde el cobro</b> (la activación de la suscripción; si no, el primer pago; si no, la fecha del pedido). Solo actúa sobre el <b>pedido de alta</b> (el primero del miembro por fecha).</p>
+<ul>
+  <li><b>Qué revierte:</b> Member Bonus, Builder Bonus de todos los niveles, el Fast Start donde contó el miembro (mitad pagada y partes retenidas) y la parte del Boost.</li>
+  <li><b>Cómo:</b> lo <code>Pending</code> u <code>OnHold</code> se cancela en sitio; lo <code>Paid</code> recibe un contra-asiento negativo. Idempotente (marca <code>[signup-reversal]</code>).</li>
+  <li><b>Disparadores:</b> cancelación inmediata y programada (SignupAPI), devolución total desde el admin (Billing), devolución o contracargo de la pasarela (SharedAPICenter), suspensión o terminación (AdminAPI) y ruta manual del motor (CommissionEngine).</li>
+</ul>
+
+<!-- ============================================================ 5 -->
+<h2 class="salto">5. Modelo de datos</h2>
+<figure><pre class="mermaid">
+erDiagram
+  MemberProfiles ||--|| AspNetUsers : "UserId"
+  MemberProfiles ||--o{ MembershipSubscriptions : "MemberId"
+  MembershipSubscriptions ||--o| SubscriptionBillingStates : "suscripción"
+  MemberProfiles ||--o| GenealogyTree : "nodo vigente"
+  MemberProfiles ||--o| DualTeamTree : "tras colocar"
+  MemberProfiles {
+    string MemberId
+    guid UserId
+    int Status
+    string SponsorMemberId
+    string ReplicateSiteSlug
+  }
+  MembershipSubscriptions {
+    int MembershipLevelId
+    int SubscriptionStatus
+    date RenewalDate
+  }
+  GenealogyTree {
+    string MemberId
+    string Node
+    string HierarchyPath
+  }
+  DualTeamTree {
+    string MemberId
+    string ParentMemberId
+    int Side
+  }
+</pre><figcaption>Figura 7a. El miembro y lo que cuelga de él. Mira que GenealogyTree se escribe en la fase 1, mientras que DualTeamTree solo existe tras la colocación.</figcaption></figure>
+<figure><pre class="mermaid">
+erDiagram
+  Orders ||--o{ OrderDetails : "OrderId"
+  OrderDetails }o--|| Products : "ProductId"
+  Products ||--o{ ProductTranslations : "ProductId"
+  Orders ||--o| CryptoPaymentConfirmations : "OrderId"
+  Orders ||--o{ EntraxPayments : "OrderId"
+  Orders ||--o{ CommissionEarnings : "SourceOrderId"
+  Orders {
+    string Id "signupId"
+    string MemberId
+    int Status
+    decimal TotalAmount
+  }
+  Products {
+    decimal SetupFee
+    decimal MonthlyFee
+    int MembershipLevelId
+  }
+  ProductTranslations {
+    string ProductId
+    string LanguageCode
+    string Description
+  }
+  CommissionEarnings {
+    string SourceOrderId
+    int CommissionTypeId
+    int Status
+  }
+</pre><figcaption>Figura 7b. El pedido del alta (Orders.Id = signupId) y lo que cuelga de él. Las comisiones se enlazan por SourceOrderId; el índice único (SourceOrderId, CommissionTypeId) es lo que las hace idempotentes.</figcaption></figure>
+
+<table>
+  <thead><tr><th>Tabla</th><th>Qué guarda</th><th>Cuándo se escribe</th></tr></thead>
+  <tbody>
+    <tr><td><code>MemberProfiles</code></td><td>El miembro: <code>MemberId</code> AMB-/MBR-, tipo, estado, patrocinador, sitio replicado, nivel de alta.</td><td>Fase 1, activación</td></tr>
+    <tr><td><code>AspNetUsers</code></td><td>La cuenta de Identity, inactiva hasta pagar; refresh token en hash.</td><td>Fase 1, fase 3</td></tr>
+    <tr><td><code>Orders</code> / <code>OrderDetails</code></td><td>El pedido del alta y sus líneas (<code>UnitPrice = SetupFee + MonthlyFee</code>).</td><td>Fases 1, 2, 3</td></tr>
+    <tr><td><code>MembershipSubscriptions</code></td><td>Nivel, estado, fechas de inicio, fin y renovación.</td><td>Fase 1, 2, activación</td></tr>
+    <tr><td><code>GenealogyTree</code></td><td>Árbol de patrocinio: <code>Node</code> y <code>HierarchyPath</code>.</td><td>Fase 1</td></tr>
+    <tr><td><code>DualTeamTree</code> / <code>PlacementLogs</code></td><td>Binario y recolocaciones.</td><td>Solo al colocar</td></tr>
+    <tr><td><code>CommissionCountDowns</code></td><td>Ventanas del FSB del ambassador (por <code>UserId</code>).</td><td>Fase 1</td></tr>
+    <tr><td><code>ProductTranslations</code></td><td>Descripción por idioma; índice único <code>(ProductId, LanguageCode)</code>.</td><td>Admin, migración</td></tr>
+    <tr><td><code>CryptoPaymentConfirmations</code>, <code>EntraxPayments</code>, <code>EntraxApiCalls</code></td><td>Pagos diferidos y bitácora de Entrax.</td><td>Fase 3 y liquidación</td></tr>
+    <tr><td><code>MemberStatistics</code>, <code>MemberStatisticDeltas</code>, <code>DualLegDeltas</code>, <code>RankEvaluationQueue</code></td><td>Puntos, estadísticas y cola de rango (los "eventos").</td><td>Activación e interceptor</td></tr>
+    <tr><td><code>CommissionEarnings</code></td><td>Member, Builder, FSB; índice único <code>(SourceOrderId, CommissionTypeId)</code>.</td><td>Activación, barridos, reverso</td></tr>
+    <tr><td><code>SignupRiskFingerprints</code>, <code>ErrorLogs</code></td><td>Antifraude y errores con <code>TraceId</code>.</td><td>Siempre</td></tr>
+  </tbody>
+</table>
+<p class="pequeno">Columnas completas, índices y quién escribe cada tabla: <code>signup.md</code> §4.</p>
+
+<!-- ============================================================ 6 -->
+<h2>6. API y pantallas</h2>
+<table>
+  <thead><tr><th>Método y ruta (SignupAPI)</th><th>Acceso</th><th>Qué hace</th><th>Quién la usa</th></tr></thead>
+  <tbody>
+    <tr><td><code>POST api/v1/signups/ambassador</code> · <code>/member</code></td><td>Anónimo, 5/min</td><td>Fase 1</td><td>Signup.razor · MemberJoin.razor</td></tr>
+    <tr><td><code>POST api/v1/signups/{id}/select-products</code></td><td>Anónimo</td><td>Fase 2</td><td>Las dos páginas</td></tr>
+    <tr><td><code>POST api/v1/signups/{id}/complete</code></td><td>Anónimo</td><td>Fase 3</td><td>Las dos páginas</td></tr>
+    <tr><td><code>GET api/v1/signups/products?countryIso2=&amp;lang=</code></td><td>Anónimo</td><td>Catálogo con total y desglose, descripción traducida</td><td>Las dos páginas</td></tr>
+    <tr><td><code>GET countries</code>, <code>membership-levels</code>, <code>crypto-deposit-addresses</code>, <code>payment-options</code></td><td>Anónimo</td><td>Datos de apoyo</td><td>Las dos páginas</td></tr>
+    <tr><td><code>POST validate-sponsor</code>, <code>validate-replicate-site</code>, <code>validate-token</code></td><td>Anónimo</td><td>Validaciones previas (solo patrocinadores activos)</td><td>Las dos páginas</td></tr>
+    <tr><td><code>GET {id}/entrax-status</code> · <code>POST entrax/callback</code></td><td>Anónimo; callback con firma <code>X-Signature</code></td><td>Estado del QR y aviso de Entrax</td><td>EntraxSignupFlow · Entrax</td></tr>
+    <tr><td><code>POST {id}/confirm-crypto-payment</code> · <code>entrax/{id}/recheck</code></td><td><code>CryptoPaymentApprovers</code></td><td>Activa un alta diferida</td><td>AdminAPI (reenvía)</td></tr>
+    <tr><td><code>POST api/v1/members/{id}/placement</code>, <code>membership/cancel</code></td><td>Sesión del miembro</td><td>Colocación y cancelación</td><td>BizCenter</td></tr>
+  </tbody>
+</table>
+<table>
+  <thead><tr><th>Pantalla</th><th>Proyecto</th><th>Para qué</th></tr></thead>
+  <tbody>
+    <tr><td><code>/ambassador-join/{SponsorSlug}</code>, <code>/member-join/{SponsorSlug}</code></td><td><span class="proy web">Signups.Client</span></td><td>Los asistentes.</td></tr>
+    <tr><td><code>/admin/billing/crypto-signups</code></td><td><span class="proy web">AdminWeb</span></td><td>Altas en cripto pendientes y confirmación.</td></tr>
+    <tr><td><code>/admin/billing/entrax-signups</code></td><td><span class="proy web">AdminWeb</span></td><td>Altas Entrax y Re-check (deja fila en <code>AuditTracking</code>).</td></tr>
+    <tr><td><code>/admin/security/flagged-signups</code></td><td><span class="proy web">AdminWeb</span></td><td>Huellas marcadas por el antifraude.</td></tr>
+    <tr><td><code>/admin/config/products</code> → Traducciones</td><td><span class="proy web">AdminWeb</span></td><td>Descripción por idioma (<code>GET/PUT/DELETE api/v1/admin/products/{id}/translations/{lang}</code>).</td></tr>
+    <tr><td><code>/admin/placement</code></td><td><span class="proy web">AdminWeb</span></td><td>Colocaciones pendientes en el binario.</td></tr>
+  </tbody>
+</table>
+<p class="pequeno">Lista completa con códigos de respuesta y líneas: <code>signup.md</code> §3.</p>
+
+<!-- ============================================================ 7 -->
+<h2>7. Procesos recurrentes</h2>
+<p>Todos se registran al arrancar con <code>RecurringJob.AddOrUpdate</code>, zona <code>America/New_York</code> (<code>HoraNuevaYork.Zona</code>, con horario de verano) y cola explícita.</p>
+<table>
+  <thead><tr><th>Job</th><th>Servicio / cola</th><th>Cron (NY)</th><th>Qué hace</th><th>Si falla</th></tr></thead>
+  <tbody>
+    <tr><td><code>apply-member-statistic-deltas</code></td><td>SignupAPI / signups</td><td>cada minuto</td><td>Deltas → <code>MemberStatistics</code> (MERGE) y cola de rango.</td><td>El patrocinador no ve su equipo crecer; los deltas esperan con <code>IsApplied = 0</code>.</td></tr>
+    <tr><td><code>entrax-signup-sweep</code></td><td>SignupAPI / signups</td><td>cada 2 min</td><td>Liquida pagos Entrax que nadie liquidó y re-mira los caducados recientes.</td><td>Altas pagadas sin activar; Re-check manual.</td></tr>
+    <tr><td><code>fsb-sweep</code></td><td>SignupAPI / signups</td><td>cada 5 min</td><td>Paga FSB que el alta no pagó; abre la ventana siguiente.</td><td>FSB tarde; se repone en la siguiente pasada.</td></tr>
+    <tr><td><code>builder-bonus-sweep</code></td><td>SignupAPI / signups</td><td>cada 10 min</td><td>Member/Builder que falten, solo pedidos de alta de los últimos 7 días.</td><td>Bono tarde; pasados 7 días hay que reponer a mano.</td></tr>
+    <tr><td><code>contest-points-sweep</code></td><td>SignupAPI / signups</td><td>cada 10 min</td><td>Puntos de concurso (VIP 1, Elite 6, Turbo 6).</td><td>Puntos tarde; índice único evita duplicados.</td></tr>
+    <tr><td><code>process-scheduled-cancellations</code></td><td>SignupAPI / signups</td><td>01:00</td><td>Cancela las programadas, resta estadísticas, para el cobro y revierte si ≤ 14 días.</td><td>Membresías activas de más; se recuperan al día siguiente.</td></tr>
+    <tr><td><code>apply-dual-leg-deltas</code></td><td>BizCenter / bizcenter</td><td>cada minuto</td><td>Puntos a las piernas del binario.</td><td>Piernas desactualizadas; apartados en <code>DualLegDeltaDeadLetters</code>.</td></tr>
+    <tr><td><code>auto-placement</code></td><td>BizCenter / bizcenter</td><td>00, 06, 12, 18</td><td>Coloca ambassadors activos con más de 30 días.</td><td>Siguen sin colocar hasta la próxima pasada.</td></tr>
+    <tr><td><code>process-rank-queue</code></td><td>RankEngine / rank</td><td>cada 5 min</td><td>Evalúa los rangos encolados.</td><td>Rango tarde; ver PDF del Rank Engine.</td></tr>
+  </tbody>
+</table>
+<figure><pre class="mermaid">
+flowchart LR
+  T0["10:00<br/>activación<br/>en la petición"] --> T1["10:01<br/>estadísticas de la línea<br/>y piernas del binario"]
+  T1 --> T5["10:05<br/>rango evaluado<br/>FSB repuesto si faltaba"]
+  T5 --> T10["10:10<br/>Builder y concursos<br/>repuestos si faltaban"]
+  T10 --> D30["día 30<br/>auto-placement<br/>en el binario"]
+</pre><figcaption>Figura 8. Línea de tiempo de un alta activada a las 10:00 (hora de Nueva York). En el peor caso, en diez minutos todo lo que el alta dejó encolado ya se aplicó. La colocación en el binario es la excepción: espera 30 días.</figcaption></figure>
+
+<!-- ============================================================ 8 -->
+<h2>8. Reglas, parámetros y decisiones del negocio</h2>
+<div class="caja decision"><span class="etiqueta">Decisión del negocio (Nick, 29-nov-2026)</span>
+<p>El alta cobra <b>cuota de alta + primera mensualidad</b> (<code>SetupFee + MonthlyFee</code>) y la pantalla muestra ese <b>total</b> con su desglose y, aparte, la mensualidad recurrente. La fórmula vive en dos sitios que deben coincidir: <code>SelectProductsHandler</code> (lo que se cobra) y <code>GetProductsHandler</code> (lo que se muestra); <code>PrecioDelAltaTests</code> lo vigila.</p></div>
+<div class="caja decision"><span class="etiqueta">Decisión del negocio (Nick, 29-nov-2026)</span>
+<p><b>Reversos solo dentro de 14 días</b> desde el cobro, iguales para cancelación, devolución, contracargo, suspensión y terminación, y revirtiendo todo lo del alta. Un solo sitio: <code>SignupCommissionReversal.WindowDays</code>.</p></div>
+<div class="caja decision"><span class="etiqueta">Decisión del negocio (Nick, 29-nov-2026)</span>
+<p><b>Alta sin patrocinador va al miembro corporativo</b> (<code>Signup.CorporateSponsorMemberId</code> en Global Parameters, o <code>ROOT001</code>). Ya no nacen raíces nuevas; sin corporativo activo el alta falla cerrada.</p></div>
+<div class="caja decision"><span class="etiqueta">Decisión del negocio (Nick, 30-nov-2026)</span>
+<p><b>El nombre del producto no se traduce, solo la descripción</b>: los nombres son marca, pero quien no lee inglés tiene que saber qué compra.</p></div>
+<div class="caja decision"><span class="etiqueta">Decisión del negocio (Nick, 29-nov-2026)</span>
+<p><b>Todas las horas en Nueva York</b>: datos (<code>IDateTimeProvider.Now</code>) y crons de Hangfire (<code>HoraNuevaYork.Zona</code>). <code>UtcNow</code> solo para JWT y protocolos.</p></div>
+<div class="caja decision"><span class="etiqueta">Regla fija del negocio</span>
+<p>Una comisión se enciende o se apaga <b>solo</b> con <code>CommissionTypes.IsActive</code> (base o admin), nunca con <code>appsettings</code>.</p></div>
+
+<table>
+  <thead><tr><th>Parámetro</th><th>Valor actual</th><th>Dónde se cambia</th></tr></thead>
+  <tbody>
+    <tr><td>Edad mínima del ambassador</td><td>18</td><td>Código (handler y validador)</td></tr>
+    <tr><td>Tarjeta en el alta</td><td>Apagada (<code>Signup:CardEnabled = false</code>) y pasarela stub</td><td>Configuración + pasarela real con 3DS</td></tr>
+    <tr><td>Entrax</td><td>Apagado; países <code>RU</code></td><td>Sección <code>Entrax</code> del appsettings</td></tr>
+    <tr><td>Monedas cripto</td><td>BTC, ETH, USDT; direcciones en <code>GlobalParameters</code></td><td>Código / Admin → Global Parameters</td></tr>
+    <tr><td>Antifraude</td><td>3 intentos en 24 h</td><td><code>FraudGuard:*</code> (defaults en código)</td></tr>
+    <tr><td>Plazo de colocación</td><td>30 días</td><td><code>ReglasDelAlta.PlazoDeColocacionDias</code> (+ 4 literales, ver §12)</td></tr>
+    <tr><td>Recolocación</td><td>Máx. 2, dentro de 72 h</td><td>Código</td></tr>
+    <tr><td>Primer periodo</td><td>1 mes desde la activación</td><td>Código</td></tr>
+    <tr><td>Línea que recibe aviso y cola de rango</td><td>10 niveles</td><td><code>GenealogyUpline</code></td></tr>
+    <tr><td>Subida de nivel autoservicio</td><td>Apagada</td><td><code>Membership:UpgradeEnabled</code></td></tr>
+  </tbody>
+</table>
+<p class="pequeno">Montos de bonos, promociones y regla del diferencial: <code>signup.md</code> §6 y los PDF de comisiones.</p>
+
+<!-- ============================================================ 9 -->
+<h2>9. Dónde revisar un error</h2>
+<p>Primero siempre el <code>traceId</code> de la respuesta: búscalo en <code>ErrorLogs.TraceId</code> y en los logs de SignupAPI.</p>
+<table>
+  <thead><tr><th>Síntoma</th><th>Dónde mirar</th><th>Causa típica</th></tr></thead>
+  <tbody>
+    <tr><td><code>400 SIGNUP_BLOCKED</code></td><td><code>SignupRiskFingerprints</code> (<code>IsFlagged</code>); <code>/admin/security/flagged-signups</code></td><td>Tres intentos con la misma huella en 24 h. <code>Cleared = 1</code> libera.</td></tr>
+    <tr><td><code>SPONSOR_NOT_FOUND</code></td><td><code>MemberProfiles.Status</code> del patrocinador</td><td>No existe o no está activo.</td></tr>
+    <tr><td><code>503 CORPORATE_SPONSOR_NOT_CONFIGURED</code></td><td><code>GlobalParameters</code> y estado del corporativo</td><td>Corporativo inexistente o inactivo.</td></tr>
+    <tr><td><code>EMAIL_TAKEN</code> y "nunca terminé"</td><td><code>AspNetUsers</code>, <code>Orders</code> en <code>Pending</code> de ese correo</td><td>Una fase 1 anterior que sí terminó.</td></tr>
+    <tr><td><code>409 SIGNUP_SPONSOR_BUSY</code> / <code>SIGNUP_EMAIL_BUSY</code></td><td>Candados de SQL</td><td>Candado ocupado más de 15 s: reintentar.</td></tr>
+    <tr><td><code>503 CARD_GATEWAY_NOT_CHARGING</code></td><td><code>ErrorLogs</code> (<code>CodeSection = CompleteSignupHandler</code>)</td><td>Interruptor encendido con la pasarela stub.</td></tr>
+    <tr><td>Cripto que nunca se activa</td><td><code>CryptoPaymentConfirmations</code>, <code>Orders.Status = 3</code></td><td>Nadie confirmó en el admin.</td></tr>
+    <tr><td>Entrax pagó y no activó</td><td><code>EntraxPayments</code>, <code>EntraxApiCalls</code>, <code>/hangfire</code></td><td>Pago <code>ToReview</code> (importe, moneda, pedido ya activado) o job parado.</td></tr>
+    <tr><td>Pagó y no puede entrar</td><td><code>AspNetUsers.IsActive</code>, <code>EmailConfirmed</code></td><td>Un Re-check de un pago <code>Paid</code> lo repara.</td></tr>
+    <tr><td>Patrocinador no ve su equipo</td><td><code>MemberStatisticDeltas</code> con <code>IsApplied = 0</code></td><td>Job <code>apply-member-statistic-deltas</code> parado.</td></tr>
+    <tr><td>No aparece en el binario</td><td><code>DualTeamTree</code>, <code>/admin/placement</code></td><td>Normal hasta colocarlo (30 días).</td></tr>
+    <tr><td>Falta Member/Builder/FSB</td><td><code>CommissionEarnings</code> por <code>SourceOrderId</code>; <code>CommissionTypes.IsActive</code></td><td>Tipo apagado, upline no calificado, nivel &lt; 2, o no es pedido de alta.</td></tr>
+    <tr><td>Cancelación que no revirtió</td><td>Notas <code>[signup-reversal]</code></td><td>Cobro de hace más de 14 días o no es el pedido de alta.</td></tr>
+    <tr><td>Job en <code>JobLoadException</code></td><td><code>/hangfire</code></td><td>Lo encoló otro servicio que no carga el ensamblado de SignupAPI (abierto, §12).</td></tr>
+    <tr><td>La página sale en otro idioma</td><td>Cookie <code>.AspNetCore.Culture</code>, <code>/appsettings.json</code> del host (clave <code>Culture</code>)</td><td>Sin cookie manda <code>Accept-Language</code>; un idioma no soportado cae a inglés.</td></tr>
+    <tr><td>Descripción de producto en inglés</td><td><code>ProductTranslations</code> del producto e idioma</td><td>Sin fila (o se borró), o caché de 1 h.</td></tr>
+  </tbody>
+</table>
+<p class="pequeno">Tabla completa de códigos: <code>signup.md</code> §7.</p>
+
+<!-- ============================================================ 10 -->
+<h2>10. Dónde modificar</h2>
+<table>
+  <thead><tr><th>Quiero cambiar…</th><th>Archivo / tabla / pantalla</th><th>Prueba que lo cubre</th></tr></thead>
+  <tbody>
+    <tr><td>Campos o validaciones del formulario</td><td><code>SignupAPI/DTOs/*</code>, <code>DTOs/Validators/*</code>; <code>Signup.razor</code>, <code>MemberJoin.razor</code></td><td><code>Validators/*</code>, <code>CamposDeLaFase1BloqueadosTests</code></td></tr>
+    <tr><td>Qué crea la fase 1</td><td><code>SignupAmbassadorHandler</code>, <code>SignupMemberHandler</code>, <code>SignupAccount</code></td><td><code>AltaAtomicaYCorporativaTests</code>, <code>SqlServerAltasConcurrentesTests</code></td></tr>
+    <tr><td>Patrocinador o corporativo</td><td><code>SignupSponsor.cs</code>; <code>GlobalParameters</code></td><td><code>AltaAtomicaYCorporativaTests</code>, <code>ValidateSponsorHandlerTests</code></td></tr>
+    <tr><td>Fórmula del total</td><td><code>SelectProductsHandler</code> <b>y</b> <code>GetProductsHandler</code>; subir versión de <code>CacheKeys.SignupProducts</code> si cambia el DTO</td><td><code>PrecioDelAltaTests</code>, <code>SelectProductsHandlerTests</code></td></tr>
+    <tr><td>Precio o puntos de un producto</td><td>Tabla <code>Products</code> (admin)</td><td>—</td></tr>
+    <tr><td>Descripción en otro idioma</td><td>Admin → Productos → Traducciones</td><td><code>ProductTranslationsTests</code>, <code>DescripcionTraducidaTests</code></td></tr>
+    <tr><td>Un texto de la pantalla</td><td>Clave <code>Signup.*</code> en los nueve <code>LiteResources*.resx</code></td><td><code>RecursosDelAltaTests</code>, <code>PaginasDelAltaLocalizadasTests</code></td></tr>
+    <tr><td>Un código de error nuevo</td><td><code>Signup.Error.{CODIGO}</code> en los nueve resx y en <code>RecursosDelAltaTests.CodigosDeError</code></td><td><code>RecursosDelAltaTests</code></td></tr>
+    <tr><td>Ventana de país o selector de idioma</td><td><code>SelectorDePais.razor</code>; <code>LanguageSwitcher.razor</code>, <code>BanderaDeIdioma.razor</code></td><td><code>IdiomaDelAltaTests</code>, <code>PaginasDelAltaLocalizadasTests</code></td></tr>
+    <tr><td>Métodos de pago</td><td><code>CompleteSignupHandler</code>, <code>DTOs/PaymentMethodType.cs</code></td><td><code>MetodosAdmitidosEnElAltaTests</code>, <code>TarjetaSinCobroRealTests</code></td></tr>
+    <tr><td>Qué hace la activación</td><td><code>SignupActivationService.cs</code> (único sitio)</td><td><code>ActivacionUnDeltaPorAltaTests</code>, <code>CompleteSignupHandlerTests</code></td></tr>
+    <tr><td>Liquidación de Entrax</td><td><code>Services/Entrax/EntraxSignupSettlement.cs</code></td><td><code>EntraxSignupSettlementTests</code>, <code>SqlServerEntraxSettlementTests</code></td></tr>
+    <tr><td>Reverso de 14 días</td><td><code>Repository/Services/Commissions/SignupCommissionReversal.cs</code></td><td><code>SignupCommissionReversalTests</code> y las de cada disparador</td></tr>
+    <tr><td>Encender o apagar un bono</td><td>Solo <code>CommissionTypes.IsActive</code></td><td>—</td></tr>
+    <tr><td>Frecuencia de un job</td><td><code>SignupAPI/Program.cs</code> (o el del servicio dueño)</td><td>—</td></tr>
+  </tbody>
+</table>
+
+<!-- ============================================================ 11 -->
+<h2>11. Pruebas</h2>
+<p><span class="proy prueba">MLMConquerorGlobalEdition.Signups.Tests</span>: 150 archivos y 1.078 pruebas (<code>[Fact]</code>, <code>[Theory]</code>, <code>[SqlServerFact]</code>). EF InMemory, Moq, FluentAssertions y bUnit para las páginas.</p>
+<pre>dotnet test MLMConquerorGlobalEdition.Signups.Tests
+dotnet test MLMConquerorGlobalEdition.Signups.Tests --filter "FullyQualifiedName~Features.Signups"
+dotnet test MLMConquerorGlobalEdition.Signups.Tests --filter "FullyQualifiedName~Localizacion"</pre>
+<table>
+  <thead><tr><th>Grupo</th><th>Clases clave</th><th>Cubre</th></tr></thead>
+  <tbody>
+    <tr><td>Fase 1</td><td><code>SignupAmbassadorHandlerTests</code>, <code>AltaAtomicaYCorporativaTests</code></td><td>Edad, correo, patrocinador, corporativo, atomicidad con Identity.</td></tr>
+    <tr><td>Precio y productos</td><td><code>PrecioDelAltaTests</code>, <code>SelectProductsHandlerTests</code>, <code>DescripcionTraducidaTests</code></td><td>Total = alta + mensualidad en pantalla y pedido; traducción por idioma.</td></tr>
+    <tr><td>Fase 3 y pagos</td><td><code>CompleteSignupHandlerTests</code>, <code>TarjetaSinCobroRealTests</code>, <code>AltaPorCriptoTests</code></td><td>Cada método, interruptores, canje.</td></tr>
+    <tr><td>Entrax</td><td>31 archivos en <code>Entrax/</code></td><td>Checkout, firma, liquidación simultánea, barrido, QR sustituido.</td></tr>
+    <tr><td>Comisiones y reverso</td><td><code>SponsorBonusServiceTests</code>, <code>FastStartReglaUnicaTests</code>, <code>SignupCommissionReversalTests</code></td><td>Regla única, promociones, ventana de 14 días.</td></tr>
+    <tr><td>Idioma</td><td><code>RecursosDelAltaTests</code>, <code>PaginasDelAltaLocalizadasTests</code>, <code>IdiomaDelAltaTests</code></td><td>Paridad de los nueve resx, páginas en cada idioma, <code>/culture</code>, banderas SVG, <code>data-enhance-nav</code>, país recordado.</td></tr>
+    <tr><td>Host</td><td><code>RebotePortalSessionBounceTests</code>, <code>ConfiguracionDelClienteTests</code></td><td>Rebote de sesión, appsettings del cliente.</td></tr>
+  </tbody>
+</table>
+<div class="caja ojo"><span class="etiqueta">Las de SQL Server</span>
+<p>17 pruebas en 9 archivos llevan <code>[SqlServerFact]</code> (<code>Helpers/SqlServerPrueba.cs</code>): corren contra la base local (o <code>MLM_TEST_SQLSERVER</code>), escriben datos sintéticos y los borran; sin SQL Server se <b>saltan</b>. Son las únicas que prueban la exclusión real: el UPDATE condicional del pedido, <code>sp_getapplock</code> del patrocinador y del correo, la liquidación simultánea de Entrax y el SQL de las traducciones iniciales. InMemory no tiene ninguna de esas cosas.</p></div>
+<p class="pequeno">Otras pruebas relacionadas: BizCenter.Tests <code>Binario/*</code>, AdminAPI.Tests (colocación, suspensión, <code>ProductTranslationsTests</code>), Billing.Tests (devolución) y CommissionEngine.Tests. No hay pruebas de <code>ContestPointsSweepJob</code>.</p>
+
+<!-- ============================================================ 12 -->
+<h2>12. Riesgos y pendientes abiertos</h2>
+<div class="caja riesgo"><span class="etiqueta">Riesgo abierto: jobs con JobLoadException</span>
+<p><code>fsb-sweep</code>, <code>builder-bonus-sweep</code>, <code>contest-points-sweep</code> y <code>entrax-signup-sweep</code> viven en el ensamblado de SignupAPI. Si los encola el planificador de otro servicio, quedan en <code>JobLoadException</code>. Arreglo conocido: clase en Repository detrás de una interfaz y cola explícita (patrón de 34d64ee).</p></div>
+<div class="caja riesgo"><span class="etiqueta">Riesgo abierto: índice sin aplicar</span>
+<p>La migración <code>IndiceContadoresPorMiembro</code> (índice en <code>CommissionCountDowns.MemberId</code>) está creada pero no aplicada en cada base: la búsqueda del FSB recorre la tabla.</p></div>
+<div class="caja riesgo"><span class="etiqueta">Pendiente: tarjeta con cobro real</span>
+<p>Falta la pasarela con 3DS Global de Spreedly que implemente <code>ISignupCardGateway</code> con <code>ChargesRealMoney = true</code>. Hasta entonces la tarjeta no se ofrece y la tokenización del navegador es simulada.</p></div>
+<div class="caja riesgo"><span class="etiqueta">Restos de reglas repetidas</span>
+<p>El plazo de 30 días sigue como literal en cuatro handlers de BizCenter y AdminAPI; <code>ReglasDelAlta.VentanaDeReversionDias</code> y <code>NivelesConFastStart</code> repiten valores que nadie lee. Sin daño hoy (coinciden), pero cambiar uno sin el otro rompería la regla.</p></div>
+<div class="caja ojo"><span class="etiqueta">Traducciones que no siguen al inglés</span>
+<p>Si cambia la descripción en inglés de un producto, las traducciones quedan viejas hasta que alguien las revise en el admin.</p></div>
+
+<!-- ============================================================ 13 -->
+<h2>13. Glosario</h2>
+<table>
+  <thead><tr><th>Término</th><th>Qué es</th></tr></thead>
+  <tbody>
+    <tr><td>Alta (<code>Signup</code>)</td><td>El proceso de inscribirse; también el pedido que lo representa.</td></tr>
+    <tr><td>Ambassador (<code>MemberType.Ambassador</code>)</td><td>Distribuidor: cobra comisiones, tiene sitio replicado y va al binario.</td></tr>
+    <tr><td>Cliente (<code>MemberType.ExternalMember</code>)</td><td>Quien compra la membresía sin ser distribuidor. Ruta <code>/member-join</code>.</td></tr>
+    <tr><td>Identificador del alta (<code>signupId</code>)</td><td>El <code>Orders.Id</code> del pedido creado en la fase 1.</td></tr>
+    <tr><td>Patrocinador (<code>SponsorMemberId</code>)</td><td>Quien invita; su slug va en la URL.</td></tr>
+    <tr><td>Miembro corporativo (<code>Signup.CorporateSponsorMemberId</code>, <code>ROOT001</code>)</td><td>El patrocinador de las altas sin patrocinador.</td></tr>
+    <tr><td>Sitio replicado (<code>ReplicateSiteSlug</code>)</td><td>La dirección personal del ambassador.</td></tr>
+    <tr><td>Árbol de patrocinio (<code>GenealogyTree</code>, Enrollment Tree)</td><td>Quién inscribió a quién. Se escribe en la fase 1.</td></tr>
+    <tr><td>Binario (<code>DualTeamTree</code>, Dual Team)</td><td>Árbol de dos piernas; se coloca a mano o con <code>auto-placement</code>.</td></tr>
+    <tr><td>Activación (<code>SignupActivationService</code>)</td><td>El paso que vuelve activo al miembro y dispara todo lo demás.</td></tr>
+    <tr><td>Delta (<code>MemberStatisticDeltas</code>, <code>DualLegDeltas</code>)</td><td>Cambio pendiente de aplicar que un job vacía; hace de "evento".</td></tr>
+    <tr><td>Bono de patrocinio (<code>BonoDePatrocinio</code>)</td><td>Member Bonus (patrocinador directo) y Builder Bonus diferencial (línea).</td></tr>
+    <tr><td>Fast Start Bonus (<code>FastStartReglas</code>, FSB)</td><td>Bono por dos reclutas Elite/Turbo en una ventana; mitad retenida.</td></tr>
+    <tr><td>Reverso del alta (<code>SignupCommissionReversal</code>)</td><td>Deshacer las comisiones del alta si se cancela o devuelve en 14 días.</td></tr>
+    <tr><td>Selector de país (<code>SelectorDePais</code>)</td><td>La ventana común de las dos altas para elegir país.</td></tr>
+    <tr><td>Selector de idioma (<code>LanguageSwitcher</code>)</td><td>El desplegable de idiomas, común a portales y alta.</td></tr>
+    <tr><td>Bandera de idioma (<code>BanderaDeIdioma</code>)</td><td>Bandera SVG dentro del marcado.</td></tr>
+    <tr><td>País recordado (<code>PaisRecordado</code>)</td><td>País en el <code>sessionStorage</code> de la pestaña.</td></tr>
+    <tr><td>Prerender (<code>InteractiveWebAssembly</code>)</td><td>El servidor pinta el HTML; el navegador lo vuelve interactivo.</td></tr>
+    <tr><td>Traducción de producto (<code>ProductTranslations</code>)</td><td>Descripción del producto en uno de los ocho idiomas no ingleses.</td></tr>
+    <tr><td>Huella (<code>SignupRiskFingerprints</code>)</td><td>Registro antifraude de cada intento.</td></tr>
+    <tr><td>Hora de Nueva York (<code>HoraNuevaYork</code>, <code>IDateTimeProvider.Now</code>)</td><td>La hora de todo el sistema.</td></tr>
+  </tbody>
+</table>
+
+<script>
+mermaid.initialize({ startOnLoad: true, theme: 'neutral', securityLevel: 'strict',
+  fontFamily: 'Segoe UI', flowchart: { htmlLabels: false, curve: 'basis' }, sequence: { mirrorActors: false } });
+</script>
+</body>
+</html>

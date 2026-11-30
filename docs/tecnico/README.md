@@ -19,6 +19,8 @@
 | [rank-engine.md](rank-engine.md) | Rank Engine: rango calificado, de por vida y perseguido, topes por pierna y rama, cola y barrido, Rank Achievement Bonus. |
 | [daily-residual.md](daily-residual.md) | Daily Residual y la foto diaria de puntos (DailyPointsSnapshots): cálculo, escritura con SWITCH, 45 días, pantallas del pasado. |
 
+**Versión en PDF para leer (30-nov-2026):** `docs/tecnico/pdf/` tiene un PDF por parte, pensado para quien llega nuevo: diagramas de relaciones, secuencia, datos y estados; el porqué de cada regla; a qué proyecto pertenece cada pieza y los estándares de cada servicio. Empezar por `00-arquitectura-general.pdf`; luego 01-signup, 02-rank-engine, 03-daily-residual, 04-comisiones-general y 05 a 10 (un PDF por bono). Las fuentes son HTML en `pdf/fuentes/` (misma hoja `pdf/estilo.css`, Mermaid); se rearman con `cd docs/tecnico/pdf && python armar.py [filtro]` (Edge sin cabecera + PyMuPDF, avisa si un diagrama tiene error). Si cambia el código, se actualiza el HTML y se rearma.
+
 Cada documento sigue el mismo orden: cómo funciona, partes y proyectos, API, tablas, procesos recurrentes, reglas y parámetros, dónde revisar un error, dónde modificar, pruebas. Las referencias `ruta:línea` apuntan al código de master 65d9ae4 (29-nov-2026) y pueden moverse con cambios posteriores.
 
 ## 2. Hora del sistema

@@ -1,0 +1,505 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<title>Comisiones: Boost Bonus</title>
+<link rel="stylesheet" href="../estilo.css">
+<style>@page { @top-left { content: "Comisiones: Boost Bonus"; font: 8pt "Segoe UI", sans-serif; color: #6b7280; } }
+/* Locales: que un diagrama alto no ocupe varias paginas */
+figure svg { max-height: 190mm; }
+td.num, th.num { text-align: right; }</style>
+<script src="https://cdn.jsdelivr.net/npm/mermaid@11.4.1/dist/mermaid.min.js"></script>
+</head>
+<body>
+
+<section class="portada">
+  <div>
+    <div class="serie">Documentación técnica interna · Parte 07</div>
+    <div class="titulo">Comisiones: Boost Bonus</div>
+    <div class="bajada">El bono semanal de liderazgo: cuántas altas Elite o Turbo le cuentan a cada upline Gold o Platinum, con tope por pierna, pagando solo el nivel más alto y reteniendo la mitad hasta que cada alta recompre.</div>
+  </div>
+  <div class="datos">
+    <p><span class="sello">INTERNO — NO VIAJA AL CLIENTE</span></p>
+    <p>Código de referencia: <b>master b93fbb4</b> · 30-nov-2026 (hora de Nueva York)</p>
+    <p>Servicios: <b>CommissionEngine, Repository, Billing, BizCenter, AdminAPI</b> · Lectura estimada: <b>25 min</b></p>
+    <p>Referencia exhaustiva: <b>docs/tecnico/comisiones-boost.md</b> · Lo común: <b>Parte 04 (comisiones-general)</b></p>
+  </div>
+</section>
+
+<section class="indice">
+  <h1>Contenido</h1>
+  <ol>
+    <li>En una página</li>
+    <li>Dónde vive cada cosa (proyectos y relaciones)</li>
+    <li>Arquitectura y estándares de los servicios involucrados</li>
+    <li>Cómo funciona, paso a paso, y por qué (con un ejemplo numérico)</li>
+    <li>Modelo de datos</li>
+    <li>API y pantallas</li>
+    <li>Procesos recurrentes</li>
+    <li>Reglas, parámetros y decisiones del negocio</li>
+    <li>Dónde revisar un error</li>
+    <li>Dónde modificar</li>
+    <li>Pruebas y el emulador de recompras</li>
+    <li>Riesgos y pendientes abiertos</li>
+    <li>Glosario</li>
+  </ol>
+  <div class="caja idea"><span class="etiqueta">Antes de empezar</span>
+    <p>Lo común a todas las comisiones está en la <b>Parte 04 (comisiones-general)</b>: <code>CommissionTypes</code> con <code>IsActive</code> como único interruptor, estados de una ganancia, pago manual desde el admin, reverso a 14 días, <code>CommissionPeriodRuns</code> y la arquitectura del CommissionEngine. La maquinaria de mitades retenidas (<code>RebillHolds</code> y <code>RebillHoldResolver</code>) es la del Fast Start y está explicada con detalle en la <b>Parte 06 §4.6</b>; aquí se resume.</p>
+  </div>
+</section>
+
+<h2>1. En una página</h2>
+<div class="tarjetas">
+  <div class="tarjeta"><b>Qué hace</b><span>Cada semana cerrada paga al upline Gold que juntó 6 altas Elite/Turbo que le cuentan ($600) o al Platinum que juntó 12 ($1.200). Si llega a los dos, solo Platinum.</span></div>
+  <div class="tarjeta"><b>Quién lo usa</b><span>Lo cobran los uplines con rango de por vida Gold o más. Lo ven en el BizCenter (<code>/commissions/boost</code>), semana por semana; el admin, en el perfil del miembro.</span></div>
+  <div class="tarjeta"><b>Cuándo corre</b><span>Barrido cada 5 minutos sobre las 4 semanas cerradas anteriores (lo calcula en su primera pasada del lunes) y job de respaldo los lunes a las 02:00, hora de Nueva York.</span></div>
+  <div class="tarjeta"><b>Dónde vive</b><span>Cálculo en <span class="proy api">CommissionEngine</span> (<code>CalculateBoostBonusHandler</code>); regla de créditos en <span class="proy datos">Repository</span> (<code>BoostCreditos</code>), compartida con la pantalla.</span></div>
+  <div class="tarjeta"><b>Qué dispara</b><span>Primera mitad <code>Pending</code> pagable el 30 o el 15 según el cierre; una parte <code>OnHold</code> por alta contada que espera su recompra; la marca de semana calculada.</span></div>
+  <div class="tarjeta"><b>Qué decide el negocio</b><span>Monto, meta, tope por pierna, rango exigido y encendido, en <code>CommissionTypes</code> 26 (Gold) y 27 (Platinum).</span></div>
+</div>
+
+<h3>Ideas clave</h3>
+<ol>
+  <li><b>Semana de lunes 00:00 a lunes 00:00</b> en hora de Nueva York. Solo semanas cerradas; cualquier fecha pedida se lleva a su lunes.</li>
+  <li><b>A quién le cuenta cada alta</b> (<code>BoostCreditos</code>): sube por el árbol de inscripción y se la lleva el primer upline con rango para el nivel; un Platinum que aparece primero la cuenta <b>en los dos niveles</b>; un Gold la cuenta en Gold y se sigue subiendo para Platinum.</li>
+  <li><b>Tope por pierna:</b> de una misma pierna cuentan como mucho la mitad de la meta (3 en Gold, 6 en Platinum).</li>
+  <li><b>Paga el más alto:</b> cuenta en ambos niveles, pero si el mismo upline califica los dos, cobra solo Platinum.</li>
+  <li><b>Mitad ahora, mitad retenida</b>, repartida entre <b>todas</b> las altas contadas del nivel pagado; cada parte espera la recompra de su alta.</li>
+  <li><b>Una vez por semana:</b> la marca en <code>CommissionPeriodRuns</code> se guarda junto con los pagos; o queda todo o nada.</li>
+</ol>
+
+<h2>2. Dónde vive cada cosa</h2>
+<figure><pre class="mermaid">
+flowchart LR
+  J[boost-bonus<br/>lunes 02:00] --> H[CalculateBoostBonusHandler<br/>CommissionEngine]
+  S[boost-bonus-sweep<br/>cada 5 min] --> H
+  M[POST calculate/boost-bonus<br/>admin] --> H
+  H --> BC[BoostCreditos<br/>Repository]
+  H --> CV[CaminosVigentes<br/>Repository]
+  H --> RH[RebillHolds<br/>Repository]
+  H --> CE[(CommissionEarnings)]
+  H --> PR[(CommissionPeriodRuns)]
+  REN[Renovación cobrada<br/>Billing] --> RHR[RebillHoldResolver<br/>Repository]
+  RHR --> CE
+  CS[CommissionsService<br/>Repository] --> BC
+  CS --> CV
+  UI[BoostBonusReport<br/>BizCenter y AdminWeb] --> CS
+</pre><figcaption>Figura 1. Mira las dos flechas hacia <code>BoostCreditos</code> y <code>CaminosVigentes</code>: el motor y la pantalla usan la misma regla y el mismo árbol, para que la pantalla diga lo que paga el motor.</figcaption></figure>
+
+<table>
+  <thead><tr><th>Pieza</th><th>Proyecto</th><th>Capa</th><th>Para qué</th></tr></thead>
+  <tbody>
+    <tr><td><code>CalculateBoostBonusHandler</code> + <code>CalculateBoostBonusCommand</code></td><td><span class="proy api">CommissionEngine</span></td><td>MediatR command</td><td>Calcula una semana.</td></tr>
+    <tr><td><code>BoostBonusJob</code></td><td><span class="proy api">CommissionEngine</span></td><td>Job, cola <code>commissions</code></td><td>Lunes 02:00: la semana que cerró ayer.</td></tr>
+    <tr><td><code>BoostBonusSweepJob</code></td><td><span class="proy api">CommissionEngine</span></td><td>Job, cola <code>commissions</code></td><td>Cada 5 min: las 4 semanas cerradas anteriores.</td></tr>
+    <tr><td><code>ResultadoDelJob</code></td><td><span class="proy api">CommissionEngine</span></td><td>Regla de jobs</td><td>Qué resultado es error real y hace fallar el job.</td></tr>
+    <tr><td><code>BoostCreditos</code></td><td><span class="proy datos">Repository</span></td><td>Regla de dominio (estática, pura)</td><td>A quién le cuenta cada alta y tope por pierna.</td></tr>
+    <tr><td><code>CaminosVigentes</code></td><td><span class="proy datos">Repository</span></td><td>Consulta</td><td>Camino del nodo vigente de cada alta.</td></tr>
+    <tr><td><code>RebillHolds</code>, <code>CommissionPaymentDates</code>, <code>RebillHoldResolver</code></td><td><span class="proy datos">Repository</span></td><td>Regla / servicio</td><td>Retener, fechas de pago del Boost, liberar o vencer.</td></tr>
+    <tr><td><code>SignupCommissionReversal</code></td><td><span class="proy datos">Repository</span></td><td>Regla de dominio</td><td>Reverso de la parte (o del bono) si se revierte un alta contada.</td></tr>
+    <tr><td><code>CommissionsService</code></td><td><span class="proy datos">Repository</span></td><td>Servicio de consulta</td><td>Datos de la pantalla por semana.</td></tr>
+    <tr><td><code>CommissionPeriodRun</code></td><td><span class="proy dominio">Domain</span></td><td>Entidad</td><td>Marca de semana calculada (<code>Bonus = "Boost"</code>).</td></tr>
+    <tr><td><code>RecurringChargeWorker</code>, <code>DownstreamTriggers</code>, <code>CommissionTriggerDispatcher</code>, <code>RebillHoldSweepJob</code></td><td><span class="proy api">Billing</span></td><td>Pipeline / job</td><td>Disparador de la recompra y barrido de retenciones.</td></tr>
+    <tr><td><code>GetBoostBonus*</code></td><td><span class="proy api">BizCenter</span></td><td>MediatR queries</td><td>API del miembro.</td></tr>
+    <tr><td><code>AdminMemberCommissionsController</code></td><td><span class="proy api">AdminAPI</span></td><td>Controlador</td><td>API admin (mismo servicio).</td></tr>
+    <tr><td><code>BoostBonusReport.razor</code>, <code>PeriodNavigator.razor</code></td><td><span class="proy web">SharedComponents</span></td><td>Componentes Blazor</td><td>Pantalla compartida y navegación por semanas.</td></tr>
+  </tbody>
+</table>
+
+<h2>3. Arquitectura y estándares de los servicios involucrados</h2>
+<p>El patrón general está en la <b>Parte 00</b> y la arquitectura del motor de comisiones en la <b>Parte 04</b>. Lo propio del Boost, verificado en el código:</p>
+<ul>
+  <li><b>CommissionEngine:</b> <code>Features/CalculateBoostBonus/</code> (command + handler); <code>CommissionsController</code> solo hace <code>_mediator.Send</code> y responde <code>ApiResponse&lt;CalculationResultResponse&gt;</code>, 400 con el código si falla; roles <code>SuperAdmin,Admin</code>. MediatR con <code>ErrorHandlingBehavior</code>; <code>IDateTimeProvider</code> singleton con <code>Now = HoraNuevaYork.Ahora</code>; <code>MigrateAsync()</code> al arrancar.</li>
+  <li><b>Hangfire:</b> el servidor del motor solo escucha la cola <code>commissions</code>; los recurrentes se registran con <code>QueueName = "commissions"</code> y <code>TimeZone = HoraNuevaYork.Zona</code> (<code>Program.cs</code>). El barrido lleva <code>[DisableConcurrentExecution(600)]</code>.</li>
+  <li><b>Jobs que fallan de verdad:</b> <code>ErrorHandlingBehavior</code> convierte cualquier excepción en <code>INTERNAL_ERROR</code>; si el job solo lo escribiera en el log, Hangfire lo daría por bueno. <code>ResultadoDelJob.EsError</code> decide: todo lo que no sea éxito ni un código esperado (<code>ALREADY_CALCULATED</code>, <code>NO_BOOST_TYPES</code>) lanza <code>CalculoFallidoException</code> y Hangfire reintenta. El barrido intenta las 4 semanas y falla al final si alguna tuvo error real.</li>
+  <li><b>Regla pura compartida:</b> <code>BoostCreditos.DeUnAlta</code> y <code>Contados</code> no tocan la base; el motor y la pantalla (<code>CommissionsService.SemanaBoostAsync</code>) les pasan los caminos y los rangos que leyeron. <b>Por qué:</b> antes la pantalla y el motor contaban distinto; con una sola función y la misma fuente del árbol (<code>CaminosVigentes</code>) no pueden divergir.</li>
+  <li><b>Componente unificado:</b> BizCenter (queries MediatR con el <code>MemberId</code> del token) y AdminAPI (servicio directo con el <code>memberId</code> de la ruta) pintan el mismo <code>BoostBonusReport.razor</code> con otro <code>ApiBaseUrl</code>.</li>
+</ul>
+
+<h2>4. Cómo funciona, paso a paso, y por qué</h2>
+<h3>4.1 El cálculo de una semana</h3>
+<figure><pre class="mermaid">
+sequenceDiagram
+    autonumber
+    participant J as Job o barrido
+    participant H as Handler
+    participant DB as Base
+    participant B as BoostCreditos
+    J->>H: semana (lunes)
+    H->>H: ¿cerró? si no, WEEK_NOT_CLOSED
+    H->>DB: tipos Boost activos
+    H->>DB: ¿ya calculada?
+    H->>DB: altas Elite/Turbo de la semana
+    H->>DB: caminos vigentes y rangos
+    H->>B: DeUnAlta por cada alta
+    H->>B: Contados con tope por pierna
+    H->>H: califica y deja el nivel más alto
+    H->>DB: mitades, partes y marca en un guardado
+</pre><figcaption>Figura 2. El orden importa: primero se descarta lo que no toca (semana abierta, bono apagado, ya calculada) y solo después se lee el árbol.</figcaption></figure>
+<ol>
+  <li><b>Semana:</b> la <code>PeriodDate</code> se lleva al lunes de su semana; sin fecha, la última semana cerrada (lunes de esta semana − 7). Fin = inicio + 7 días.</li>
+  <li><b>Semana cerrada:</b> si el fin es posterior a ahora → <code>WEEK_NOT_CLOSED</code>; no calcula ni marca.</li>
+  <li><b>Tipos Boost:</b> activos, <code>!IsPaidOnSignup &amp;&amp; !ResidualBased &amp;&amp; !IsSponsorBonus &amp;&amp; TriggerOrder &gt; 0</code>, ordenados por <code>LifeTimeRank</code> y luego <code>NewMembers</code>. Sin tipos → <code>NO_BOOST_TYPES</code>.</li>
+  <li><b>¿Ya calculada?</b> Ganancias de esos tipos con <code>PeriodDate</code> = lunes o fila <code>CommissionPeriodRuns ("Boost", lunes)</code> → <code>ALREADY_CALCULATED</code>.</li>
+  <li><b>Altas de la semana:</b> miembros con <code>EnrollDate</code> en la semana y algún pedido <code>Completed</code> con un producto de nivel 3 o 4. Sin altas, marca la semana y sale.</li>
+  <li><b>Caminos</b> del nodo vigente de cada alta y <b>rangos de por vida con <code>AchievedAt</code> anterior al fin de la semana</b>.</li>
+  <li><b>Créditos</b> por nivel con <code>BoostCreditos.DeUnAlta</code>.</li>
+  <li><b>Califica cada nivel</b> con su tope (<code>Contados</code>); si los contados no llegan a <code>NewMembers</code>, no califica. Monto = <code>Amount</code> (o contados × <code>Percentage</code> / 100 si no hay monto). Un nivel más alto del mismo upline <b>reemplaza</b> al más bajo.</li>
+  <li><b>Pago:</b> por upline, primera mitad <code>Pending</code> (redondeada a centavos, nota <code>boost-qualification-50pct</code>) y la otra mitad con <code>RebillHolds.Hold</code> entre los contados.</li>
+  <li><b>Marca y guardado juntos:</b> <code>CommissionPeriodRuns</code> y las ganancias en el mismo <code>SaveChanges</code>.</li>
+</ol>
+<div class="caja porque"><span class="etiqueta">Por qué todo se lleva al lunes y se rechaza la semana abierta</span>
+  <p>Antes el endpoint aceptaba cualquier fecha como inicio de semana: con un miércoles calculaba otra ventana de 7 días que la comprobación de "ya calculada" (por <code>PeriodDate</code> = lunes) no veía, y podía pagar dos veces las mismas altas. Llevando toda fecha a su lunes, la marca siempre compara el mismo día. Y una semana abierta todavía puede recibir altas: si se calculara, la marca la cerraría para siempre con datos incompletos.</p>
+</div>
+<div class="caja porque"><span class="etiqueta">Por qué el rango "antes del cierre"</span>
+  <p>El rango de por vida que cuenta es el logrado antes del lunes siguiente. Un rango alcanzado después no califica una semana pasada: así un recálculo tardío da lo mismo que el cálculo a tiempo.</p>
+</div>
+
+<h3>4.2 A quién le cuenta cada alta</h3>
+<p><code>BoostCreditos.DeUnAlta(segmentos, rangosDeNivel, rangoDePorVida)</code> recorre el camino del alta hacia arriba, empezando por su padre directo:</p>
+<ol>
+  <li>Busca el primer ascendiente con rango de por vida ≥ el del <b>nivel más bajo aún sin llenar</b> (al principio, Gold = 2).</li>
+  <li>Le acredita el alta en ese nivel <b>y en todos los superiores que su rango cubre</b> (un Platinum o superior: Gold y Platinum a la vez).</li>
+  <li>Si su rango solo cubre niveles bajos (un Gold), sigue subiendo <b>por encima de él</b> buscando al primero con rango para Platinum.</li>
+  <li>Un alta le cuenta a lo más a <b>una persona por nivel</b>. Para cada crédito guarda la <b>pierna</b>: el hijo directo del upline por el que baja el alta.</li>
+</ol>
+<p><code>BoostCreditos.Contados(creditos, meta, tope)</code> agrupa por pierna y toma como máximo <code>floor(meta × tope)</code> altas distintas por pierna. El resultado puede pasar la meta.</p>
+
+<h3>4.3 Ejemplo numérico: la semana del 16 al 23 de noviembre</h3>
+<p>Semana del lunes 16-nov-2026 00:00 al lunes 23-nov-2026 00:00 (hora de Nueva York). P tiene rango de por vida Platinum; G, Gold; X, Y, B y C no tienen rango. Entran 14 altas Elite o Turbo, todas con pedido completado.</p>
+<figure><pre class="mermaid">
+flowchart TB
+  P[P, Platinum] --> G[G, Gold<br/>pierna G de P]
+  P --> B[B, sin rango<br/>pierna B de P]
+  P --> C[C, sin rango<br/>pierna C de P]
+  G --> X[X, sin rango<br/>pierna X de G]
+  G --> Y[Y, sin rango<br/>pierna Y de G]
+  X --> AX[4 altas]
+  Y --> AY[2 altas]
+  B --> AB[4 altas]
+  C --> AC[4 altas]
+</pre><figcaption>Figura 3. El árbol de inscripción del ejemplo. Las 6 altas bajo G le dan a G el crédito Gold y a P el crédito Platinum (por la pierna G). Las 8 altas de B y C no tienen a nadie con rango antes de P, así que P se las lleva en los dos niveles.</figcaption></figure>
+
+<table>
+  <thead><tr><th>Upline y nivel</th><th>Créditos por pierna</th><th>Tope por pierna</th><th class="num">Contados</th><th>Meta</th><th>¿Califica?</th></tr></thead>
+  <tbody>
+    <tr><td>G, Gold</td><td>X: 4, Y: 2</td><td>floor(6 × 0,5) = 3</td><td class="num">3 + 2 = 5</td><td>6</td><td>No ("threshold not met (leg X=4, leg Y=2)")</td></tr>
+    <tr><td>P, Gold</td><td>B: 4, C: 4</td><td>3</td><td class="num">3 + 3 = 6</td><td>6</td><td>Sí, $600</td></tr>
+    <tr><td>P, Platinum</td><td>G: 6, B: 4, C: 4</td><td>floor(12 × 0,5) = 6</td><td class="num">6 + 4 + 4 = 14</td><td>12</td><td>Sí, $1.200</td></tr>
+  </tbody>
+</table>
+<p><b>Paga el más alto:</b> P califica los dos niveles; el Platinum reemplaza al Gold (en <code>SkippedReasons</code>: "reached Boost Bonus – Gold and Boost Bonus – Platinum; paid on the higher level"). G no cobra: su pierna X aporta 4 altas pero solo cuentan 3.</p>
+<table>
+  <thead><tr><th>Fila en CommissionEarnings</th><th class="num">Monto</th><th>Estado</th><th>Fecha de pago</th></tr></thead>
+  <tbody>
+    <tr><td>Primera mitad de P (tipo 27, <code>PeriodDate</code> = 16-nov)</td><td class="num">600,00</td><td>Pending</td><td>15-dic-2026: el cierre es el 23 y del 16 al 31 se paga el 15 del mes siguiente</td></tr>
+    <tr><td>13 partes retenidas, una por alta</td><td class="num">42,85 c/u</td><td>OnHold</td><td>Provisional = la fecha límite de su alta</td></tr>
+    <tr><td>Parte 14 (se queda el resto)</td><td class="num">42,95</td><td>OnHold</td><td>Ídem</td></tr>
+  </tbody>
+</table>
+<p class="pequeno">600 / 14 = 42,857…; <code>RebillHolds.Split</code> trunca a 42,85 y la última parte se queda 600 − 13 × 42,85 = 42,95, para que la suma sea exacta.</p>
+
+<figure><pre class="mermaid">
+gantt
+  dateFormat YYYY-MM-DD
+  todayMarker off
+  axisFormat %d-%b
+  tickInterval 1week
+  section Semana
+  Semana del Boost               :w1, 2026-11-16, 7d
+  Cierre y cálculo lunes 23      :milestone, c1, 2026-11-23, 0d
+  section Primera mitad
+  Pending hasta el pago          :p1, 2026-11-23, 2026-12-15
+  Pago 15-dic                    :milestone, p2, 2026-12-15, 0d
+  section Parte de un alta del 18-nov
+  OnHold hasta la recompra       :active, h1, 2026-11-23, 2026-12-18
+  Recompra 18-dic                :milestone, r1, 2026-12-18, 0d
+  Pending hasta el pago          :h2, 2026-12-18, 2027-01-15
+  Fecha límite 1-ene             :crit, milestone, l1, 2027-01-01, 0d
+</pre><figcaption>Figura 4. La primera mitad se paga según el cierre de la semana. La parte de un alta del 18-nov espera su recompra hasta el 1-ene-2027 a las 23:59:59 (18-nov + 1 mes + 14 días); si recompra el 18-dic, pasa a <code>Pending</code> y se paga con la regla del Boost aplicada a la fecha de la recompra: del 16 al 31, el 15 del mes siguiente (15-ene).</figcaption></figure>
+
+<h3>4.4 Fechas de pago</h3>
+<p><code>CommissionPaymentDates.Boost(fecha)</code>: del 1 al 15 se paga el 30 del mismo mes (el último día en febrero); del 16 al 31, el 15 del mes siguiente.</p>
+<ul>
+  <li><b>Primera mitad:</b> sobre el <b>cierre de la semana</b> (el lunes siguiente), no sobre el día de la corrida: una semana calculada tarde se paga cuando le tocaba.</li>
+  <li><b>Parte liberada:</b> sobre la fecha de la recompra (el resolver lo elige porque el tipo es de categoría 4).</li>
+  <li><code>PaymentDelayDays</code> de los tipos Boost (15) <b>no se usa</b>.</li>
+</ul>
+
+<h3>4.5 Mitades retenidas (resumen de la Parte 06)</h3>
+<ul>
+  <li><b>Retener:</b> <code>RebillHolds.Hold</code>, una fila <code>OnHold</code> por alta contada, <code>SourceMemberId</code> = el alta, <code>RebillDeadline</code> = alta + 1 mes + 14 días (23:59:59), <code>PeriodDate</code> = lunes, sin <code>SourceOrderId</code>.</li>
+  <li><b>Liberar:</b> la renovación cobrada escribe <code>CommissionTriggerQueues</code> (<code>TriggerType = "BoostBonus"</code> y <code>"FastStartBonus"</code>); <code>DownstreamTriggers</code> encola un trabajo por miembro en la cola <code>billing</code>; <code>CommissionTriggerDispatcher</code> llama a <code>RebillHoldResolver</code>. El barrido <code>rebill-hold-sweep</code> (minuto 15 de cada hora) libera lo que falte y <b>cancela</b> lo vencido.</li>
+  <li><b>Recompra válida:</b> pedido <code>Completed</code>, con <code>MembershipSubscriptionId</code>, <code>OrderDate</code> posterior a la retención (<code>EarnedDate</code>) y no posterior a la fecha límite.</li>
+</ul>
+<figure><pre class="mermaid">
+stateDiagram-v2
+    [*] --> Pending: primera mitad
+    [*] --> OnHold: una parte por alta contada
+    OnHold --> Pending: recompra a tiempo
+    OnHold --> Cancelled: sin recompra al vencer
+    OnHold --> Cancelled: reverso del alta de ese miembro
+    Pending --> Cancelled: reverso y ya no se llega a la meta
+    Pending --> Paid: payout manual
+    Paid --> Paid: reverso agrega contra-asiento negativo
+</pre><figcaption>Figura 5. La parte de un miembro se cae sola si no recompra; la primera mitad solo se cae si el reverso de un alta deja el bono por debajo de la meta.</figcaption></figure>
+
+<h3>4.6 Reverso cuando se revierte un alta contada</h3>
+<p>Dentro de los 14 días del cobro del alta (lógica única de la Parte 05 §4.3), <code>SignupCommissionReversal</code>:</p>
+<ul>
+  <li>Revierte <b>siempre</b> la parte retenida de ese miembro.</li>
+  <li>Cuenta las partes que quedan (sin él ni las ya revertidas por otros reversos de alta). Si no llegan a <code>NewMembers</code> del nivel pagado, revierte <b>el Boost entero</b>: primera mitad y todas las partes. El bono se identifica por beneficiario, tipo y <code>EarnedDate</code>.</li>
+  <li>Lo <code>Pending</code> u <code>OnHold</code> se cancela; lo <code>Paid</code> recibe un contra-asiento negativo del mismo tipo y sin pedido (los tipos Boost no tienen tipo de reverso).</li>
+</ul>
+<p>En el ejemplo: si se revierte una de las 14 altas, P conserva el bono (quedan 13 ≥ 12) y pierde solo esa parte. Si se revirtieran tres, quedarían 11 &lt; 12 y se revertiría entero.</p>
+<div class="caja ojo"><span class="etiqueta">Ojo: el reverso no cubre al que cancela antes del cálculo</span>
+  <p>Las altas se cuentan por "pedido <code>Completed</code> Elite/Turbo", sin mirar el estado de la suscripción. Si alguien cancela <b>antes</b> de que se calcule su semana, el reverso no tiene nada que revertir y después el cálculo lo cuenta igual (riesgo R4, §12).</p>
+</div>
+
+<h2>5. Modelo de datos</h2>
+<figure><pre class="mermaid">
+erDiagram
+    CommissionTypes ||--o{ CommissionEarnings : "tipo 26 o 27"
+    MemberProfiles ||--o{ GenealogyTree : "nodos"
+    MemberProfiles ||--o{ MemberRankHistories : "rangos"
+    RankDefinitions ||--o{ MemberRankHistories : "define"
+    MemberProfiles ||--o{ Orders : "pedidos"
+    MemberProfiles ||--o{ CommissionEarnings : "cobra o es el alta"
+    CommissionTypes {
+        int Id PK
+        int CommissionCategoryId
+        bool IsActive
+        int TriggerOrder
+        int LifeTimeRank
+        int NewMembers
+        double MaxEnrollmentTeamPointsPerBranch
+        decimal Amount
+    }
+    CommissionEarnings {
+        string Id PK
+        string BeneficiaryMemberId
+        string SourceMemberId
+        decimal Amount
+        int Status
+        datetime EarnedDate
+        datetime PeriodDate
+        datetime RebillDeadline
+    }
+    CommissionPeriodRuns {
+        long Id PK
+        string Bonus
+        datetime PeriodStart
+        int RecordsCreated
+        decimal TotalAmount
+    }
+    GenealogyTree {
+        string MemberId
+        string HierarchyPath
+        datetime CreationDate
+    }
+    MemberRankHistories {
+        string MemberId
+        int RankDefinitionId FK
+        datetime AchievedAt
+    }
+    RankDefinitions {
+        int Id PK
+        int SortOrder
+    }
+    MemberProfiles {
+        string MemberId PK
+        datetime EnrollDate
+    }
+    Orders {
+        string Id PK
+        string MemberId FK
+        int Status
+        string MembershipSubscriptionId
+        datetime OrderDate
+    }
+</pre><figcaption>Figura 6. Lee el Boost de izquierda a derecha: el tipo da meta y rango; el árbol y los rangos deciden a quién le cuenta cada alta; la ganancia guarda el lunes de la semana en <code>PeriodDate</code>; la marca evita recalcular.</figcaption></figure>
+<table>
+  <thead><tr><th>Tabla</th><th>Lee / escribe</th><th>Qué guarda para el Boost</th></tr></thead>
+  <tbody>
+    <tr><td><code>CommissionTypes</code></td><td>Lee</td><td>26 (Gold) y 27 (Platinum): categoría 4, <code>TriggerOrder &gt; 0</code>, <code>LifeTimeRank</code>, <code>NewMembers</code>, <code>MaxEnrollmentTeamPointsPerBranch</code>, <code>Amount</code>.</td></tr>
+    <tr><td><code>CommissionEarnings</code></td><td>Lee y escribe</td><td>Primera mitad (sin <code>SourceMemberId</code>) y partes (con el alta en <code>SourceMemberId</code> y <code>RebillDeadline</code>); <code>SourceOrderId</code> siempre nulo; <code>PeriodDate</code> = lunes; <code>EarnedDate</code> = momento de la corrida.</td></tr>
+    <tr><td><code>CommissionPeriodRuns</code></td><td>Lee y escribe</td><td><code>Bonus = 'Boost'</code>, <code>PeriodStart</code> = lunes; índice único <code>(Bonus, PeriodStart)</code>.</td></tr>
+    <tr><td><code>MemberProfiles</code>, <code>Orders</code>, <code>OrderDetails</code>, <code>Products</code></td><td>Lee</td><td><code>EnrollDate</code> en la semana y pedido <code>Completed</code> con <code>MembershipLevelId</code> 3 o 4; recompras por <code>MembershipSubscriptionId</code>.</td></tr>
+    <tr><td><code>GenealogyTree</code></td><td>Lee</td><td><code>HierarchyPath</code> del nodo vigente (el más reciente por <code>CreationDate</code>, desempate por <code>Id</code>).</td></tr>
+    <tr><td><code>MemberRankHistories</code> + <code>RankDefinitions</code></td><td>Lee</td><td><code>AchievedAt</code> y <code>SortOrder</code> (2 = Gold, 3 = Platinum).</td></tr>
+    <tr><td><code>CommissionTriggerQueues</code></td><td>Escribe (Billing)</td><td><code>TriggerType = 'BoostBonus'</code>.</td></tr>
+  </tbody>
+</table>
+
+<h2>6. API y pantallas</h2>
+<table>
+  <thead><tr><th>Método y ruta</th><th>Proyecto</th><th>Autorización</th><th>Qué hace</th></tr></thead>
+  <tbody>
+    <tr><td><code>POST api/v1/commissions/calculate/boost-bonus?periodDate=yyyy-MM-dd</code></td><td><span class="proy api">CommissionEngine</span></td><td>SuperAdmin, Admin</td><td>Calcula la semana de esa fecha (llevada al lunes); sin fecha, la última cerrada. 400: <code>WEEK_NOT_CLOSED</code>, <code>NO_BOOST_TYPES</code>, <code>ALREADY_CALCULATED</code>.</td></tr>
+    <tr><td><code>GET api/v1/bizcenter/commissions/boost-bonus</code></td><td><span class="proy api">BizCenter</span></td><td>Miembro autenticado</td><td>Lista de ganancias Boost.</td></tr>
+    <tr><td><code>GET .../boost-bonus/week-stats?week=</code></td><td><span class="proy api">BizCenter</span></td><td>Miembro</td><td>Estado de la semana: cuentas y metas, calificado, calculada, pagado.</td></tr>
+    <tr><td><code>GET .../boost-bonus/enrollments?week=</code></td><td><span class="proy api">BizCenter</span></td><td>Miembro</td><td>Altas de la semana, pierna y si le cuentan (<code>CountsForMe</code>).</td></tr>
+    <tr><td><code>GET .../boost-bonus/summary</code></td><td><span class="proy api">BizCenter</span></td><td>Miembro</td><td>Totales del equipo.</td></tr>
+    <tr><td><code>GET api/v1/admin/members/{memberId}/commissions/boost-bonus[...]</code></td><td><span class="proy api">AdminAPI</span></td><td>SuperAdmin, Admin</td><td>Las mismas cuatro, para cualquier miembro.</td></tr>
+  </tbody>
+</table>
+<p><b>Pantallas:</b> BizCenter <code>/commissions/boost</code> (<span class="proy web">BizCenterWeb</span> y <span class="proy web">BizCenterApp</span>, rol Ambassador) y admin, perfil del miembro, pestaña de comisiones (<span class="proy web">AdminWeb</span>). Las dos usan <code>BoostBonusReport.razor</code> con <code>PeriodNavigator</code>: hacia atrás hasta la semana del alta del miembro, hacia adelante hasta la semana actual. Estado: "en curso", "aún sin calcular" o "pagado X".</p>
+<ul>
+  <li><code>SemanaBoostAsync</code>: las mismas altas que el motor pero solo <b>dentro del equipo del miembro</b>, rangos con <code>AchievedAt</code> antes del fin y <code>BoostCreditos</code> sobre el tramo del camino entre el miembro y el alta; quedan los créditos donde el upline es él.</li>
+  <li><code>PaidAmount</code> = suma de ganancias Boost de la semana <b>no canceladas</b>, incluidas las partes <code>OnHold</code>: es lo generado, no lo ya pagado.</li>
+  <li>Los niveles se identifican por <b>nombre</b> del tipo ("Gold", "Platinum"): renombrar rompe la pantalla, no el cálculo.</li>
+</ul>
+
+<h2>7. Procesos recurrentes</h2>
+<table>
+  <thead><tr><th>Job</th><th>Servicio</th><th>Cron (Nueva York)</th><th>Qué hace</th><th>Si falla</th></tr></thead>
+  <tbody>
+    <tr><td><code>boost-bonus-sweep</code></td><td><span class="proy api">CommissionEngine</span></td><td><code>*/5 * * * *</code>, cola <code>commissions</code></td><td>Las 4 semanas cerradas anteriores, nunca la actual. En la práctica calcula la semana en su primera pasada del lunes.</td><td>Intenta todas y lanza al final si alguna tuvo error real; Hangfire reintenta.</td></tr>
+    <tr><td><code>boost-bonus</code></td><td><span class="proy api">CommissionEngine</span></td><td><code>0 2 * * 1</code> (lunes 02:00), cola <code>commissions</code></td><td>La semana que cerró ayer; si el barrido ya la hizo, <code>ALREADY_CALCULATED</code>.</td><td>Error real → <code>CalculoFallidoException</code> y reintento.</td></tr>
+    <tr><td><code>rebill-hold-sweep</code></td><td><span class="proy api">Billing</span></td><td><code>15 * * * *</code>, cola <code>billing</code></td><td>Libera y vence partes retenidas.</td><td>Idempotente; reintenta.</td></tr>
+  </tbody>
+</table>
+<div class="caja porque"><span class="etiqueta">Por qué dos procesos y no uno</span>
+  <p>El barrido es la vía normal y la red: si un lunes el job no corrió, el barrido recupera hasta 4 semanas atrás. El job de las 02:00 queda de respaldo. Si los dos llegaran a la vez a una semana sin calcular, el índice único <code>(Bonus, PeriodStart)</code> de <code>CommissionPeriodRuns</code> hace fallar el segundo guardado entero (marca y pagos van juntos), así que nunca se paga dos veces; el que falla se reintenta y sale con <code>ALREADY_CALCULATED</code>.</p>
+</div>
+<p><b>Recalcular una semana</b> exige borrar a mano sus ganancias Boost y su fila de <code>CommissionPeriodRuns</code>; no hay endpoint para eso.</p>
+
+<h2>8. Reglas, parámetros y decisiones del negocio</h2>
+<table>
+  <thead><tr><th>Id</th><th>Nombre</th><th>IsActive</th><th>TriggerOrder</th><th>LifeTimeRank</th><th>NewMembers</th><th>Tope</th><th class="num">Amount</th><th>PaymentDelayDays</th></tr></thead>
+  <tbody>
+    <tr><td>26</td><td>Boost Bonus – Gold</td><td>1</td><td>1</td><td>2 (Gold)</td><td>6</td><td>0,5</td><td class="num">600</td><td>15 (no se usa)</td></tr>
+    <tr><td>27</td><td>Boost Bonus – Platinum</td><td>1</td><td>2</td><td>3 (Platinum)</td><td>12</td><td>0,5</td><td class="num">1.200</td><td>15 (no se usa)</td></tr>
+  </tbody>
+</table>
+<p class="pequeno">Valores leídos de la base local el 30-nov-2026; coinciden con la semilla.</p>
+<table>
+  <thead><tr><th>Columna</th><th>Uso en el Boost</th></tr></thead>
+  <tbody>
+    <tr><td><code>IsActive</code></td><td>Único interruptor. Apagar 27 deja solo Gold; apagar los dos → <code>NO_BOOST_TYPES</code> (los jobs no lo tratan como error).</td></tr>
+    <tr><td><code>TriggerOrder &gt; 0</code></td><td>Lo que hace que un tipo de categoría 4 no-signup, no-residual y no-sponsor sea Boost (también para el reverso). No decide el orden. Presidential (28) y Car (85) tienen 0.</td></tr>
+    <tr><td><code>LifeTimeRank</code></td><td>Rango de por vida mínimo del nivel y orden de los niveles.</td></tr>
+    <tr><td><code>NewMembers</code></td><td>Meta del nivel; también la que mira el reverso. Con 0, cuentan todas y califica sin meta.</td></tr>
+    <tr><td><code>MaxEnrollmentTeamPointsPerBranch</code></td><td>Tope por pierna como fracción de la meta.</td></tr>
+    <tr><td><code>Amount</code></td><td>Monto total; <code>Percentage</code> solo si <code>Amount</code> es nulo; <code>AmountPromo</code> no se usa.</td></tr>
+    <tr><td><code>Name</code></td><td>La pantalla busca "Gold" y "Platinum".</td></tr>
+  </tbody>
+</table>
+<table>
+  <thead><tr><th>Regla en código</th><th>Valor</th><th>Dónde</th></tr></thead>
+  <tbody>
+    <tr><td>Niveles de membresía que cuentan</td><td>3 (Elite), 4 (Turbo)</td><td><code>CalculateBoostBonusHandler.EligibleMembershipLevels</code> y la pantalla</td></tr>
+    <tr><td>Inicio de semana</td><td>Lunes</td><td><code>LunesDe</code> del handler, los dos jobs y <code>CommissionsService</code></td></tr>
+    <tr><td>Semanas que mira el barrido</td><td>4</td><td><code>BoostBonusSweepJob.LookbackWeeks</code></td></tr>
+    <tr><td>Reparto</td><td>50 % redondeado a centavos; el resto entre los contados</td><td>Handler y <code>RebillHolds.Split</code></td></tr>
+    <tr><td>Gracia de la recompra</td><td>Alta + 1 mes + 14 días</td><td><code>RebillHolds</code></td></tr>
+    <tr><td>Fechas de pago</td><td>1-15 → día 30; 16-31 → día 15 siguiente</td><td><code>CommissionPaymentDates.Boost</code></td></tr>
+  </tbody>
+</table>
+<div class="caja decision"><span class="etiqueta">Decisión del negocio (Nick, plan p. 8; commit c09e88f, 28-nov-2026)</span>
+  <p>Un alta <b>cuenta en ambos niveles</b> (al primer upline con rango para cada uno) y, si el mismo upline alcanza los dos en la semana, <b>se paga el más alto</b>. La segunda mitad se reparte entre todas las altas contadas y cada parte espera la recompra de su alta con 14 días de gracia.</p>
+</div>
+<div class="caja decision"><span class="etiqueta">Decisión del negocio (Nick, 29-nov-2026, commit 98bd329)</span>
+  <p>La semana se lleva al lunes, solo se calculan semanas cerradas (<code>WEEK_NOT_CLOSED</code>), el camino es el del nodo vigente y la primera mitad se paga según el cierre de la semana.</p>
+</div>
+<div class="caja decision"><span class="etiqueta">Decisión del negocio (Nick): encendido</span>
+  <p>Solo con <code>CommissionTypes.IsActive</code>; no hay interruptor en <code>appsettings</code>.</p>
+</div>
+
+<h2>9. Dónde revisar un error</h2>
+<table>
+  <thead><tr><th>Síntoma</th><th>Dónde mirar</th><th>Causa típica</th></tr></thead>
+  <tbody>
+    <tr><td>Una semana pasada no tiene pagos</td><td><code>CommissionPeriodRuns</code> (<code>Bonus='Boost'</code>, lunes); Hangfire del motor; log "BoostBonusSweep: week ... failed"; tipos 26/27</td><td>Marca con 0 registros (nadie calificó), barrido envenenado (R8) o tipos apagados.</td></tr>
+    <tr><td><code>WEEK_NOT_CLOSED</code></td><td>Fecha pedida</td><td>Semana en curso o futura.</td></tr>
+    <tr><td>Un upline esperaba cobrar y no</td><td>Pantalla admin de esa semana (<code>CountsForMe</code>); <code>SkippedReasons</code> del endpoint manual; <code>MemberRankHistories.AchievedAt</code></td><td>Rango logrado después del cierre, otro upline más cercano se llevó el crédito, tope por pierna, alta fuera del nodo vigente.</td></tr>
+    <tr><td>Cobró Gold y esperaba Platinum (o al revés)</td><td><code>SkippedReasons</code> "paid on the higher level"</td><td>Paga el más alto.</td></tr>
+    <tr><td>La pantalla dice "calificado" pero no hay pago</td><td><code>Calculated</code> de la semana</td><td>Aún no se calculó, semana en curso o rango registrado después.</td></tr>
+    <tr><td>La segunda mitad no se libera</td><td>Fila <code>OnHold</code>; renovación; <code>CommissionTriggerQueues</code>; <code>rebill-hold-sweep</code></td><td>Recompra sin suscripción, fuera de plazo o anterior a la <code>EarnedDate</code> de una semana calculada tarde (R7).</td></tr>
+    <tr><td>Parte o bono cancelado con <code>[signup-reversal]</code></td><td><code>Notes</code></td><td>Reverso de un alta contada en 14 días.</td></tr>
+    <tr><td><code>PaidAmount</code> no coincide con lo cobrado</td><td><code>CommissionsService</code></td><td>Incluye partes <code>OnHold</code>.</td></tr>
+  </tbody>
+</table>
+
+<h2>10. Dónde modificar</h2>
+<table>
+  <thead><tr><th>Quiero cambiar</th><th>Dónde</th><th>Prueba que lo cubre</th></tr></thead>
+  <tbody>
+    <tr><td>Montos, metas, tope o rango</td><td><code>CommissionTypes</code> 26 y 27</td><td><code>CalculateBoostBonusHandlerTests</code>, emulador <code>--boost-semanas</code></td></tr>
+    <tr><td>Añadir un nivel (por ejemplo Titanium)</td><td>Nueva fila categoría 4 con <code>TriggerOrder &gt; 0</code>; el motor y el reverso lo toman solos. La pantalla solo muestra Gold y Platinum por nombre</td><td><code>CalculateBoostBonusHandlerTests</code>, <code>PeriodosDelCarYDelBoostTests</code></td></tr>
+    <tr><td>A quién le cuenta cada alta / tope</td><td><code>BoostCreditos.cs</code> (motor y pantalla)</td><td>Ídem</td></tr>
+    <tr><td>Qué nodo del árbol se usa</td><td><code>CaminosVigentes.cs</code></td><td><code>BoostSemanaYArbolTests</code></td></tr>
+    <tr><td>Semana, semana por defecto o semana abierta</td><td><code>CalculateBoostBonusHandler</code> (inicio del <code>Handle</code> y <code>LunesDe</code>)</td><td><code>BoostSemanaYArbolTests</code>, <code>PeriodoCalculadoTests</code></td></tr>
+    <tr><td>"Paga el más alto"</td><td>Paso 5 del handler (<code>best</code>)</td><td><code>Handle_WhenPlatinumIsFirstUplineAndReaches12_PaysOnlyPlatinum</code></td></tr>
+    <tr><td>Rango "antes del cierre"</td><td>Handler y <code>CommissionsService</code></td><td><code>DatosDelPeriodoTests</code></td></tr>
+    <tr><td>Reparto, gracia o recompra (afecta al FSB)</td><td>Handler, <code>RebillHolds</code>, <code>RebillHoldResolver</code></td><td><code>RebillHoldResolverTests</code>, emulador</td></tr>
+    <tr><td>Fechas de pago</td><td><code>CommissionPaymentDates.Boost</code></td><td><code>Handle_WhenEarnedDay1to15_...</code>, <code>RebillHoldResolverTests</code></td></tr>
+    <tr><td>Reverso</td><td><code>SignupCommissionReversal</code></td><td><code>SignupCommissionReversalTests</code></td></tr>
+    <tr><td>Horario o semanas del barrido; qué es error</td><td><code>CommissionEngine/Program.cs</code>, <code>BoostBonusSweepJob</code>, <code>ResultadoDelJob</code></td><td><code>BoostBonusSweepJobTests</code>, <code>JobsQueFallanTests</code></td></tr>
+  </tbody>
+</table>
+
+<h2>11. Pruebas y el emulador de recompras</h2>
+<table>
+  <thead><tr><th>Proyecto</th><th>Clase</th><th>Pruebas</th><th>Qué cubre</th></tr></thead>
+  <tbody>
+    <tr><td><span class="proy prueba">CommissionEngine.Tests</span></td><td><code>CalculateBoostBonusHandlerTests</code></td><td>19</td><td>Sin tipos, ya calculada, sin altas, lunes, Gold entre Platinum y el alta, tope, Platinum primero con 12 o con 8, 50 % y partes, fechas de pago.</td></tr>
+    <tr><td></td><td><code>BoostSemanaYArbolTests</code></td><td>5</td><td>Fecha llevada al lunes, semana abierta rechazada, última cerrada, nodo vigente, pago según el cierre.</td></tr>
+    <tr><td></td><td><code>BoostBonusSweepJobTests</code></td><td>6</td><td>4 semanas, nunca la actual, sigue si una falla.</td></tr>
+    <tr><td></td><td><code>PeriodoCalculadoTests</code>, <code>DatosDelPeriodoTests</code></td><td>7 / 5</td><td>Marca de semana, job del lunes, rango posterior al cierre (comparten casos del Car y del Presidential).</td></tr>
+    <tr><td></td><td><code>RebillHoldResolverTests</code></td><td>7</td><td>Liberar, vencer, tardía, idempotencia, pago del Boost en febrero.</td></tr>
+    <tr><td><span class="proy prueba">Signups.Tests</span></td><td><code>SignupCommissionReversalTests</code></td><td>16</td><td>Boost: conserva el bono si aún llega a la meta; si no, lo revierte entero.</td></tr>
+    <tr><td><span class="proy prueba">BizCenter.Tests</span></td><td><code>PeriodosDelCarYDelBoostTests</code></td><td>5</td><td>La pantalla cuenta como el motor; una <code>[SqlServerFact]</code> contra SQL Server.</td></tr>
+    <tr><td><span class="proy prueba">Billing.Tests</span></td><td><code>DownstreamTriggersTests</code></td><td>2</td><td>Un trabajo por miembro y renovación.</td></tr>
+  </tbody>
+</table>
+<p class="pequeno">Cantidades contadas con grep de <code>[Fact]</code>/<code>[Theory]</code> el 30-nov-2026. La <code>[SqlServerFact]</code> usa la base local o <code>MLM_TEST_SQLSERVER</code> dentro de una transacción y se salta si no hay servidor.</p>
+<pre><code>dotnet test MLMConquerorGlobalEdition.CommissionEngine.Tests --filter "FullyQualifiedName~Boost|FullyQualifiedName~PeriodoCalculadoTests|FullyQualifiedName~DatosDelPeriodoTests|FullyQualifiedName~RebillHoldResolverTests"
+dotnet test MLMConquerorGlobalEdition.BizCenter.Tests --filter "FullyQualifiedName~PeriodosDelCarYDelBoostTests"</code></pre>
+<h3>11.1 Cómo ayuda el emulador con las mitades retenidas</h3>
+<p><code>MLMConquerorGlobalEdition.EmulacionRecompra</code> trabaja con el código real dentro de una transacción que se deshace al final. Para el Boost:</p>
+<ul>
+  <li><b>Siempre</b> emula calificaciones Gold con uplines reales de rango Gold o más y 6 miembros al azar, retiene la segunda mitad con <code>RebillHolds.Hold</code>, sortea quién recompra a tiempo, tarde o nunca y recorre los días llamando al resolver como el disparador y, al cierre de cada día, como el barrido. Verifica que "a tiempo" quedó <code>Pending</code> y lo demás <code>Cancelled</code>; si no cuadra, devuelve código 1. Es la forma de ver, en segundos, lo que en producción tarda mes y medio.</li>
+  <li><code>--boost-semanas yyyy-MM-dd,...</code> corre el <b>cálculo real</b> de esas semanas con el reloj en el lunes siguiente (quita antes, dentro de la transacción, los pagos previos) e imprime por nivel uplines, primera mitad, retenido y cuántos "alcanzaron los dos niveles y cobran solo el alto".</li>
+  <li><code>--medir-barridos</code> corre el Boost de las 4 semanas anteriores dos veces: la segunda debe salir por la marca. <code>--medir-pantallas</code> mide la pantalla de la semana anterior.</li>
+</ul>
+<pre><code>dotnet run --project MLMConquerorGlobalEdition.EmulacionRecompra -- --boost 60 --boost-semanas 2026-11-16</code></pre>
+
+<h2>12. Riesgos y pendientes abiertos</h2>
+<div class="caja riesgo"><span class="etiqueta">Riesgo abierto R4: quien cancela antes del cálculo sigue contando</span>
+  <p>Solo se corrigió el reverso posterior al cálculo (23ce3cb). El cálculo cuenta altas por pedido <code>Completed</code> sin mirar el estado de la suscripción.</p>
+</div>
+<div class="caja riesgo"><span class="etiqueta">Riesgo abierto R7: EarnedDate de la corrida</span>
+  <p>La primera mitad y las partes llevan como <code>EarnedDate</code> el momento de la corrida, no el cierre de la semana. Como la recompra válida debe ser posterior a la <code>EarnedDate</code>, si una semana se calcula con días de atraso, una recompra hecha entre el cierre y la corrida no libera su parte. Arreglo propuesto: pasar el cierre como fecha de la ganancia y revisar el reverso, que identifica el bono por <code>EarnedDate</code>.</p>
+</div>
+<div class="caja riesgo"><span class="etiqueta">Riesgo abierto R8: boost-bonus-sweep envenenado</span>
+  <p><code>JobLoadException</code> en el Hangfire local: la clase vive en el ensamblado del CommissionEngine y los planificadores de otros servicios no pueden cargarla. Mientras tanto, el job de los lunes 02:00 calcula la semana. Arreglo: el patrón de <code>daily-residual</code> (interfaz en Repository, cola explícita) y limpiar el registro envenenado tras desplegar.</p>
+</div>
+<div class="caja ojo"><span class="etiqueta">Ojo: rangos borrados</span>
+  <p>El cálculo del Boost lee <code>MemberRankHistories</code> sin filtrar <code>IsDeleted</code> (la tabla no tiene filtro global), a diferencia del Presidential, que sí lo filtra. Un rango borrado lógicamente seguiría contando para el Boost.</p>
+</div>
+
+<h2>13. Glosario</h2>
+<table>
+  <thead><tr><th>Término</th><th>Qué es</th></tr></thead>
+  <tbody>
+    <tr><td>Boost Bonus (categoría 4, <code>TriggerOrder &gt; 0</code>)</td><td>Bono semanal por altas Elite/Turbo del equipo de inscripción.</td></tr>
+    <tr><td>Nivel (Gold, Platinum)</td><td>Cada tipo Boost; exige un rango de por vida y una meta.</td></tr>
+    <tr><td>Alta que cuenta</td><td>Miembro con <code>EnrollDate</code> en la semana y pedido <code>Completed</code> Elite o Turbo.</td></tr>
+    <tr><td>Crédito (<code>BoostCreditos.DeUnAlta</code>)</td><td>El alta acreditada a un upline en un nivel, con su pierna.</td></tr>
+    <tr><td>Pierna</td><td>El hijo directo del upline por el que baja el alta.</td></tr>
+    <tr><td>Tope por pierna (<code>MaxEnrollmentTeamPointsPerBranch</code>)</td><td>Fracción de la meta que puede venir de una pierna.</td></tr>
+    <tr><td>Contados (<code>BoostCreditos.Contados</code>)</td><td>Altas que cuentan tras aplicar el tope.</td></tr>
+    <tr><td>Rango de por vida</td><td>El mayor <code>SortOrder</code> alcanzado; para el Boost, antes del cierre de la semana.</td></tr>
+    <tr><td>Marca de periodo (<code>CommissionPeriodRuns</code>)</td><td>Fila que dice que una semana ya se calculó, aunque no pagara a nadie.</td></tr>
+    <tr><td>Parte retenida, recompra, fecha límite</td><td>Ver el glosario de la Parte 06.</td></tr>
+  </tbody>
+</table>
+
+<script>
+mermaid.initialize({ startOnLoad: true, theme: 'neutral', securityLevel: 'strict',
+  fontFamily: 'Segoe UI', flowchart: { htmlLabels: false, curve: 'basis' }, sequence: { mirrorActors: false },
+  gantt: { useWidth: 1000, fontSize: 15, sectionFontSize: 15, barHeight: 26, barGap: 6, topPadding: 30, leftPadding: 170, gridLineStartPadding: 30 } });
+</script>
+</body>
+</html>

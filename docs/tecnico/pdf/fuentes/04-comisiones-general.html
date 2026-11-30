@@ -1,0 +1,666 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<title>Comisiones: lo común y el motor</title>
+<link rel="stylesheet" href="../estilo.css">
+<style>@page { @top-left { content: "Comisiones: lo común y el motor"; font: 8pt "Segoe UI", sans-serif; color: #6b7280; } }
+figure svg { max-height: 215mm; } figure.compacta svg { max-height: 135mm; }
+table.nw td:first-child code { white-space: nowrap; word-break: normal; }</style>
+<script src="https://cdn.jsdelivr.net/npm/mermaid@11.4.1/dist/mermaid.min.js"></script>
+</head>
+<body>
+
+<section class="portada">
+  <div>
+    <div class="serie">Documentación técnica interna · Parte 04</div>
+    <div class="titulo">Comisiones: lo común y el motor</div>
+    <div class="bajada">Qué comparten todas las comisiones (tipos, ganancias, estados, marca de periodo, pago y reversos) y cómo está construido el CommissionEngine. Es la base de las partes 05 a 10.</div>
+  </div>
+  <div class="datos">
+    <p><span class="sello">INTERNO — NO VIAJA AL CLIENTE</span></p>
+    <p>Código de referencia: <b>master b93fbb4</b> · 30-nov-2026 (hora de Nueva York)</p>
+    <p>Servicios: <b>CommissionEngine, SignupAPI, Billing, AdminAPI, BizCenter, Repository, Domain</b> · Lectura estimada: <b>30 min</b></p>
+    <p>Referencia exhaustiva: <b>docs/tecnico/comisiones-general.md</b></p>
+  </div>
+</section>
+
+<section class="indice">
+  <h1>Contenido</h1>
+  <ol>
+    <li>En una página (y el mapa de las comisiones, una por una)</li>
+    <li>Dónde vive cada cosa (proyectos y relaciones)</li>
+    <li>Arquitectura y estándares de los servicios involucrados (el CommissionEngine en detalle)</li>
+    <li>Cómo funciona, paso a paso, y por qué</li>
+    <li>Modelo de datos</li>
+    <li>API y pantallas</li>
+    <li>Procesos recurrentes</li>
+    <li>Reglas, parámetros y decisiones del negocio</li>
+    <li>Dónde revisar un error</li>
+    <li>Dónde modificar</li>
+    <li>Pruebas</li>
+    <li>Riesgos y pendientes abiertos</li>
+    <li>Glosario</li>
+  </ol>
+</section>
+
+<!-- ============================================================ 1 -->
+<h2>1. En una página</h2>
+<div class="tarjetas">
+  <div class="tarjeta"><b>Qué hace</b><span>Calcula lo que se le debe a cada miembro (bonos del alta, residual diario, Boost, Car, Presidential, Matching, Rank Achievement), lo guarda como ganancias con un estado y permite pagarlas o revertirlas.</span></div>
+  <div class="tarjeta"><b>Quién lo usa</b><span>Hangfire (cálculos por periodo), el SignupAPI (bonos del alta), el admin (tipos, alta manual, pago, reportes) y el miembro en el BizCenter (sus comisiones).</span></div>
+  <div class="tarjeta"><b>Cuándo corre</b><span>En el alta (al pasar el pedido a <code>Completed</code>) y por la noche en hora de Nueva York: 00:30 residual, Matching y Rank Achievement; día 1 Presidential y Car; lunes Boost y consolidación.</span></div>
+  <div class="tarjeta"><b>Dónde vive</b><span>El cálculo por periodo en <span class="proy api">CommissionEngine</span>; las reglas compartidas en <span class="proy datos">Repository</span>; las entidades en <span class="proy dominio">Domain</span>; el pago en <span class="proy api">Billing</span>.</span></div>
+  <div class="tarjeta"><b>Qué dispara</b><span>Filas en <code>CommissionEarnings</code> (o en <code>DailyResidualEarnings</code> para el residual) y una marca en <code>CommissionPeriodRuns</code> por periodo calculado. El pago las pasa a <code>Paid</code>.</span></div>
+  <div class="tarjeta"><b>Qué decide el negocio</b><span>Qué comisiones están encendidas (<code>CommissionTypes.IsActive</code>), montos y demoras; que el pago sea manual; que el reverso del alta solo valga 14 días.</span></div>
+</div>
+
+<h3>Ideas clave</h3>
+<ul>
+  <li><b>Una comisión es una fila.</b> Todo cálculo termina escribiendo en <code>CommissionEarnings</code>: quién cobra, por qué tipo, de qué pedido o miembro sale, cuánto y en qué estado.</li>
+  <li><b><code>CommissionTypes.IsActive</code> es el único interruptor.</b> Ningún cálculo lee banderas de comisiones en <code>appsettings</code> (comprobado: ningún <code>appsettings*.json</code> las tiene). Encender o apagar es un cambio de datos desde el admin.</li>
+  <li><b>Cada periodo se calcula una sola vez.</b> Candado por bono (<code>sp_getapplock</code>), marca en <code>CommissionPeriodRuns</code> e índice único por pedido y tipo: tres barreras contra el doble pago.</li>
+  <li><b>Solo se calculan periodos cerrados.</b> Día, semana o mes que ya terminó en hora de Nueva York (<code>ReglasDePeriodo</code>).</li>
+  <li><b>El dinero no se mueve solo.</b> El job de pago automático está desregistrado a propósito; el pago se lanza desde el admin.</li>
+  <li><b>Lo pagado no se borra.</b> Revertir una ganancia pagada crea una fila nueva negativa; lo no pagado pasa a <code>Cancelled</code>. El reverso del alta solo actúa dentro de 14 días del cobro.</li>
+</ul>
+
+<h3>Las comisiones, una por una</h3>
+<p>Este documento cuenta lo que comparten. Cada comisión tiene su propia parte:</p>
+<table>
+  <thead><tr><th>Comisión</th><th>Tipos (Id)</th><th>Quién la calcula</th><th>Parte</th></tr></thead>
+  <tbody>
+    <tr><td>Sponsor Bonus (Member Bonus)</td><td>1-3; reversos 29-31</td><td>Regla <code>BonoDePatrocinio</code> (Repository) desde el SignupAPI y su barrido; ruta manual en el motor</td><td>05-comisiones-sponsor-bonus</td></tr>
+    <tr><td>Fast Start Bonus y Builder Bonus</td><td>4-6 (reverso 32); Builder 33-38 y 47-84 (reversos 41-46)</td><td><code>FastStartReglas</code> y <code>BonoDePatrocinio</code> (Repository) desde el SignupAPI; motor para el recálculo manual</td><td>06-comisiones-fast-start</td></tr>
+    <tr><td>Boost Bonus</td><td>26-27</td><td>CommissionEngine <code>CalculateBoostBonus</code> (semanal)</td><td>07-comisiones-boost</td></tr>
+    <tr><td>Car Bonus</td><td>85</td><td>CommissionEngine <code>CalculateCarBonus</code> (mensual)</td><td>08-comisiones-car</td></tr>
+    <tr><td>Presidential Bonus</td><td>28</td><td>CommissionEngine <code>CalculatePresidentialBonus</code> (mensual)</td><td>09-comisiones-presidential</td></tr>
+    <tr><td>Matching Bonus</td><td>los que tengan <code>ResidualOverCommissionType &gt; 0</code> (hoy ninguno)</td><td>CommissionEngine <code>CalculateMatchingBonus</code> (diario, dentro del job del residual)</td><td>10-comisiones-matching</td></tr>
+    <tr><td>Daily Residual (DTR)</td><td>7-25</td><td>CommissionEngine <code>CalculateDailyResidual</code> + consolidación semanal</td><td>parte del residual diario</td></tr>
+    <tr><td>Rank Achievement Bonus</td><td>105-123</td><td>CommissionEngine <code>EvaluateRankAchievements</code></td><td>parte del Rank Engine</td></tr>
+    <tr><td>Rank Seniority Bonus</td><td>86-104</td><td>AdminAPI, a mano</td><td>sin parte propia</td></tr>
+    <tr><td>Admin Fee, Token Deduction</td><td>39-40</td><td>Ningún cálculo los lee por Id</td><td>sin parte propia</td></tr>
+  </tbody>
+</table>
+
+<!-- ============================================================ 2 -->
+<h2 class="salto">2. Dónde vive cada cosa</h2>
+<p>Las comisiones se reparten entre varios servicios, pero todos escriben y leen las mismas tablas a través de <span class="proy datos">Repository</span>. La regla que comparten dos servicios vive una sola vez en Repository o en Domain, nunca copiada.</p>
+<figure><pre class="mermaid">
+flowchart TB
+  S["SignupAPI, cola signups<br/>alta: Sponsor, Builder, Fast Start<br/>barridos 5 y 10 min, cancelaciones 01:00"]
+  M["CommissionEngine, cola commissions<br/>residual, Matching, Rank Achievement,<br/>Boost, Car, Presidential"]
+  R["Repository: reglas únicas<br/>BonoDePatrocinio, FastStartReglas,<br/>SignupCommissionReversal, CandadoDeCalculo"]
+  CT[("CommissionTypes")]
+  CE[("CommissionEarnings")]
+  PR[("CommissionPeriodRuns")]
+  DRE[("DailyResidualEarnings")]
+  B["Billing<br/>PayoutOrchestrator"]
+  A["AdminAPI<br/>tipos, alta manual, pago"]
+  Z["BizCenter API<br/>y AdminAPI por miembro"]
+  CS["Repository: CommissionsService<br/>lectura para pantallas"]
+  S --> R
+  M --> R
+  CT -.->|"IsActive y reglas"| S
+  CT -.->|"IsActive y reglas"| M
+  R --> CE
+  M --> PR
+  M --> DRE
+  DRE -->|"consolidación"| CE
+  A -->|"payout"| B
+  B -->|"Pending a Paid"| CE
+  A --> CT
+  Z --> CS
+  CS --> CE
+</pre><figcaption>Figura 1. Quién escribe y quién lee. Mira que CommissionTypes solo se lee desde los cálculos (líneas punteadas): encender una comisión es cambiar esa tabla. Admin y BizCenter leen por el mismo servicio (CommissionsService).</figcaption></figure>
+
+<table>
+  <thead><tr><th>Pieza</th><th>Proyecto</th><th>Capa</th><th>Para qué</th></tr></thead>
+  <tbody>
+    <tr><td><code>Features/Calculate*</code>, <code>EvaluateRankAchievements</code></td><td><span class="proy api">CommissionEngine</span></td><td>Aplicación (MediatR)</td><td>Un comando y su handler por comisión de periodo</td></tr>
+    <tr><td><code>Features/Comun/ReglasDePeriodo</code></td><td><span class="proy api">CommissionEngine</span></td><td>Aplicación</td><td>Qué día, semana o mes se puede calcular; códigos comunes; fecha de pago mensual</td></tr>
+    <tr><td><code>Jobs/*</code>, <code>Jobs/ResultadoDelJob</code></td><td><span class="proy api">CommissionEngine</span></td><td>Hangfire</td><td>Lanzan los comandos; deciden qué resultado hace fallar el job</td></tr>
+    <tr><td><code>Controllers/CommissionsController</code></td><td><span class="proy api">CommissionEngine</span></td><td>API</td><td>Reglas, colección por periodo y recálculos manuales</td></tr>
+    <tr><td><code>SponsorBonusService</code>, <code>FastStartBonusService</code>, <code>SignupActivationService</code></td><td><span class="proy api">SignupAPI</span></td><td>Servicios</td><td>Bonos del alta en el momento de la activación</td></tr>
+    <tr><td><code>PayoutOrchestrator</code>, <code>CommissionPayoutJob</code>, <code>RebillHoldSweepJob</code></td><td><span class="proy api">Billing</span></td><td>Servicios / Hangfire</td><td>Pago, job de pago (desregistrado), liberar o cancelar mitades retenidas</td></tr>
+    <tr><td><code>CommissionTypesController</code>, <code>AdminCommissionsController</code>, <code>AdminMemberCommissionsController</code>, <code>AdminPayoutsController</code></td><td><span class="proy api">AdminAPI</span></td><td>API</td><td>Tipos y categorías, alta/cancelación/pago manual, vistas por miembro, payouts</td></tr>
+    <tr><td><code>CommissionsController</code> y <code>Features/Commissions/*</code></td><td><span class="proy api">BizCenter</span></td><td>API (MediatR)</td><td>Comisiones del miembro que llama</td></tr>
+    <tr><td><code>CommissionsService</code></td><td><span class="proy datos">Repository</span></td><td>Servicio compartido</td><td>Lectura de comisiones para admin y BizCenter (misma respuesta en los dos)</td></tr>
+    <tr><td><code>BonoDePatrocinio</code>, <code>FastStartReglas</code>, <code>TiposDelResidual</code>, <code>RebillHoldResolver</code></td><td><span class="proy datos">Repository</span></td><td>Reglas compartidas</td><td>Una regla que usan varios servicios, escrita una vez</td></tr>
+    <tr><td><code>SignupCommissionReversal</code></td><td><span class="proy datos">Repository</span></td><td>Regla compartida</td><td>Reverso único de lo que generó un alta</td></tr>
+    <tr><td><code>CandadoDeCalculo</code></td><td><span class="proy datos">Repository</span></td><td>Infraestructura</td><td>Candado <code>sp_getapplock</code> por bono</td></tr>
+    <tr><td><code>Jobs/IDailyResidualJob</code></td><td><span class="proy datos">Repository</span></td><td>Contrato Hangfire</td><td>Interfaz con la que se registra el job nocturno (ver §3.1)</td></tr>
+    <tr><td><code>CommissionType</code>, <code>CommissionEarning</code>, <code>CommissionPeriodRun</code>, <code>DailyResidualEarning</code></td><td><span class="proy dominio">Domain</span></td><td>Entidades</td><td>Modelo de datos (<code>Entities/Commission/</code>)</td></tr>
+    <tr><td><code>CommissionEarningStatus</code>, <code>Constants/CarBonus</code></td><td><span class="proy dominio">Domain</span></td><td>Enums y constantes</td><td>Estados de una ganancia; reglas del Car compartidas</td></tr>
+    <tr><td><code>HoraNuevaYork</code></td><td><span class="proy comun">SharedKernel</span></td><td>Común</td><td>Fuente única de la hora de Nueva York</td></tr>
+    <tr><td><code>ErrorHandlingBehavior</code></td><td><span class="proy comun">SharedKernel.Server</span></td><td>Pipeline MediatR</td><td>Convierte excepciones en <code>INTERNAL_ERROR</code> y las registra</td></tr>
+    <tr><td><code>Components/Commissions/*</code></td><td><span class="proy web">SharedComponents</span></td><td>UI Blazor</td><td>Pantallas de comisiones que usan BizCenterWeb, BizCenterApp y AdminWeb</td></tr>
+    <tr><td><code>AdminCommissions.razor</code>, <code>AdminCommissionTypes.razor</code></td><td><span class="proy web">AdminWeb</span></td><td>UI Blazor</td><td>Grid de ganancias y edición de tipos</td></tr>
+  </tbody>
+</table>
+
+<div class="caja idea"><span class="etiqueta">Para el que llega nuevo</span><p>Hay dos familias de cálculo. <b>En el alta</b> (Sponsor, Builder, Fast Start) corre dentro del SignupAPI cuando el pedido de alta pasa a <code>Completed</code>, con barridos de recuperación cada 5 y 10 minutos. <b>Por periodo</b> (residual, Matching, Rank Achievement, Boost, Car, Presidential) corre en el CommissionEngine por Hangfire. Si buscas "dónde se calcula X", primero pregunta a qué familia pertenece.</p></div>
+
+<!-- ============================================================ 3 -->
+<h2 class="salto">3. Arquitectura y estándares de los servicios involucrados</h2>
+<p>La arquitectura general (capas, <code>ApiResponse</code>, JWT RS256, secretos de AWS, Hangfire compartido) está en <b>00-arquitectura-general</b>. Aquí va el CommissionEngine en detalle, porque es la base de las partes 05 a 10, y un resumen de los demás servicios.</p>
+
+<h3>3.1 CommissionEngine: cómo arranca (<code>Program.cs</code>)</h3>
+<table>
+  <thead><tr><th>Paso</th><th>Qué hace</th><th>Por qué</th></tr></thead>
+  <tbody>
+    <tr><td>Secretos</td><td><code>AddSecretosDeAws()</code> antes de todo</td><td>Si falta un secreto, el servicio no arranca: mejor fallar al inicio que a medio cálculo</td></tr>
+    <tr><td>Base de datos</td><td><code>AppDbContext</code> de Repository sobre SQL Server</td><td>Un solo modelo de datos para todos los servicios</td></tr>
+    <tr><td>MediatR</td><td>Registra todos los handlers del ensamblado y el comportamiento <code>ErrorHandlingBehavior</code></td><td>Cada excepción se registra en <code>ErrorLogs</code> y sale como <code>Result.Failure("INTERNAL_ERROR")</code>; el controlador nunca ve una excepción cruda</td></tr>
+    <tr><td>Reloj</td><td><code>IDateTimeProvider</code>: <code>Now = HoraNuevaYork.Ahora</code>, <code>UtcNow</code> UTC real (también registrado como el de SharedKernel)</td><td>Las fechas de negocio no dependen de la zona del servidor ni del contenedor; las pruebas lo sustituyen por un reloj fijo</td></tr>
+    <tr><td>Caché</td><td>Redis y <code>ICacheService</code> registrados, pero ningún handler del motor los usa</td><td>Los cálculos leen <code>CommissionTypes</code> de la base en cada corrida: un cambio en el admin vale en la siguiente</td></tr>
+    <tr><td>Rangos</td><td><code>RankServicesRegistration.AddRankServices</code></td><td>El residual paga por el rango calificado del día</td></tr>
+    <tr><td>Jobs</td><td>Clases de job como <code>Scoped</code>; el residual además con <code>IDailyResidualJob</code></td><td>Pueden inyectar <code>AppDbContext</code> e <code>IMediator</code></td></tr>
+    <tr><td>Hangfire</td><td>Almacenamiento SQL Server; el servidor solo atiende la cola <code>commissions</code> (<code>WorkerCount</code> = <code>Hangfire:WorkerCount</code>, 5 por defecto)</td><td>Varios servicios comparten la base de Hangfire; cada uno solo toma los trabajos cuyas clases conoce</td></tr>
+    <tr><td>Autenticación</td><td>JWT RS256 validado con la llave pública; rechaza los retos de 2FA sin completar</td><td>El motor no firma tokens: solo los valida (los firman SignupAPI y AdminAPI)</td></tr>
+    <tr><td>Arranque</td><td><code>Database.MigrateAsync()</code></td><td>Aplica migraciones pendientes al arrancar; es idempotente</td></tr>
+    <tr><td>Middleware</td><td><code>DomainExceptionMiddleware</code> (DomainException → 422; otra → 500 <code>INTERNAL_ERROR</code>), límite por IP, autenticación, suplantación de solo lectura</td><td>Mismo contrato de error que el resto de servicios</td></tr>
+    <tr><td>Panel</td><td><code>/hangfire</code> con <code>HangfireAdminAuthorizationFilter</code> (archivo del BizCenter enlazado en el <code>.csproj</code>, no copiado)</td><td>Admin o SuperAdmin; libre solo en Development</td></tr>
+    <tr><td>Recurrentes</td><td>Siete <code>RecurringJob.AddOrUpdate</code> con <code>TimeZone = HoraNuevaYork.Zona</code> y <code>QueueName = "commissions"</code></td><td>Ver §7</td></tr>
+  </tbody>
+</table>
+
+<h3>3.2 CommissionEngine: cómo está organizado</h3>
+<table class="nw">
+  <thead><tr><th>Carpeta</th><th>Contenido</th><th>Estándar</th></tr></thead>
+  <tbody>
+    <tr><td><code>Features/</code></td><td>Una subcarpeta por caso de uso con <code>XCommand.cs</code> (o <code>XQuery.cs</code>) y <code>XHandler.cs</code></td><td>Corte vertical. El handler devuelve <code>Result&lt;CalculationResultResponse&gt;</code></td></tr>
+    <tr><td><code>Features/ Comun/</code></td><td><code>ReglasDePeriodo</code></td><td>Lo que comparten varios handlers del motor, una sola vez</td></tr>
+    <tr><td><code>Jobs/</code></td><td>Un job por recurrente y <code>ResultadoDelJob</code></td><td>El job es delgado: calcula la fecha, manda el comando y decide si el resultado es error. La lógica está en el handler</td></tr>
+    <tr><td><code>Controllers/</code></td><td><code>CommissionsController</code></td><td>Manda el comando por MediatR; éxito → <code>ApiResponse.Ok</code>, fallo → 400 con <code>ErrorCode</code></td></tr>
+    <tr><td><code>DTOs/</code>, <code>Mappings/</code></td><td><code>CalculationResultResponse</code>, respuestas; mapeo manual con métodos de extensión</td><td>Sin AutoMapper; sin FluentValidation en este proyecto: la validación de periodo vive en <code>ReglasDePeriodo</code></td></tr>
+    <tr><td><code>Services/</code></td><td><code>DateTimeProvider</code>, <code>CurrentUserService</code></td><td>Reloj y usuario inyectables</td></tr>
+  </tbody>
+</table>
+
+<p>Todo cálculo por periodo sigue la misma plantilla. Si entiendes esta figura, entiendes el esqueleto de las partes 07 a 10:</p>
+<figure><pre class="mermaid">
+flowchart TD
+  A["Comando del periodo"] --> B{"Periodo cerrado?"}
+  B -- no --> X1["FUTURE_PERIOD o<br/>PERIOD_NOT_CLOSED"]
+  B -- sí --> C{"Tipos activos?"}
+  C -- no --> X2["bono apagado"]
+  C -- sí --> D{"Candado libre?"}
+  D -- no --> X3["CALCULATION_IN_PROGRESS"]
+  D -- sí --> E{"Ya calculado?"}
+  E -- sí --> X4["ALREADY_CALCULATED"]
+  E -- no --> F["Arma ganancias Pending"]
+  F --> G["Un SaveChanges:<br/>ganancias + marca"]
+</pre><figcaption>Figura 2. Anatomía de un cálculo por periodo: "ya calculado" = hay ganancias del periodo o marca en CommissionPeriodRuns; "candado" = CandadoDeCalculo con sp_getapplock; "bono apagado" = NO_..._TYPE o éxito vacío (Car, Presidential, Matching, residual; el Boost igual con WEEK_NOT_CLOSED). Mira el orden: la marca se guarda con los pagos, todo o nada, y se escribe aunque nadie cobre.</figcaption></figure>
+
+<div class="caja porque"><span class="etiqueta">Por qué funciona así</span>
+<p><b>Candado antes de la marca.</b> Sin candado, el job del día 1 y el barrido (o dos instancias) podían leer "no calculado" a la vez y pagar dos veces. El candado es de sesión y sin espera (<code>@LockTimeout = 0</code>): la segunda corrida sale enseguida y el job la reintenta. Fuera de SQL Server (pruebas en memoria) no hay candado.</p>
+<p><b>Marca aunque nadie cobre.</b> Un mes sin ganadores no dejaba rastro y el barrido lo recalculaba entero cada vez. La marca en <code>CommissionPeriodRuns</code> dice "este periodo ya corrió".</p>
+<p><b>Todo en un guardado.</b> Si el guardado falla, no queda ni la marca ni los pagos, y el siguiente intento empieza limpio.</p>
+</div>
+
+<h3>3.3 Cuándo un job falla</h3>
+<p><code>ErrorHandlingBehavior</code> convierte cualquier excepción en <code>INTERNAL_ERROR</code>. Si el job solo lo escribía en el log, Hangfire lo veía terminar bien: sin reintento y sin rastro en el panel. Por eso existe <code>Jobs/ResultadoDelJob.cs</code>:</p>
+<ul>
+  <li><b>No son error</b> (<code>ResultadoDelJob.Esperados</code>): <code>ALREADY_CALCULATED</code>, <code>NO_BOOST_TYPES</code>, <code>NO_CAR_BONUS_TYPE</code>, <code>NO_PRESIDENTIAL_TYPES</code> (bono apagado con <code>IsActive</code>: es una decisión, no una falla). Cada job puede añadir los suyos; Car y Presidential añaden <code>CALCULATION_IN_PROGRESS</code>.</li>
+  <li><b>Todo lo demás</b> lanza <code>CalculoFallidoException("Nombre", código, mensaje)</code>: Hangfire marca el job fallido, lo muestra en el panel y lo reintenta. Es seguro porque cada cálculo es idempotente por su marca.</li>
+</ul>
+
+<h3>3.4 Registro de jobs y la trampa de Hangfire compartido</h3>
+<p>Todos los servicios comparten la misma base de Hangfire. El turno del planificador de recurrentes lo toma cualquier servicio, y ese servicio tiene que poder cargar el tipo del job. Si el recurrente está registrado con una clase del CommissionEngine y el turno lo toma, por ejemplo, el SignupAPI, falla con <code>JobLoadException</code> y el recurrente queda envenenado (<code>Queue = default</code>, sin <code>NextExecution</code>).</p>
+<p>El estándar para arreglarlo: interfaz en <code>MLMConquerorGlobalEdition.Repository/Jobs/</code> (todos los servicios referencian Repository), registro del recurrente con esa interfaz y <code>QueueName</code> explícito. Hoy solo <code>daily-residual</code> lo sigue (<code>IDailyResidualJob</code>). Los demás recurrentes del motor usan la clase concreta con cola explícita; <code>boost-bonus-sweep</code> todavía aparece con <code>JobLoadException</code> en el Hangfire local (ver §12).</p>
+
+<h3>3.5 Los demás servicios, en un párrafo cada uno</h3>
+<table>
+  <thead><tr><th>Servicio</th><th>Cómo trata las comisiones</th></tr></thead>
+  <tbody>
+    <tr><td><span class="proy api">SignupAPI</span></td><td>Servicios que llama <code>SignupActivationService.ActivateAsync</code> al activar el alta (desde <code>CompleteSignupHandler</code>, y vía <code>ActivatePendingSignupAsync</code> desde la confirmación de cripto y Entrax). Las reglas son las de Repository. Jobs en la cola <code>signups</code>.</td></tr>
+    <tr><td><span class="proy api">Billing</span></td><td><code>PayoutOrchestrator</code> paga (también lo invoca el AdminAPI en proceso, porque referencia el proyecto Billing). <code>RebillHoldSweepJob</code> (cola <code>billing</code>) libera o cancela mitades retenidas. <code>CommissionPayoutJob</code> sigue registrado como servicio, pero no como recurrente.</td></tr>
+    <tr><td><span class="proy api">AdminAPI</span></td><td>Mezcla dos estilos: <code>CommissionTypesController</code> y <code>CommissionCategoriesController</code> trabajan con <code>AppDbContext</code> directamente (y borran la caché <code>CacheKeys.CommissionTypes</code> al guardar); <code>AdminCommissionsController</code> usa MediatR con <code>Features/Commissions/*</code> (alta, cancelación, pago, grid, estadísticas, relleno del Fast Start).</td></tr>
+    <tr><td><span class="proy api">BizCenter</span></td><td><code>CommissionsController</code> con MediatR (<code>Features/Commissions/Get*</code>); el miembro sale del token, nunca de la URL (salvo la rama del Car, protegida por <code>IDownlineGuard</code>). Los handlers delegan en <code>ICommissionsService</code> de Repository.</td></tr>
+    <tr><td><span class="proy web">SharedComponents</span></td><td>Se programa una vez y sirve a los dos portales: <code>CommissionsDashboard</code>, <code>CommissionEarningsTable</code>, <code>FastStartBonusReport</code>, <code>BoostBonusReport</code>, <code>CarBonusReport</code>, <code>PresidentialBonusReport</code>, <code>DailyResidualHistory</code>, <code>DailyPointsHistory</code>. El admin las reutiliza cambiando la URL base de la API.</td></tr>
+  </tbody>
+</table>
+
+<!-- ============================================================ 4 -->
+<h2 class="salto">4. Cómo funciona, paso a paso, y por qué</h2>
+
+<h3>4.1 La noche del motor</h3>
+<figure><pre class="mermaid">
+sequenceDiagram
+  participant H as Hangfire
+  participant J as DailyResidualJob
+  participant M as MediatR y handlers
+  H->>J: 00:30 NY
+  J->>J: dia = ayer NY
+  J->>M: Residual(dia)
+  alt error real del residual
+    J-->>H: lanza y no sigue
+  end
+  J->>M: Matching(dia)
+  Note right of M: hoy sin tipos,<br/>éxito sin pagos
+  J->>M: RankAchievement(dia)
+  J-->>H: lanza al final si alguno falló
+</pre><figcaption>Figura 3. El job de las 00:30 pasa el mismo día explícito a los tres cálculos. Mira que si el residual falla no corre nada más (sin residual no hay base), y que un fallo del Matching no impide el Rank Achievement: el job lanza al final.</figcaption></figure>
+
+<div class="caja porque"><span class="etiqueta">Por qué funciona así</span><p>A las 00:30 "hoy" ya es el día nuevo en Nueva York. Si el job calculara "hoy", pagaría un día que apenas empieza. Por eso la fecha la decide el job (<code>DiaCerrado = ahora.Date − 1</code>) y la pasa a los tres. El residual fecha sus pagos en el último segundo de ese día (<code>FinDelDia</code>) y así el Matching los encuentra por <code>EarnedDate</code>.</p></div>
+
+<h3>4.2 Ciclo de vida de una ganancia</h3>
+<figure class="compacta"><pre class="mermaid">
+stateDiagram-v2
+  [*] --> Pending: cálculo normal
+  [*] --> OnHold: segunda mitad de Fast Start o Boost
+  OnHold --> Pending: llegó la recompra
+  OnHold --> Cancelled: venció RebillDeadline o reverso del alta
+  Pending --> Paid: payout OK, admin pay o consolidación
+  Pending --> Cancelled: reverso en ventana o admin cancela
+  Paid --> [*]: un reverso crea una fila NUEVA negativa Pending
+  Cancelled --> [*]
+</pre><figcaption>Figura 4. Estados de CommissionEarnings (enum CommissionEarningStatus: 1 Pending, 2 Paid, 3 Cancelled, 4 OnHold). Mira que de Paid no se sale: CommissionEarning.Cancel lanza CommissionAlreadyPaidException.</figcaption></figure>
+
+<table class="nw">
+  <thead><tr><th>Valor</th><th>Estado</th><th>Significado</th></tr></thead>
+  <tbody>
+    <tr><td>1</td><td><code>Pending</code></td><td>Ganada, no pagada. Entra al payout cuando <code>PaymentDate &lt;= fecha de proceso</code>; las negativas entran siempre</td></tr>
+    <tr><td>2</td><td><code>Paid</code></td><td>Pagada. Para deshacerla se crea una fila negativa</td></tr>
+    <tr><td>3</td><td><code>Cancelled</code></td><td>Anulada antes de pagarse</td></tr>
+    <tr><td>4</td><td><code>OnHold</code></td><td>Segunda mitad retenida de Fast Start o Boost hasta la recompra; usa <code>RebillDeadline</code> (partes 06 y 07)</td></tr>
+  </tbody>
+</table>
+
+<h3>4.3 El pago</h3>
+<figure><pre class="mermaid">
+sequenceDiagram
+  participant A as AdminAPI
+  participant P as PayoutOrchestrator
+  participant D as SQL Server
+  participant G as Pasarela
+  A->>P: payout(miembro, fecha NY)
+  P->>D: billetera Approved
+  P->>D: candado de fondos
+  P->>D: Pending vencidas o negativas
+  alt neto ≤ 0
+    P-->>A: NON_POSITIVE_NET
+  else neto > 0
+    P->>D: PayoutAttempt y reservas
+    P->>G: DisburseAsync
+    alt pasarela OK
+      P->>D: ganancias Paid y recibo
+    else pasarela falla
+      P->>D: intento Failed
+    end
+  end
+</pre><figcaption>Figura 5. El pago desde el admin (AdminWeb → POST members/{id}/payout → AdminAPI, que invoca a Billing en proceso). Mira la guarda del neto: si los reversos pesan igual o más que lo ganado, no se desembolsa y todo sigue Pending para el siguiente pago.</figcaption></figure>
+
+<p>Otras vías que dejan una ganancia en <code>Paid</code>:</p>
+<ul>
+  <li><code>POST /api/v1/admin/commissions/pay</code>: marca <code>Paid</code> <b>sin mover dinero</b>. Solo SuperAdmin, motivo de al menos 10 caracteres y una fila de <code>AuditTracking</code> por comisión con acción <code>MarkedPaidWithoutPayout</code> en el mismo guardado (<code>PayCommissionsHandler</code>).</li>
+  <li>La consolidación semanal del residual (<code>DailyResidualConsolidationJob</code>).</li>
+  <li>La renovación pagada con comisiones (<code>CommissionBalanceService</code>, que además crea un débito negativo <code>Pending</code>).</li>
+</ul>
+
+<div class="caja decision"><span class="etiqueta">Decisión del negocio (Nick)</span><p>El pago es manual desde el admin. <code>PaymentDate</code> es informativa: dice desde cuándo una ganancia se puede pagar, no la paga. Por eso el recurrente <code>commission-payout</code> está desregistrado (<code>RecurringJob.RemoveIfExists("commission-payout")</code> en el <code>Program.cs</code> de Billing, con el registro comentado para el viernes 08:00 NY) y la clase sigue registrada como servicio para correrla a mano. Se reactiva solo si negocio lo decide.</p></div>
+
+<h3>4.4 Reversos</h3>
+<p><code>SignupCommissionReversal</code> (Repository) es la <b>única</b> lógica que revierte lo que generó un alta, la llame quien la llame:</p>
+<figure><pre class="mermaid">
+flowchart LR
+  T1["Cancelación por el miembro<br/>SignupAPI CancelMembershipHandler"] --> R
+  T2["Cancelación programada<br/>job 01:00 NY"] --> R
+  T3["Devolución total desde el admin<br/>Billing RefundHandler"] --> R
+  T4["Devolución o contracargo total<br/>de la pasarela, SharedAPICenter"] --> R
+  T5["Suspensión o terminación<br/>AdminAPI UpdateMemberStatus"] --> R
+  T6["Ruta manual<br/>reverse/sponsor-bonus"] --> R
+  R{"SignupCommissionReversal<br/>cobro del alta hace 14 días o menos?"}
+  R -- no --> N["No revierte nada"]
+  R -- sí --> P{"Estado de la ganancia"}
+  P -- "Pending u OnHold" --> C["Cancelled en sitio<br/>con marca signup-reversal"]
+  P -- Paid --> Q["Fila nueva negativa Pending<br/>tipo ReverseId, o el mismo si es 0"]
+</pre><figcaption>Figura 6. Seis disparadores, una regla. Mira el rombo de la ventana: pasados 14 días desde el cobro del alta no se revierte nada, venga de donde venga.</figcaption></figure>
+
+<ul>
+  <li><b>Pedido del alta:</b> el primero del miembro por <code>OrderDate</code>, <code>CreationDate</code> e <code>Id</code>; no el <code>LastOrderId</code> de la suscripción, que pisa cada renovación. Si el disparador trae otro pedido, no hace nada (<code>NotSignupOrder</code>).</li>
+  <li><b>Fecha del cobro:</b> la activación <code>Pending → Active</code> en <code>MembershipStatusHistories</code>; si no hay, el primer pago cobrado del pedido; si tampoco, <code>OrderDate</code>.</li>
+  <li><b>Qué revierte:</b> Member Bonus y Builder de todos los niveles, el Fast Start en el que contó el miembro y, del Boost, su parte retenida y el bono entero si sin él ya no se llega a la meta.</li>
+  <li><b>No guarda:</b> guarda quien llama, en el mismo guardado que la cancelación o el cambio de estado.</li>
+  <li>Fuera del alta: el admin puede cancelar una ganancia no pagada (<code>CancelCommissionHandler</code>) y <code>RebillHoldSweepJob</code> cancela mitades retenidas sin recompra. Una devolución parcial no revierte comisiones.</li>
+</ul>
+
+<div class="caja decision"><span class="etiqueta">Decisión del negocio (Nick)</span><p>Las comisiones del alta solo se revierten si el cobro del alta fue hace 14 días o menos (<code>SignupCommissionReversal.WindowDays = 14</code>). Después de esa ventana, ni la cancelación, ni la devolución, ni la suspensión o terminación devuelven nada. Volver a <code>Active</code> tampoco restaura lo revertido.</p></div>
+
+<!-- ============================================================ 5 -->
+<h2 class="salto">5. Modelo de datos</h2>
+<figure><pre class="mermaid">
+erDiagram
+  CommissionCategories ||--o{ CommissionTypes : agrupa
+  CommissionTypes ||--o{ CommissionEarnings : "tipo de"
+  CommissionEarnings ||--o{ PayoutAttemptEarnings : "reservada por"
+  PayoutAttempts ||--o{ PayoutAttemptEarnings : contiene
+  CommissionCategories {
+    int Id PK
+    string Name
+    bool IsActive "no lo filtra ningún cálculo"
+  }
+  CommissionTypes {
+    int Id PK "fijo, no cambiar"
+    int CommissionCategoryId FK
+    decimal Amount
+    decimal AmountPromo
+    decimal Percentage
+    int PaymentDelayDays
+    bool IsActive "interruptor único"
+    int ReverseId
+    bool ResidualBased
+    int ResidualOverCommissionType
+  }
+  CommissionEarnings {
+    string Id PK
+    string BeneficiaryMemberId
+    string SourceMemberId
+    string SourceOrderId
+    int CommissionTypeId FK
+    decimal Amount
+    int Status
+    datetime EarnedDate
+    datetime PaymentDate
+    datetime PeriodDate
+    datetime RebillDeadline
+  }
+  CommissionPeriodRuns {
+    long Id PK
+    string Bonus "único con PeriodStart"
+    datetime PeriodStart
+    int RecordsCreated
+    decimal TotalAmount
+  }
+  DailyResidualEarnings {
+    long Id PK
+    string BeneficiaryMemberId
+    decimal Amount
+    datetime EarnedDate
+    int Status
+    int CurrentRankId
+  }
+  PayoutAttempts {
+    long Id PK
+    string MemberId
+    decimal AmountUsd
+    string Outcome
+    string GatewayErrorCode
+  }
+  PayoutAttemptEarnings {
+    long PayoutAttemptId FK
+    string CommissionEarningId FK
+    decimal Amount
+  }
+</pre><figcaption>Figura 7. Las tablas que importan (solo columnas clave). Mira que CommissionPeriodRuns no se relaciona con nada: es una marca por (Bonus, PeriodStart). PayoutAttempts y PayoutAttemptEarnings son de Billing: el intento de pago y qué ganancias reservó.</figcaption></figure>
+
+<table class="nw">
+  <thead><tr><th>Tabla</th><th>Qué guarda</th><th>Detalles que importan</th></tr></thead>
+  <tbody>
+    <tr><td><code>CommissionTypes</code></td><td>Las reglas de cada comisión</td><td><code>Amount</code> y <code>AmountPromo</code> <code>decimal(12,2)</code>, <code>Percentage</code> <code>decimal(10,2)</code>. <code>IsRealTime</code> e <code>IsPaidOnRenewal</code> existen pero ningún cálculo los lee</td></tr>
+    <tr><td><code>CommissionCategories</code></td><td>10 categorías (1 Enrollment, 2 Fast Start, 3 DTR, 4 Leadership, 5 Reversals, 6-7 Builder, 8 Deductions, 9 Rank Seniority, 10 Rank Achievement)</td><td>Apagar una categoría no apaga sus tipos</td></tr>
+    <tr><td><code>CommissionEarnings</code></td><td>Cada ganancia, débito o contra-asiento</td><td><code>Amount decimal(18,4)</code>; borrado lógico (filtro global <code>!IsDeleted</code>) y <code>RowVersion</code>; <code>PeriodDate</code> = día, lunes o día 1 según el bono</td></tr>
+    <tr><td><code>CommissionPeriodRuns</code></td><td>Marca de periodo calculado</td><td><code>Bonus</code> ∈ Boost, Car, Presidential, DailyResidual, Matching, RankAchievement; índice único <code>(Bonus, PeriodStart)</code></td></tr>
+    <tr><td><code>DailyResidualEarnings</code></td><td>Libro del residual diario</td><td>Se consolida en <code>CommissionEarnings</code>; <code>CurrentRankId</code> = rango por el que se pagó</td></tr>
+    <tr><td><code>CommissionTriggerQueue</code></td><td>Renovación cobrada → disparadores de Fast Start y Boost</td><td>La consume <code>DownstreamTriggers</code> en Billing</td></tr>
+    <tr><td><code>PayoutAttempts</code>, <code>PayoutAttemptEarnings</code></td><td>Intento de pago y qué ganancias reservó</td><td>Una ganancia reservada por un intento no fallido no entra en otro</td></tr>
+    <tr><td><code>GlobalParameters</code></td><td><code>DailyResidualConsolidationMinimum</code></td><td>Mínimo para consolidar el residual (100 por defecto)</td></tr>
+  </tbody>
+</table>
+
+<h3>Índices de <code>CommissionEarnings</code></h3>
+<table>
+  <thead><tr><th>Índice</th><th>Para qué</th></tr></thead>
+  <tbody>
+    <tr><td><code>(BeneficiaryMemberId, Status)</code></td><td>Saldos y payout por miembro</td></tr>
+    <tr><td><code>PeriodDate</code></td><td>Cálculos y consultas por periodo</td></tr>
+    <tr><td><code>IX_CommissionEarnings_Status_EarnedDate</code> (filtrado <code>IsDeleted = 0</code>)</td><td>Grid del admin</td></tr>
+    <tr><td><b><code>(SourceOrderId, CommissionTypeId)</code> ÚNICO</b> con <code>SourceOrderId IS NOT NULL</code></td><td>Red de idempotencia: un pedido no genera dos ganancias del mismo tipo; si un cálculo lo intenta, el guardado falla</td></tr>
+    <tr><td><code>IX_CommissionEarnings_EarnedDate_Beneficiary</code></td><td>Reporte de ganancias</td></tr>
+    <tr><td><code>IX_CommissionEarnings_OnHold_Deadline</code> (filtrado <code>Status = 4</code>)</td><td>Barrido de mitades retenidas</td></tr>
+  </tbody>
+</table>
+
+<div class="caja ojo"><span class="etiqueta">Ojo</span><p>Las comisiones por periodo (Car, Presidential, Matching, Boost) no llevan <code>SourceOrderId</code>, así que el índice único no las protege. Su barrera es el candado y la marca de periodo.</p></div>
+
+<!-- ============================================================ 6 -->
+<h2>6. API y pantallas</h2>
+<h3>6.1 CommissionEngine — <code>api/v1/commissions</code></h3>
+<p>Toda la clase exige <code>[Authorize]</code>; las de cálculo y reverso, <code>CalculoRoles = SuperAdmin,Admin</code>. Ninguna se llama desde otro servicio: se usan a mano (Swagger) para recálculos. Los fallos salen como 400 con <code>ErrorCode</code>; la respuesta de éxito es <code>CalculationResultResponse</code> (<code>CommissionType</code>, <code>RecordsCreated</code>, <code>TotalAmountCalculated</code>, <code>PeriodDate</code>, <code>BatchId</code>, <code>SkippedReasons</code>).</p>
+<table>
+  <thead><tr><th>Método y ruta</th><th>Qué hace</th></tr></thead>
+  <tbody>
+    <tr><td><code>GET rules</code></td><td>Tipos activos con su categoría</td></tr>
+    <tr><td><code>GET collection/{yyyy-MM-dd | yyyy-MM}</code></td><td>Ganancias de un día o un mes, paginadas</td></tr>
+    <tr><td><code>POST calculate/daily-residual?periodDate</code></td><td>Solo el día que acaba de cerrar</td></tr>
+    <tr><td><code>POST calculate/matching-bonus?periodDate</code></td><td>Cualquier día cerrado</td></tr>
+    <tr><td><code>POST calculate/boost-bonus?periodDate</code></td><td>Semana cerrada (<code>WEEK_NOT_CLOSED</code> si no)</td></tr>
+    <tr><td><code>POST calculate/presidential-bonus?periodDate</code></td><td>Meses cerrados</td></tr>
+    <tr><td><code>POST calculate/fast-start-bonus</code>, <code>calculate/sponsor-bonus</code></td><td>Recálculo de un pedido</td></tr>
+    <tr><td><code>POST reverse/sponsor-bonus</code></td><td>Reverso único del alta</td></tr>
+    <tr><td><code>GET /health</code>, <code>/hangfire</code></td><td>Salud (anónimo) y panel (Admin o SuperAdmin)</td></tr>
+  </tbody>
+</table>
+<p>El Car y el Rank Achievement no tienen ruta de cálculo: solo corren por job.</p>
+
+<h3>6.2 AdminAPI, BizCenter y Billing (lo principal)</h3>
+<table>
+  <thead><tr><th>Ruta</th><th>Servicio</th><th>Roles</th><th>Nota</th></tr></thead>
+  <tbody>
+    <tr><td><code>/api/v1/admin/commission-types[/{id}]</code></td><td><span class="proy api">AdminAPI</span></td><td>SuperAdmin, Admin</td><td>PUT parcial (solo cambia lo que llega); DELETE = <code>IsActive = false</code>; rechaza dos DTR activos con el mismo rango (<code>AMBIGUOUS_RESIDUAL_TYPES</code>)</td></tr>
+    <tr><td><code>/api/v1/admin/commissions</code> (GET, grid, stats, POST, DELETE)</td><td><span class="proy api">AdminAPI</span></td><td>SuperAdmin, Admin</td><td>Alta manual (<code>IsManualEntry</code>), cancelar si no está Paid</td></tr>
+    <tr><td><code>POST /api/v1/admin/commissions/pay</code></td><td><span class="proy api">AdminAPI</span></td><td><b>solo SuperAdmin</b></td><td><code>{ commissionIds, reason }</code>; <code>NO_IDS_PROVIDED</code>, <code>REASON_REQUIRED</code></td></tr>
+    <tr><td><code>/api/v1/admin/members/{memberId}/commissions/...</code></td><td><span class="proy api">AdminAPI</span></td><td>SuperAdmin, Admin</td><td>Las mismas vistas que el BizCenter, para cualquier miembro</td></tr>
+    <tr><td><code>POST /api/v1/admin/members/{memberId}/payout</code>, <code>/api/v1/admin/payouts/...</code></td><td><span class="proy api">AdminAPI</span></td><td>SuperAdmin, Admin, BillingManager</td><td>Pago y su auditoría</td></tr>
+    <tr><td><code>/api/v1/bizcenter/commissions[...]</code></td><td><span class="proy api">BizCenter</span></td><td>Autenticado</td><td>El miembro sale del token</td></tr>
+    <tr><td><code>POST /api/v1/billing/wallets/payout</code></td><td><span class="proy api">Billing</span></td><td>SuperAdmin, Admin, BillingManager</td><td>Pago con fecha = ahora</td></tr>
+  </tbody>
+</table>
+<p class="pequeno">Lista completa con archivo y línea: docs/tecnico/comisiones-general.md §3.</p>
+
+<h3>6.3 Pantallas</h3>
+<table>
+  <thead><tr><th>Portal</th><th>Ruta</th><th>Proyecto / archivo</th><th>Qué muestra</th></tr></thead>
+  <tbody>
+    <tr><td>Admin</td><td><code>/admin/commissions</code></td><td><span class="proy web">AdminWeb</span> <code>AdminCommissions.razor</code></td><td>Grid de ganancias, alta manual, cancelar, marcar pagada (pide motivo)</td></tr>
+    <tr><td>Admin</td><td><code>/admin/config/commission-types</code></td><td><span class="proy web">AdminWeb</span> <code>AdminCommissionTypes.razor</code></td><td>Tipos: montos, <code>IsActive</code> (y reactivar), demora, rangos, campos del residual y Matching; al guardar manda todos los campos</td></tr>
+    <tr><td>Admin</td><td><code>/admin/config/commission-categories</code></td><td><span class="proy web">AdminWeb</span></td><td>Categorías</td></tr>
+    <tr><td>Admin</td><td><code>/admin/billing/payouts</code>, <code>payout-batches</code>, <code>payout-audit</code>, <code>payout-gateways</code>; <code>/admin/config/payout-frequency</code></td><td><span class="proy web">AdminWeb</span></td><td>Pagos</td></tr>
+    <tr><td>Admin</td><td><code>/admin/reports/earnings-lifetime</code>, <code>earnings-window</code></td><td><span class="proy web">AdminWeb</span> <code>AdminEarningsReport.razor</code></td><td>Reporte de ganancias</td></tr>
+    <tr><td>BizCenter (Web y App)</td><td><code>/commissions</code>, <code>/commissions/fast-start</code>, <code>/boost</code>, <code>/car-bonus</code>, <code>/presidential</code>, <code>/team/residuals</code></td><td><span class="proy web">BizCenterWeb</span> y <span class="proy web">BizCenterApp</span>, con los componentes de <span class="proy web">SharedComponents</span></td><td>Resumen y detalle del miembro</td></tr>
+  </tbody>
+</table>
+
+<div class="caja riesgo"><span class="etiqueta">Riesgo abierto</span><p>El botón ForcePay de <code>CommissionEarningsTable.razor</code> está roto: manda <code>{ CommissionId = id }</code> a <code>POST /api/v1/admin/commissions/pay</code>, que espera <code>CommissionIds</code> (lista) y <code>Reason</code> y exige SuperAdmin. La petición falla y el botón no revisa la respuesta. Para marcar pagada se usa <code>/admin/commissions</code>.</p></div>
+
+<!-- ============================================================ 7 -->
+<h2 class="salto">7. Procesos recurrentes</h2>
+<p>Todos los cron van en hora de Nueva York (<code>TimeZone = HoraNuevaYork.Zona</code>, con horario de verano). Los periodos cerrados se calculan después de la medianoche de Nueva York del día siguiente al cierre.</p>
+<table>
+  <thead><tr><th>Servicio</th><th>Job (id)</th><th>Cron NY</th><th>Qué hace</th><th>Si falla</th></tr></thead>
+  <tbody>
+    <tr><td><span class="proy api">CommissionEngine</span></td><td><code>daily-residual</code></td><td><code>30 0 * * *</code> (00:30)</td><td>Residual de ayer, luego Matching y Rank Achievement del mismo día</td><td>Hangfire reintenta entero; los tres son idempotentes por día</td></tr>
+    <tr><td></td><td><code>presidential-bonus</code></td><td><code>0 1 1 * *</code> (día 1, 01:00)</td><td>Mes que cerró</td><td>Reintento; marca y candado</td></tr>
+    <tr><td></td><td><code>car-bonus</code></td><td><code>30 1 1 * *</code> (día 1, 01:30)</td><td>Mes que cerró</td><td>Reintento; lo recupera el barrido</td></tr>
+    <tr><td></td><td><code>boost-bonus</code></td><td><code>0 2 * * 1</code> (lunes 02:00)</td><td>Semana lunes-domingo que cerró</td><td>Lo recupera el barrido</td></tr>
+    <tr><td></td><td><code>boost-bonus-sweep</code></td><td><code>*/5 * * * *</code></td><td>Las 4 semanas cerradas anteriores</td><td><code>[DisableConcurrentExecution(600)]</code></td></tr>
+    <tr><td></td><td><code>car-bonus-sweep</code></td><td><code>30 2 * * *</code> (02:30)</td><td>Solo el mes anterior</td><td><code>[DisableConcurrentExecution(3600)]</code></td></tr>
+    <tr><td></td><td><code>daily-residual-consolidation</code></td><td><code>0 3 * * 1</code> (lunes 03:00)</td><td>Consolida residuales pendientes ≥ mínimo en una ganancia del DTR del rango más bajo</td><td>Sin ningún DTR falla con mensaje claro</td></tr>
+    <tr><td><span class="proy api">SignupAPI</span></td><td><code>process-scheduled-cancellations</code></td><td><code>0 1 * * *</code> (01:00)</td><td>Cancela membresías vencidas y revierte (14 días)</td><td>Reintento de Hangfire</td></tr>
+    <tr><td></td><td><code>fsb-sweep</code>, <code>builder-bonus-sweep</code></td><td>cada 5 y 10 min</td><td>Recuperan Fast Start y Member/Builder de los pedidos de alta</td><td>Aparecen con <code>JobLoadException</code> en local (§12)</td></tr>
+    <tr><td><span class="proy api">Billing</span></td><td><code>commission-payout</code></td><td><b>desregistrado</b></td><td>Pago automático</td><td>—</td></tr>
+    <tr><td></td><td><code>rebill-hold-sweep</code></td><td><code>15 * * * *</code></td><td>Libera o cancela mitades retenidas</td><td>Se reintenta a la hora siguiente</td></tr>
+    <tr><td></td><td><code>payout-reconciliation</code></td><td><code>*/30 * * * *</code></td><td>Resuelve intentos de pago colgados</td><td>Aparece con <code>JobLoadException</code> en local</td></tr>
+  </tbody>
+</table>
+
+<figure><pre class="mermaid">
+timeline
+  title Noche de comisiones, hora de Nueva York
+  00.30 : Residual, Matching y Rank Achievement
+  01.00 : Presidential (día 1)
+  01.30 : Car (día 1)
+  02.00 : Boost (lunes)
+  02.30 : Barrido del Car
+  03.00 : Consolidación del residual (lunes)
+  03.30 : Barrido de rangos (RankEngine)
+</pre><figcaption>Figura 8. Orden de la noche (hora de inicio de cada job). Lo que importa es el orden: el residual va primero porque el Matching y la consolidación del lunes leen lo que escribe.</figcaption></figure>
+
+<!-- ============================================================ 8 -->
+<h2 class="salto">8. Reglas, parámetros y decisiones del negocio</h2>
+
+<div class="caja decision"><span class="etiqueta">Decisión del negocio (Nick)</span><p>Las comisiones se encienden y se apagan solo con <code>CommissionTypes.IsActive</code> (base de datos y admin), nunca con <code>appsettings</code>. El efecto es inmediato en el siguiente cálculo.</p></div>
+
+<div class="caja decision"><span class="etiqueta">Decisión del negocio (Nick, 29-nov-2026)</span><p>Todas las fechas y horas van en hora de Nueva York, sin depender de la zona del servidor. Fuente única: <code>MLMConquerorGlobalEdition.SharedKernel/HoraNuevaYork.cs</code>. <code>UtcNow</code> queda solo para JWT, protocolos, cookies y cachés.</p></div>
+
+<h3>8.1 Encender, apagar y editar un tipo</h3>
+<ul>
+  <li>Pantalla <code>/admin/config/commission-types</code> → <code>PUT /api/v1/admin/commission-types/{id}</code>. El PUT es parcial: <code>{ "isActive": true }</code> reactiva un tipo sin tocar el resto. <code>Description</code>, <code>Amount</code> y <code>AmountPromo</code> cuentan aunque lleguen con <code>null</code> (así se termina una promo).</li>
+  <li>La pantalla manda todos los campos, incluidos <code>LifeTimeRank</code>, <code>CurrentRank</code>, <code>ResidualOverCommissionType</code> y <code>ResidualPercentage</code>. <code>IsSponsorBonus</code> no se edita desde ahí.</li>
+  <li>Apagar un tipo de <b>reverso</b> (29-32, 41-46) hace que el reverso de una ganancia pagada no cree el contra-asiento (queda anotado en <code>Skipped</code>).</li>
+</ul>
+
+<h3>8.2 Cómo elige cada cálculo sus tipos</h3>
+<table>
+  <thead><tr><th>Comisión</th><th>Filtro sobre <code>CommissionTypes</code></th></tr></thead>
+  <tbody>
+    <tr><td>Member Bonus</td><td><code>IsActive &amp;&amp; IsSponsorBonus</code>, categoría 1, <code>LevelNo</code> = nivel del pedido</td></tr>
+    <tr><td>Builder</td><td>Igual, categorías 6 y 7, el de mayor <code>LifeTimeRank</code> ≤ rango de por vida del upline</td></tr>
+    <tr><td>Fast Start</td><td><code>IsActive &amp;&amp; IsPaidOnSignup &amp;&amp; !IsSponsorBonus &amp;&amp; TriggerOrder 1-3</code></td></tr>
+    <tr><td>Daily Residual (DTR)</td><td><code>ResidualBased &amp;&amp; !IsPaidOnSignup &amp;&amp; ResidualOverCommissionType = 0</code>, activos, uno por <code>CurrentRank</code></td></tr>
+    <tr><td>Matching</td><td><code>IsActive &amp;&amp; ResidualBased &amp;&amp; ResidualOverCommissionType &gt; 0</code></td></tr>
+    <tr><td>Boost</td><td><code>IsActive &amp;&amp; !IsPaidOnSignup &amp;&amp; !ResidualBased &amp;&amp; !IsSponsorBonus &amp;&amp; TriggerOrder &gt; 0</code></td></tr>
+    <tr><td>Presidential</td><td><code>IsActive</code>, categoría 4, <code>Percentage &gt; 0</code>, <code>LifeTimeRank &gt; 0</code>, <code>!IsPaidOnSignup</code></td></tr>
+    <tr><td>Car</td><td><code>Id = 85 &amp;&amp; IsActive</code>, categoría 4</td></tr>
+    <tr><td>Rank Achievement</td><td><code>IsActive</code>, categoría 10, <code>LifeTimeRank &gt; 0</code></td></tr>
+  </tbody>
+</table>
+<div class="caja ojo"><span class="etiqueta">Ojo</span><p>Cambiar una bandera (<code>IsPaidOnSignup</code>, <code>ResidualBased</code>, <code>TriggerOrder</code>…) puede hacer que <b>otro</b> cálculo tome el tipo. Antes de tocar una bandera, revisa esta tabla.</p></div>
+
+<h3>8.3 Montos, demoras y el seed</h3>
+<ul>
+  <li>Monto: <code>Amount</code> si existe; si no, <code>Percentage × base / 100</code> redondeado a 2 decimales. Promos del Member/Builder: <code>AmountPromo</code> o el multiplicador de la promo corporativa (parte 05).</li>
+  <li><code>PaymentDate = EarnedDate + PaymentDelayDays</code>; en los bonos mensuales, <code>PaymentDelayDays</code> días después del último día del mes (<code>ReglasDePeriodo.FechaDePagoMensual</code>). Se fija al calcular y no se recalcula.</li>
+  <li><b>El seed no es la verdad.</b> <code>CommissionTypeSeedConfiguration.cs</code> tiene los valores iniciales, pero la base ya difiere. Cambiar el seed genera una migración que sobrescribe la fila en todas las bases: no se usa para ajustar montos. El valor vigente se consulta en la base.</li>
+</ul>
+
+<h3>8.4 Valores en la base local (29-nov-2026)</h3>
+<table>
+  <thead><tr><th>Ids</th><th>Tipo</th><th>Monto</th><th>Demora</th><th>Activo</th></tr></thead>
+  <tbody>
+    <tr><td>1-3</td><td>Member Bonus VIP / Elite / Turbo</td><td>20 / 40 / 40</td><td>4</td><td>Sí</td></tr>
+    <tr><td>4-6</td><td>Fast Start ventanas 1-3</td><td>150</td><td>4</td><td>Sí</td></tr>
+    <tr><td>7-25</td><td>DTR Silver … Black Royal</td><td>4 … 15 000 por día</td><td>4</td><td>Sí</td></tr>
+    <tr><td>26-27</td><td>Boost Gold / Platinum</td><td>600 / 1 200</td><td>15</td><td>Sí</td></tr>
+    <tr><td>28</td><td>Presidential</td><td>20 %</td><td>15</td><td>Sí</td></tr>
+    <tr><td>33-38, 47-84</td><td>Builder y Builder Turbo (35-37 apagados)</td><td>10 … 125</td><td>4</td><td>Sí salvo 35-37</td></tr>
+    <tr><td>85</td><td>Car</td><td>500</td><td>15</td><td>Sí</td></tr>
+    <tr><td>86-104</td><td>Rank Seniority</td><td>100</td><td>0</td><td>Sí (manual)</td></tr>
+    <tr><td>105-123</td><td>Rank Achievement</td><td>0 en el tipo</td><td>0</td><td>Sí</td></tr>
+  </tbody>
+</table>
+<p class="pequeno">Tabla completa (reversos, deducciones, notas): docs/tecnico/comisiones-general.md §6.3. No hay ningún tipo con <code>ResidualOverCommissionType &gt; 0</code>: el Matching no tiene qué pagar.</p>
+
+<!-- ============================================================ 9 -->
+<h2 class="salto">9. Dónde revisar un error</h2>
+<table>
+  <thead><tr><th>Síntoma</th><th>Dónde mirar</th><th>Causa típica</th></tr></thead>
+  <tbody>
+    <tr><td>Una comisión no se calcula nunca</td><td><code>SELECT Id, Name, IsActive FROM CommissionTypes</code>; <code>SkippedReasons</code> de la ruta <code>calculate/*</code>; panel Hangfire</td><td>Tipo apagado o banderas que no pasan el filtro (§8.2)</td></tr>
+    <tr><td>Un job no corre</td><td>Panel <code>/hangfire</code>: ¿existe el recurrente?, ¿cola correcta?</td><td><code>JobLoadException</code>, <code>Queue = default</code>, sin <code>NextExecution</code>: otro servicio tomó el turno y no conoce la clase</td></tr>
+    <tr><td>Un job aparece fallido</td><td>Mensaje del job: <code>Nombre failed: [CÓDIGO] …</code>; <code>ErrorLogs</code> con <code>CodeSection</code> = nombre del comando</td><td>Error real a propósito (<code>CalculoFallidoException</code>); Hangfire reintenta</td></tr>
+    <tr><td><code>CALCULATION_IN_PROGRESS</code></td><td>Otra corrida del mismo bono</td><td>Job y barrido, o dos instancias, a la vez</td></tr>
+    <tr><td>Un periodo no se recalcula</td><td><code>SELECT * FROM CommissionPeriodRuns WHERE Bonus = '…'</code> y ganancias con ese <code>PeriodDate</code></td><td><code>ALREADY_CALCULATED</code>: ya corrió (aunque fuera con 0 pagos)</td></tr>
+    <tr><td>"duplicate key" en <code>IX_CommissionEarnings_SourceOrderId_CommissionTypeId</code></td><td><code>SELECT * FROM CommissionEarnings WHERE SourceOrderId = '…'</code></td><td>Dos cálculos del mismo pedido y tipo</td></tr>
+    <tr><td>Monto inesperado</td><td><code>Amount</code>/<code>AmountPromo</code>/<code>Percentage</code> del tipo; <code>Notes</code> de la ganancia; promos activas en la fecha</td><td>Promo aplicada o tipo cambiado</td></tr>
+    <tr><td><code>PaymentDate</code> inesperada</td><td><code>PaymentDelayDays</code> del tipo</td><td>Se fija al calcular, no después</td></tr>
+    <tr><td>El miembro no ve una comisión</td><td><code>BeneficiaryMemberId</code>, <code>IsDeleted = 0</code></td><td>La lista agrupa por fechas en <code>CommissionsService</code></td></tr>
+    <tr><td>El payout no paga nada</td><td><code>Wallets</code> (<code>Approved</code>, identificador); ganancias <code>Pending</code> con <code>PaymentDate</code> vencida; <code>PayoutAttemptEarnings</code>; <code>MemberWalletApiLogs</code></td><td><code>NON_POSITIVE_NET</code>: los negativos pesan igual o más</td></tr>
+    <tr><td>Comisión pagada sin payout</td><td><code>AuditTracking</code> con <code>Action = 'MarkedPaidWithoutPayout'</code></td><td>Alguien usó "marcar pagada"</td></tr>
+    <tr><td>Una ganancia del alta no se revirtió</td><td>Fecha del cobro (activación en <code>MembershipStatusHistories</code>); <code>Notes</code> con <code>[signup-reversal]</code></td><td>Más de 14 días; devolución parcial; pedido que no es el del alta; tipo de reverso inactivo</td></tr>
+    <tr><td>Mitad retenida no se libera</td><td><code>RebillDeadline</code>; <code>rebill-hold-sweep</code> en Billing</td><td>Sin recompra o barrido sin correr</td></tr>
+  </tbody>
+</table>
+
+<!-- ============================================================ 10 -->
+<h2>10. Dónde modificar</h2>
+<table>
+  <thead><tr><th>Quiero cambiar</th><th>Dónde</th><th>Prueba que lo cubre</th></tr></thead>
+  <tbody>
+    <tr><td>Encender o apagar una comisión</td><td><code>CommissionTypes.IsActive</code> (pantalla de tipos)</td><td>Ninguna de código; verificar con el job o <code>calculate/*</code></td></tr>
+    <tr><td>Monto, porcentaje o demora</td><td>Pantalla de tipos</td><td>—</td></tr>
+    <tr><td>Horario o cola de un job del motor</td><td><code>CommissionEngine/Program.cs</code> (<code>HoraNuevaYork.Zona</code>, <code>QueueName</code>)</td><td><code>RegistroDeLosJobsTests</code>, <code>DailyResidualJobTests</code>, <code>PeriodoCalculadoTests</code></td></tr>
+    <tr><td>Qué resultados hacen fallar un job</td><td><code>Jobs/ResultadoDelJob.cs</code> y el segundo argumento de <code>EsError</code> en cada job</td><td><code>Jobs/JobsQueFallanTests</code></td></tr>
+    <tr><td>Qué periodo acepta cada cálculo</td><td><code>Features/Comun/ReglasDePeriodo.cs</code></td><td>Pruebas del handler de cada bono</td></tr>
+    <tr><td>Arreglar un recurrente con <code>JobLoadException</code></td><td>Interfaz en <code>Repository/Jobs/</code>, registro con ella y <code>QueueName</code>; limpiar el registro envenenado</td><td><code>RegistroDeLosJobsTests</code>, <code>RegistroDelResidualTests</code></td></tr>
+    <tr><td>Encender el payout automático</td><td><code>Billing/Program.cs</code> (requiere decisión de negocio)</td><td>Billing.Tests de payout</td></tr>
+    <tr><td>Regla del payout (qué entra, neto ≤ 0)</td><td><code>PayoutOrchestrator.cs</code></td><td><code>PayoutOrchestratorTests</code></td></tr>
+    <tr><td>Marcar pagada sin payout</td><td><code>AdminCommissionsController</code>, <code>PayCommissionsHandler</code></td><td><code>PayCommissionsHandlerTests</code></td></tr>
+    <tr><td>Ventana de 14 días o qué se revierte</td><td>Un solo sitio: <code>SignupCommissionReversal.cs</code></td><td><code>SignupCommissionReversalTests</code> y las cinco de cada disparador</td></tr>
+    <tr><td>Edición de tipos desde el admin</td><td><code>UpdateCommissionTypeDto</code>, <code>AdminMappingExtensions</code>, <code>AdminCommissionTypes.razor</code></td><td><code>CommissionTypesControllerTests</code></td></tr>
+    <tr><td>Nuevo tipo de comisión</td><td>Fila en <code>CommissionTypes</code> + filtro en el handler que lo pagará (revisar §8.2)</td><td>Pruebas del handler</td></tr>
+    <tr><td>Lo que muestran las pantallas</td><td><code>Repository/Services/Commissions/CommissionsService.cs</code> y <code>SharedComponents/Components/Commissions/*</code></td><td><code>BizCenter.Tests</code> (<code>Reportes/*</code>)</td></tr>
+  </tbody>
+</table>
+
+<!-- ============================================================ 11 -->
+<h2 class="salto">11. Pruebas</h2>
+<table>
+  <thead><tr><th>Proyecto</th><th>Clases clave</th></tr></thead>
+  <tbody>
+    <tr><td><span class="proy prueba">CommissionEngine.Tests</span></td><td>Un <code>Calculate*HandlerTests</code> por comisión, <code>PeriodoCalculadoTests</code> (marca), <code>DatosDelPeriodoTests</code>, <code>Jobs/DailyResidualJobTests</code>, <code>Jobs/JobsQueFallanTests</code>, <code>Jobs/RegistroDeLosJobsTests</code>, <code>Jobs/RegistroDelResidualTests</code>, <code>RolesDeCalculoTests</code>, <code>SqlServerCandadoDeCalculoTests</code>, <code>SqlServerVaciarAntesDeLeerTests</code>. 175 métodos de prueba (161 <code>[Fact]</code>, 12 <code>[Theory]</code>, 2 <code>[SqlServerFact]</code>)</td></tr>
+    <tr><td><span class="proy prueba">Signups.Tests</span></td><td><code>SponsorBonusServiceTests</code>, <code>BonoDePatrocinioReglaUnicaTests</code>, <code>SignupCommissionReversalTests</code>, <code>FastStartBonusServiceTests</code>, <code>CancelacionProgramadaRevierteComisionesDelAltaTests</code>, <code>DevolucionDeLaPasarelaRevierteComisionesDelAltaTests</code></td></tr>
+    <tr><td><span class="proy prueba">AdminAPI.Tests</span></td><td><code>PayCommissionsHandlerTests</code>, <code>CommissionTypesControllerTests</code>, <code>SuspensionYTerminacionRevierteComisionesDelAltaTests</code></td></tr>
+    <tr><td><span class="proy prueba">Billing.Tests</span></td><td><code>PayoutOrchestratorTests</code> (incluye neto ≤ 0), <code>DevolucionRevierteComisionesDelAltaTests</code></td></tr>
+    <tr><td><span class="proy prueba">BizCenter.Tests</span></td><td><code>Reportes/CommissionsServiceRelojTests</code>, <code>Reportes/PeriodosDelCarYDelBoostTests</code></td></tr>
+    <tr><td><span class="proy prueba">Domain.Tests</span></td><td><code>HoraNuevaYorkTests</code> (horario de verano, cambio de mes distinto al de UTC, zona de respaldo)</td></tr>
+  </tbody>
+</table>
+<p>La mayoría usa EF InMemory (<code>Helpers/InMemoryDbHelper.cs</code>), donde no hay candado. Las <code>[SqlServerFact]</code> usan la base local (o la de <code>MLM_TEST_SQLSERVER</code>), trabajan en una transacción que se deshace y se marcan como saltadas si no hay SQL Server; el helper <code>SqlServerReportes.cs</code> del BizCenter.Tests está enlazado en el <code>.csproj</code> del CommissionEngine.Tests. Cubren lo que InMemory no puede: el candado <code>sp_getapplock</code> y que las consultas se traduzcan a SQL.</p>
+<pre><code>dotnet test MLMConquerorGlobalEdition.CommissionEngine.Tests
+dotnet test MLMConquerorGlobalEdition.CommissionEngine.Tests --filter "FullyQualifiedName~PeriodoCalculado"
+dotnet test MLMConquerorGlobalEdition.Signups.Tests --filter "FullyQualifiedName~SponsorBonus|FullyQualifiedName~BuilderBonus"</code></pre>
+<p><b>Emulador</b> <code>MLMConquerorGlobalEdition.EmulacionRecompra</code>: corre el código real de los handlers dentro de una transacción que se deshace al final (<code>--medir</code>, <code>--medir-barridos</code>, <code>--medir-pantallas</code>, <code>--escala</code>…). Solo <code>--guardar</code> confirma, y solo en la base local. Mide con relojes puestos después del cierre del periodo, como el job.</p>
+
+<!-- ============================================================ 12 -->
+<h2>12. Riesgos y pendientes abiertos</h2>
+<div class="caja riesgo"><span class="etiqueta">Riesgo abierto</span><p><b>Recurrentes con <code>JobLoadException</code> en el Hangfire local:</b> CommissionEngine <code>boost-bonus-sweep</code>; SignupAPI <code>builder-bonus-sweep</code>, <code>contest-points-sweep</code>, <code>entrax-signup-sweep</code>, <code>fsb-sweep</code>; Billing <code>annual-fee-stale-pending</code>, <code>deferred-payout-accounts</code>, <code>exchange-rate-refresh</code>, <code>payout-reconciliation</code>; Tickets <code>auto-close</code>, <code>metrics-aggregator</code>. Se arreglan con el patrón de <code>daily-residual</code> (interfaz en Repository y cola explícita) y, tras desplegar, limpiando los registros envenenados.</p></div>
+<div class="caja riesgo"><span class="etiqueta">Riesgo abierto</span><p><b>Botón ForcePay roto</b> en <code>CommissionEarningsTable</code> (§6.3): hay que mandar la lista y un motivo (y mostrarlo solo a SuperAdmin) o quitarlo.</p></div>
+<div class="caja riesgo"><span class="etiqueta">Riesgo abierto</span><p><b>Descripción sembrada del Member Bonus Turbo con "$80"</b> (el monto es 40). Corregirla en el seed genera una migración que sobrescribe la fila en todas las bases; mientras tanto se puede corregir a mano desde la pantalla de tipos.</p></div>
+<div class="caja riesgo"><span class="etiqueta">Riesgo abierto</span><p><code>CommissionCategories.IsActive</code>, <code>CommissionTypes.IsRealTime</code> e <code>IsPaidOnRenewal</code> no tienen efecto en los cálculos. Sin decisión de quitarlas o usarlas.</p></div>
+<div class="caja ojo"><span class="etiqueta">Ojo (a propósito)</span><p><code>CommissionPayoutJob</code> desregistrado: el pago es manual (§4.3). Y para forzar el recálculo de un periodo hay que borrar sus ganancias <b>y</b> su fila de <code>CommissionPeriodRuns</code>: solo en local o con aprobación; en producción, nunca sin decidirlo con negocio.</p></div>
+<p class="pequeno">Corregidos el 29-nov-2026 (commits 2f367af, 23ce3cb, 063555f, 34d64ee): reversos de devolución, contracargo y suspensión; Builder por rango sin contra-asiento; cron en UTC; "marcar pagada" sin control; payout con neto ≤ 0; panel de Hangfire sin filtro; jobs que fallaban en silencio. Detalle en docs/tecnico/comisiones-general.md §11.</p>
+
+<!-- ============================================================ 13 -->
+<h2>13. Glosario</h2>
+<table>
+  <thead><tr><th>Término</th><th>Qué es</th></tr></thead>
+  <tbody>
+    <tr><td>Ganancia (<code>CommissionEarning</code>)</td><td>Una fila de lo que se le debe (o se le descuenta) a un miembro</td></tr>
+    <tr><td>Tipo de comisión (<code>CommissionType</code>)</td><td>Las reglas de una comisión: monto, demora, filtros, si está activa</td></tr>
+    <tr><td>Beneficiario (<code>BeneficiaryMemberId</code>)</td><td>Quien cobra</td></tr>
+    <tr><td>Origen (<code>SourceMemberId</code>, <code>SourceOrderId</code>)</td><td>Miembro o pedido que generó la ganancia</td></tr>
+    <tr><td>Periodo (<code>PeriodDate</code>)</td><td>Día, lunes de la semana o día 1 del mes al que pertenece una ganancia por periodo</td></tr>
+    <tr><td>Marca de periodo (<code>CommissionPeriodRun</code>)</td><td>Fila que dice "este bono ya calculó este periodo", aunque no pagara a nadie</td></tr>
+    <tr><td>Candado de cálculo (<code>CandadoDeCalculo</code>)</td><td><code>sp_getapplock</code> por bono: una corrida a la vez</td></tr>
+    <tr><td>Periodo cerrado (<code>ReglasDePeriodo</code>)</td><td>Día, semana o mes que ya terminó en hora de Nueva York</td></tr>
+    <tr><td>Retenida (<code>OnHold</code>, <code>RebillDeadline</code>)</td><td>Segunda mitad que espera la recompra del miembro que la generó</td></tr>
+    <tr><td>Contra-asiento</td><td>Fila nueva negativa que deshace una ganancia ya pagada</td></tr>
+    <tr><td>Tipo de reverso (<code>ReverseId</code>)</td><td>Tipo con el que se escribe el contra-asiento; 0 = el mismo tipo</td></tr>
+    <tr><td>Reverso del alta (<code>SignupCommissionReversal</code>)</td><td>Regla única que deshace lo que generó un alta dentro de 14 días del cobro</td></tr>
+    <tr><td>Payout (<code>PayoutOrchestrator</code>)</td><td>El pago real a la billetera del miembro</td></tr>
+    <tr><td>Neto no positivo (<code>NON_POSITIVE_NET</code>)</td><td>Lo negativo pesa igual o más que lo ganado: no se paga</td></tr>
+    <tr><td>DTR (Dual Team Residual)</td><td>Tipos del residual diario, uno por rango</td></tr>
+    <tr><td>Barrido (<code>*SweepJob</code>)</td><td>Job que recupera periodos o pedidos que el cálculo principal no cubrió</td></tr>
+    <tr><td>Recurrente envenenado</td><td>Recurrente de Hangfire que no se puede cargar (<code>JobLoadException</code>) y deja de programarse</td></tr>
+    <tr><td>Hora de Nueva York (<code>HoraNuevaYork</code>, <code>IDateTimeProvider.Now</code>)</td><td>La hora del negocio, con horario de verano, sin depender del servidor</td></tr>
+  </tbody>
+</table>
+
+<script>
+mermaid.initialize({ startOnLoad: true, theme: 'neutral', securityLevel: 'strict',
+  fontFamily: 'Segoe UI', flowchart: { htmlLabels: false, curve: 'basis' }, sequence: { mirrorActors: false } });
+</script>
+</body>
+</html>

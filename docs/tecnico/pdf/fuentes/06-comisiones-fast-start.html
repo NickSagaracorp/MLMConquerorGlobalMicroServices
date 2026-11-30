@@ -1,0 +1,562 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<title>Comisiones: Fast Start y Builder</title>
+<link rel="stylesheet" href="../estilo.css">
+<style>@page { @top-left { content: "Comisiones: Fast Start y Builder"; font: 8pt "Segoe UI", sans-serif; color: #6b7280; } }
+/* Locales: que un diagrama alto no ocupe varias paginas */
+figure svg { max-height: 190mm; }</style>
+<script src="https://cdn.jsdelivr.net/npm/mermaid@11.4.1/dist/mermaid.min.js"></script>
+</head>
+<body>
+
+<section class="portada">
+  <div>
+    <div class="serie">Documentación técnica interna · Parte 06</div>
+    <div class="titulo">Comisiones: Fast Start y Builder</div>
+    <div class="bajada">El Fast Start Bonus premia al ambassador que en sus primeras semanas inscribe dos Elite o Turbo activos a la vez: tres ventanas, la mitad al calificar y la otra mitad esperando la recompra de cada recluta. El Builder Bonus sube por la línea de inscripción con cada alta.</div>
+  </div>
+  <div class="datos">
+    <p><span class="sello">INTERNO — NO VIAJA AL CLIENTE</span></p>
+    <p>Código de referencia: <b>master b93fbb4</b> · 30-nov-2026 (hora de Nueva York)</p>
+    <p>Servicios: <b>SignupAPI, Repository, Billing, CommissionEngine, AdminAPI, BizCenter</b> · Lectura estimada: <b>30 min</b></p>
+    <p>Referencia exhaustiva: <b>docs/tecnico/comisiones-fast-start.md</b> · Lo común: <b>Parte 04 (comisiones-general)</b></p>
+  </div>
+</section>
+
+<section class="indice">
+  <h1>Contenido</h1>
+  <ol>
+    <li>En una página</li>
+    <li>Dónde vive cada cosa (proyectos y relaciones)</li>
+    <li>Arquitectura y estándares de los servicios involucrados</li>
+    <li>Cómo funciona, paso a paso, y por qué</li>
+    <li>Modelo de datos</li>
+    <li>API y pantallas</li>
+    <li>Procesos recurrentes</li>
+    <li>Reglas, parámetros y decisiones del negocio</li>
+    <li>Dónde revisar un error</li>
+    <li>Dónde modificar</li>
+    <li>Pruebas y el emulador de recompras</li>
+    <li>Riesgos y pendientes abiertos</li>
+    <li>Glosario</li>
+  </ol>
+  <div class="caja idea"><span class="etiqueta">Antes de empezar</span>
+    <p>Lo común a todas las comisiones está en la <b>Parte 04 (comisiones-general)</b>: <code>CommissionTypes</code> con <code>IsActive</code> como único interruptor, los estados de una ganancia, el pago manual desde el admin, el reverso a 14 días y la arquitectura del CommissionEngine. El Member Bonus está en la <b>Parte 05</b>; el Boost, que comparte las mitades retenidas, en la <b>Parte 07</b>.</p>
+  </div>
+</section>
+
+<h2>1. En una página</h2>
+<div class="tarjetas">
+  <div class="tarjeta"><b>Qué hace</b><span>FSB: $150 por ventana (tres en la vida) cuando el ambassador tiene dos reclutas directos Elite o Turbo inscritos en la ventana y activos a la vez. Builder: un monto por alta que sube por la línea de inscripción.</span></div>
+  <div class="tarjeta"><b>Quién lo usa</b><span>Lo cobra el ambassador. Lo ve en el BizCenter (<code>/commissions/fast-start</code>) y el admin en el perfil del miembro, donde también puede rellenar a mano.</span></div>
+  <div class="tarjeta"><b>Cuándo corre</b><span>En línea al activar un alta Elite o Turbo. Barrido FSB cada 5 minutos y barrido del Builder cada 10. Las mitades retenidas se resuelven con cada recompra y cada hora (minuto 15).</span></div>
+  <div class="tarjeta"><b>Dónde vive</b><span>La regla del FSB en <span class="proy datos">Repository</span> (<code>FastStartReglas</code>); la del Builder en <code>BonoDePatrocinio</code>. Las retenciones en <code>RebillHolds</code> y <code>RebillHoldResolver</code>.</span></div>
+  <div class="tarjeta"><b>Qué dispara</b><span>Primera mitad <code>Pending</code> y una parte <code>OnHold</code> por recluta. La recompra de cada recluta libera su parte; si no recompra, se pierde.</span></div>
+  <div class="tarjeta"><b>Qué decide el negocio</b><span>Monto, demora y encendido por ventana en <code>CommissionTypes</code> (Ids 4, 5, 6). Plazos, niveles, número de reclutas y gracia son constantes en código.</span></div>
+</div>
+
+<h3>Ideas clave</h3>
+<ol>
+  <li><b>Calificar = dos reclutas activos a la vez.</b> El momento en que se cumple es la <b>fecha de calificación</b>: fecha de la ganancia, inicio de la ventana siguiente y corte para medir si cada recluta estaba activo.</li>
+  <li><b>Se mide al calificar, no hoy.</b> Quien estaba activo al calificar y canceló después sigue contando (salvo que su alta se revierta en 14 días).</li>
+  <li><b>Mitad ahora, mitad retenida.</b> 75 se pagan al calificar; 75 se reparten entre los dos reclutas (37,50 cada uno) y cada parte espera la recompra de <i>su</i> recluta: alta + 1 mes + 14 días.</li>
+  <li><b>Cada ventana se gana una vez en la vida.</b> Ganar la 1 en su parte normal abre la 2 desde la calificación; ganar la 2 abre la 3.</li>
+  <li><b>Decisión de Nick:</b> si la ventana 1 se gana en su parte <b>extendida</b>, las ventanas 2 y 3 se pierden. Motor y pantalla usan la misma función.</li>
+  <li><b>Una sola regla para cuatro caminos:</b> alta, barrido, relleno manual del admin y endpoint del motor llaman a <code>FastStartReglas</code>.</li>
+</ol>
+
+<h2>2. Dónde vive cada cosa</h2>
+<figure><pre class="mermaid">
+flowchart LR
+  ACT[Alta Elite o Turbo<br/>SignupAPI] --> FSR[FastStartReglas<br/>Repository]
+  SWF[fsb-sweep 5 min<br/>SignupAPI] --> FSR
+  ADM[Relleno admin<br/>y endpoint motor] --> FSR
+  FSR --> CD[(CommissionCountDowns)]
+  FSR --> CE[(CommissionEarnings)]
+  SWB[Alta y builder-bonus-sweep<br/>SignupAPI] --> BDP[BonoDePatrocinio<br/>Repository]
+  BDP --> CE
+  REN[Renovación cobrada<br/>Billing] --> TQ[(CommissionTriggerQueues)]
+  TQ --> RHR[RebillHoldResolver<br/>Repository]
+  RHS[rebill-hold-sweep<br/>Billing] --> RHR
+  RHR --> CE
+  CE --> UI[FastStartBonusReport<br/>BizCenter y AdminWeb]
+</pre><figcaption>Figura 1. Tres circuitos que se juntan en <code>CommissionEarnings</code>: el cálculo del FSB (SignupAPI llama a la regla del Repository), el del Builder (la regla del Member Bonus) y la liberación de las mitades retenidas (Billing detecta la recompra y llama al resolver del Repository).</figcaption></figure>
+
+<table>
+  <thead><tr><th>Pieza</th><th>Proyecto</th><th>Capa</th><th>Para qué</th></tr></thead>
+  <tbody>
+    <tr><td><code>FastStartReglas</code></td><td><span class="proy datos">Repository</span></td><td>Regla de dominio (estática)</td><td>Regla única del FSB: calificación, ventanas, asientos, actividad de reclutas.</td></tr>
+    <tr><td><code>RebillHolds</code></td><td><span class="proy datos">Repository</span></td><td>Regla de dominio</td><td>Retener la segunda mitad: reparto en centavos, fecha límite, filas <code>OnHold</code>. Compartido con el Boost.</td></tr>
+    <tr><td><code>RebillHoldResolver</code></td><td><span class="proy datos">Repository</span></td><td>Servicio</td><td>Liberar (<code>Pending</code>) o vencer (<code>Cancelled</code>) lo retenido según la recompra.</td></tr>
+    <tr><td><code>SignupCommissionReversal</code></td><td><span class="proy datos">Repository</span></td><td>Regla de dominio</td><td>Reverso único del alta; revierte el FSB entero si un recluta se cae en 14 días.</td></tr>
+    <tr><td><code>BonoDePatrocinio</code></td><td><span class="proy datos">Repository</span></td><td>Regla de dominio</td><td>Member Bonus y Builder diferencial (§4.8).</td></tr>
+    <tr><td><code>CommissionsService</code></td><td><span class="proy datos">Repository</span></td><td>Servicio de consulta</td><td>Datos de la pantalla del FSB para BizCenter y admin.</td></tr>
+    <tr><td><code>ReglasDelAlta.VentanasIniciales</code></td><td><span class="proy comun">SharedKernel</span></td><td>Constantes</td><td>Fechas iniciales del contador.</td></tr>
+    <tr><td><code>FastStartBonusService</code></td><td><span class="proy api">SignupAPI</span></td><td>Servicio (scoped)</td><td>FSB en tiempo real al activar el alta.</td></tr>
+    <tr><td><code>FastStartBonusSweepJob</code></td><td><span class="proy api">SignupAPI</span></td><td>Job, cola <code>signups</code></td><td>Paga a quien ya califica y no cobró.</td></tr>
+    <tr><td><code>SignupAmbassadorHandler</code></td><td><span class="proy api">SignupAPI</span></td><td>MediatR command</td><td>Crea el contador de ventanas en el alta del ambassador.</td></tr>
+    <tr><td><code>RecurringChargeWorker</code>, <code>DownstreamTriggers</code>, <code>CommissionTriggerDispatcher</code></td><td><span class="proy api">Billing</span></td><td>Pipeline de cobro recurrente</td><td>Detectan la recompra y encolan la resolución del miembro.</td></tr>
+    <tr><td><code>RebillHoldSweepJob</code></td><td><span class="proy api">Billing</span></td><td>Job, cola <code>billing</code></td><td>Barrido horario: libera y vence.</td></tr>
+    <tr><td><code>AdminMemberCommissionsController</code></td><td><span class="proy api">AdminAPI</span></td><td>Controlador</td><td>Pantallas admin y relleno manual (<code>backfill</code>).</td></tr>
+    <tr><td><code>CalculateFastStartBonusHandler</code></td><td><span class="proy api">CommissionEngine</span></td><td>MediatR command</td><td>Recálculo manual por endpoint.</td></tr>
+    <tr><td><code>GetFastStartBonus*</code></td><td><span class="proy api">BizCenter</span></td><td>MediatR queries</td><td>API del BizCenter; delegan en <code>CommissionsService</code>.</td></tr>
+    <tr><td><code>FastStartBonusReport.razor</code></td><td><span class="proy web">SharedComponents</span></td><td>Componente Blazor</td><td>Pantalla compartida BizCenter / admin.</td></tr>
+    <tr><td><code>EmulacionRecompra</code></td><td><span class="proy prueba">EmulacionRecompra</span></td><td>Herramienta de consola</td><td>Emula recompras con el código real (§11).</td></tr>
+  </tbody>
+</table>
+
+<h2>3. Arquitectura y estándares de los servicios involucrados</h2>
+<p>El patrón general (controladores delgados, MediatR con <code>ErrorHandlingBehavior</code>, <code>ApiResponse&lt;T&gt;</code>, Hangfire con cola propia, migraciones al arrancar, hora de Nueva York) está en la <b>Parte 00</b>; la arquitectura del motor de comisiones, en la <b>Parte 04</b>. Lo propio de esta parte:</p>
+<ul>
+  <li><b>Regla pura + lectura en lote.</b> <code>FastStartReglas.Evaluar</code>, <code>Calificacion</code> y <code>Asientos</code> son funciones puras: reciben ventanas, tipos, lo ganado y los reclutas con sus tramos activos, y devuelven pagos. Las lecturas (<code>TiposAsync</code>, <code>GanadasAsync</code>, <code>ActividadAsync</code>, <code>ReclutasAsync</code>) están aparte. <b>Por qué:</b> el barrido lee por conjuntos para miles de patrocinadores y llama a la misma <code>Evaluar</code> que el alta, que lee de uno en uno. La decisión es idéntica y se prueba sin base.</li>
+  <li><b>No guarda.</b> <code>CalcularPatrocinadorAsync</code> agrega las ganancias y actualiza el contador en el contexto; guarda quien llama. En el alta, todo va en la transacción de la activación.</li>
+  <li><b>SignupAPI:</b> <code>Services/</code> (servicios scoped que comparten el <code>AppDbContext</code> de la petición), <code>Jobs/</code> con <code>[Queue("signups")]</code> y <code>[DisableConcurrentExecution(600)]</code>, registro en <code>Program.cs</code> con <code>QueueName = "signups"</code> y <code>TimeZone = HoraNuevaYork.Zona</code>; servidor Hangfire que solo escucha <code>signups</code>; <code>MigrateAsync()</code> al arrancar.</li>
+  <li><b>Billing:</b> el disparador de la recompra se encola con <code>IBackgroundJobClient.Enqueue&lt;ICommissionTriggerDispatcher&gt;("billing", ...)</code>: se encola por <b>interfaz</b> registrada en el contenedor (<code>Program.cs:112</code>), no por clase concreta. El barrido horario se registra con <code>QueueName = "billing"</code> explícita (commit 063555f).</li>
+  <li><b>BizCenter y AdminAPI comparten pantalla y servicio.</b> BizCenter expone MediatR queries (<code>GetFastStartBonusCommissionsQuery</code>, <code>GetFastStartBonusSummaryQuery</code>) que usan el <code>MemberId</code> del token; AdminAPI llama directo a <code>CommissionsService</code> con el <code>memberId</code> de la ruta. Los dos portales pintan el mismo <code>FastStartBonusReport.razor</code> de SharedComponents con otro <code>ApiBaseUrl</code>: se programa una vez y sirve a los dos.</li>
+  <li><b>Hora:</b> el alta y los barridos usan <code>IDateTimeProvider.Now</code>; el relleno manual del admin, <code>HoraNuevaYork.Ahora</code>. Todo en hora de Nueva York.</li>
+</ul>
+
+<h2>4. Cómo funciona, paso a paso, y por qué</h2>
+<h3>4.1 El contador de ventanas</h3>
+<p>Se crea en el alta del ambassador (<code>SignupAmbassadorHandler</code>) con <code>ReglasDelAlta.VentanasIniciales(now)</code> y vive en <code>CommissionCountDowns</code>, cuya columna <code>MemberId</code> guarda el <b><code>UserId</code> (Guid)</b> del ambassador, no su <code>MemberId</code>.</p>
+<table>
+  <thead><tr><th>Ventana</th><th>Valor inicial</th><th>Se mueve cuando</th></tr></thead>
+  <tbody>
+    <tr><td>1 normal</td><td>alta → alta + 7 días</td><td>Nunca (salvo reinicio por promo)</td></tr>
+    <tr><td>1 extendida</td><td>alta → alta + 14 días</td><td>Nunca (salvo reinicio por promo)</td></tr>
+    <tr><td>2</td><td>alta + 7 → alta + 14</td><td>Al ganar la 1 en su parte normal: [calificación, calificación + 7]</td></tr>
+    <tr><td>3</td><td>alta + 14 → alta + 21</td><td>Al ganar la 2: [calificación, calificación + 7]</td></tr>
+  </tbody>
+</table>
+<p>Para el motor la 1 normal y la 1 extendida son la <b>misma ventana</b> (las dos pagan con el tipo de la ventana 1). Como la extendida dura 14 días, en la práctica la ventana 1 dura 14 días; lo que cambia es qué pasa después.</p>
+
+<h3>4.2 Línea de tiempo: dos ejemplos</h3>
+<p>Ambassador dado de alta el lunes 2-nov-2026 a las 09:00 (hora de Nueva York).</p>
+<figure><pre class="mermaid">
+gantt
+  dateFormat YYYY-MM-DD
+  todayMarker off
+  axisFormat %d-%b
+  tickInterval 2day
+  section Iniciales
+  W1 normal            :i1, 2026-11-02, 7d
+  W1 extendida         :i2, 2026-11-02, 14d
+  W2 inicial           :i3, 2026-11-09, 7d
+  W3 inicial           :i4, 2026-11-16, 7d
+  section Ejemplo A
+  W1 ganada el 6-nov   :milestone, a1, 2026-11-06, 0d
+  W2 reabierta         :active, a2, 2026-11-06, 7d
+  W2 ganada el 11-nov  :milestone, a3, 2026-11-11, 0d
+  W3 reabierta         :active, a4, 2026-11-11, 7d
+  section Ejemplo B
+  W1 ganada el 12-nov  :milestone, b1, 2026-11-12, 0d
+  W2 y W3 perdidas     :crit, b2, 2026-11-12, 11d
+</pre><figcaption>Figura 2. Ejemplo A: el segundo recluta se activa el 6-nov, dentro de la W1 normal; la W2 se reabre desde ese momento (6 al 13) y, ganada el 11, abre la W3 (11 al 18). Ejemplo B: el segundo recluta llega el 12-nov, ya en la parte extendida; la W1 se paga, pero las W2 y W3 se pierden.</figcaption></figure>
+
+<div class="caja decision"><span class="etiqueta">Decisión del negocio (Nick, 29-nov-2026, commit 98bd329)</span>
+  <p>Si la ventana 1 se gana en su parte <b>extendida</b> (después del fin de la normal y dentro de la extendida), las ventanas 2 y 3 <b>se pierden</b>: no se abren ni se pagan. El motor (<code>FastStartReglas.Evaluar</code>) y la pantalla (<code>CommissionsService.GetFastStartBonusSummaryAsync</code>) usan la misma función, <code>FastStartReglas.Ventana1GanadaEnExtendida(finW1, finW1Extendida, ganada)</code>. Antes la pantalla las ocultaba y el motor las seguía pagando.</p>
+</div>
+
+<h3>4.3 Calificar una ventana</h3>
+<p><code>FastStartReglas.Calificacion(reclutas, inicio, fin, ahora)</code>:</p>
+<ol>
+  <li>Tope = el menor entre ahora y el fin de la ventana.</li>
+  <li>Reclutas <b>inscritos en la ventana</b> (<code>EnrollDate</code> entre inicio y fin). Menos de dos → no hay calificación.</li>
+  <li>Recorre en orden los momentos en que algún recluta empezó a estar activo (recortados al inicio) y toma el <b>primero</b> en que hay dos activos a la vez. Si hay más de dos, los de alta más antigua.</li>
+</ol>
+<p>La actividad sale de <code>MembershipStatusHistories</code> (<code>ActividadAsync</code> y <code>Periodos</code>): entre dos cambios de estado, el estado vigente es el <code>OldStatus</code> del cambio siguiente; después del último, el de hoy. Ningún tramo empieza antes del alta del recluta. Es la misma lectura que usa el Car Bonus para su corte de mes.</p>
+<div class="caja porque"><span class="etiqueta">Por qué se mide al calificar y no hoy</span>
+  <p>Antes se miraba si el recluta estaba activo <i>hoy</i>: si cancelaba antes de que corriera el barrido, dejaba de contar, y el resultado dependía de cuándo corriera el proceso. Con la historia de estados, la respuesta a "¿había dos activos a la vez dentro de la ventana?" es la misma hoy, mañana o en un recálculo del admin. La protección contra quien se inscribe y se va no es esta regla, sino el reverso del alta (14 días) y la retención de la segunda mitad.</p>
+</div>
+
+<h3>4.4 Evaluar las ventanas</h3>
+<figure><pre class="mermaid">
+flowchart TB
+  S[Para W1, W1 extendida, W2 y W3, en orden] --> A{¿Abierta ahora, tipo activo<br/>con monto y no ganada?}
+  A -- no --> N[Siguiente ventana]
+  A -- sí --> P{¿Es W2 o W3 y la W1<br/>se ganó en la extendida?}
+  P -- sí --> N
+  P -- no --> C{¿Dos reclutas no usados<br/>en esta pasada, activos a la vez?}
+  C -- no --> N
+  C -- sí --> G[Pago: 1a mitad Pending<br/>y una parte OnHold por recluta]
+  G --> O{¿Qué ventana?}
+  O -- W1 normal --> W2[Reabre W2 desde la calificación]
+  O -- W1 extendida --> N
+  O -- W2 --> W3[Reabre W3 desde la calificación]
+  W2 --> N
+  W3 --> N
+</pre><figcaption>Figura 3. Una sola pasada puede pagar varias ventanas: al ganar la 1 se reabre la 2 y se evalúa en la misma pasada. Un recluta no cuenta en dos ventanas de la misma pasada.</figcaption></figure>
+<p>Con <code>soloVentana</code> (relleno manual del admin) se evalúa esa ventana aunque ya haya cerrado. Una ventana se considera ganada si existe una ganancia <b>no cancelada</b> de su tipo para el patrocinador (<code>GanadasAsync</code>).</p>
+
+<h3>4.5 En el alta, en el barrido y a mano</h3>
+<figure><pre class="mermaid">
+sequenceDiagram
+    autonumber
+    participant A as Activación
+    participant F as FastStartBonusService
+    participant R as FastStartReglas
+    participant DB as Contexto EF
+    A->>F: ComputeAsync
+    F->>DB: nivel del pedido
+    alt sin sponsor o no Elite/Turbo
+        F-->>A: nada
+    else Elite o Turbo
+        F->>R: CalcularPatrocinadorAsync
+        R->>DB: contador por UserId
+        R->>DB: tipos, ganadas, reclutas
+        R->>R: RepararVentana3 y Evaluar
+        R->>DB: AddRange y contador
+    end
+    A->>DB: guarda todo junto
+</pre><figcaption>Figura 4. El miembro que se está activando entra a mano como recluta "activo desde ahora": su suscripción aún no está guardada y la base todavía no lo ve como activo.</figcaption></figure>
+<ul>
+  <li><b>Pedido de origen</b> de la primera mitad: el del alta si el segundo recluta es el nuevo; si no, el último pedido <code>Completed</code> del segundo recluta; si no hay, <code>SIGNUP-{sponsor}-W{n}-{fecha}</code>.</li>
+  <li><b>Barrido</b> (<code>FastStartBonusSweepJob</code>, cada 5 min): lee por conjuntos los contadores con alguna ventana abierta, lo ganado, los reclutas Elite/Turbo en cualquier estado y, solo para patrocinadores con dos o más candidatos, su actividad. Llama a la misma <code>Evaluar</code>. Pedido de origen: el último del segundo recluta o <code>SWEEP-{sponsor}-W{n}-{fecha}</code>. Un error en un patrocinador se registra y limpia el contexto; los demás siguen.</li>
+  <li><b>Relleno manual del admin</b> y <b>endpoint del motor</b>: la misma <code>CalcularPatrocinadorAsync</code> (detalle en §6).</li>
+</ul>
+
+<h3>4.6 Mitades retenidas hasta la recompra (común con el Boost)</h3>
+<p><b>Retener</b> (<code>RebillHolds.Hold</code>): una fila por recluta, <code>Status = OnHold</code>, <code>SourceMemberId</code> = el recluta que debe recomprar, <code>RebillDeadline</code> = <code>DeadlineFor(alta del recluta)</code> = alta + 1 mes + 14 días, hasta las 23:59:59 de ese día; <code>PaymentDate</code> provisional = la fecha límite; <b>sin</b> <code>SourceOrderId</code> (el pedido va en <code>Notes</code>, "rebill-50pct: espera la recompra de X hasta yyyy-MM-dd"). <code>Split</code> reparte en centavos y el último se queda el resto para que la suma sea exacta.</p>
+<p>En el FSB la <code>EarnedDate</code> de las partes es la fecha de calificación, la misma de la primera mitad: así el reverso del alta reconoce las tres filas como un mismo bono (beneficiario, tipo y <code>EarnedDate</code>).</p>
+<figure><pre class="mermaid">
+gantt
+  dateFormat YYYY-MM-DD
+  todayMarker off
+  axisFormat %d-%b
+  tickInterval 1week
+  section Recluta R1, alta 3-nov
+  Calificación y retención     :milestone, c1, 2026-11-06, 0d
+  Espera la recompra           :active, h1, 2026-11-06, 2026-12-18
+  Renovación mensual 3-dic     :milestone, r1, 2026-12-03, 0d
+  Fecha límite 17-dic         :crit, milestone, l1, 2026-12-17, 0d
+</pre><figcaption>Figura 5. La parte de R1 (37,50) espera desde la calificación hasta el 17-dic a las 23:59:59. Si R1 renueva el 3-dic (o cualquier día hasta el límite), su parte pasa a <code>Pending</code>; si no, el barrido la cancela el 18-dic. La parte de R2 corre con su propia fecha.</figcaption></figure>
+
+<p><b>Liberar o vencer</b> (<code>RebillHoldResolver.ResolveAsync</code>):</p>
+<ul>
+  <li>Toma las filas <code>OnHold</code> con <code>SourceMemberId</code> y <code>RebillDeadline</code> (todas o las de un miembro).</li>
+  <li><b>Recompra</b> = un pedido <code>Completed</code> del miembro, <b>ligado a una suscripción</b> (<code>MembershipSubscriptionId</code> no nulo), con <code>OrderDate</code> posterior a la retención (<code>EarnedDate</code>) y no posterior a la fecha límite. El pedido del alta no cuenta: es anterior a la retención.</li>
+  <li>Con recompra → <code>Pending</code>, <code>PaymentDate</code> = recompra + <code>PaymentDelayDays</code> del tipo (en el Boost, la fecha de pago del Boost), nota "liberada: recompra ...".</li>
+  <li>Sin recompra y fecha límite vencida → <code>Cancelled</code>, nota "perdida: sin recompra ...". Lo demás sigue esperando. Idempotente: solo toca lo que sigue <code>OnHold</code>.</li>
+</ul>
+
+<figure><pre class="mermaid">
+sequenceDiagram
+    autonumber
+    participant W as Cobro recurrente
+    participant Q as Cola de disparos
+    participant D as DownstreamTriggers
+    participant C as Dispatcher en Hangfire
+    participant R as Resolver
+    W->>Q: renovación cobrada
+    D->>Q: lee y agrupa por miembro
+    D->>C: un trabajo por miembro, cola billing
+    C->>R: ResolveAsync del miembro
+    R->>R: libera lo que tenga recompra
+</pre><figcaption>Figura 6. Minutos después de la renovación, el disparador libera las partes del miembro (la cola es <code>CommissionTriggerQueues</code>, con una fila <code>FastStartBonus</code> y otra <code>BoostBonus</code>). El barrido horario cubre las recompras que no pasaron por este pipeline (por ejemplo un pago manual) y es el único que vence.</figcaption></figure>
+
+<figure><pre class="mermaid">
+stateDiagram-v2
+    [*] --> OnHold: RebillHolds.Hold
+    OnHold --> Pending: recompra entre EarnedDate y RebillDeadline
+    OnHold --> Cancelled: RebillDeadline vencida sin recompra
+    OnHold --> Cancelled: reverso del alta en 14 días
+    Pending --> Cancelled: reverso del alta en 14 días
+    Pending --> Paid: payout manual
+    Paid --> Paid: reverso agrega contra-asiento negativo
+</pre><figcaption>Figura 7. El payout solo toma <code>Pending</code> con fecha de pago vencida: lo <code>OnHold</code> nunca se paga.</figcaption></figure>
+
+<div class="caja porque"><span class="etiqueta">Por qué una parte por recluta y no una sola segunda mitad</span>
+  <p>El plan paga la segunda mitad "con la recompra del mes siguiente". Si fuera una sola fila, ¿quién debe recomprar? Con una parte por recluta, cada parte espera a <i>su</i> recluta y tiene <i>su</i> fecha límite: si uno no recompra, se pierde solo su parte. Además, las partes van sin <code>SourceOrderId</code> porque el índice único <code>(SourceOrderId, CommissionTypeId)</code> ya lo ocupa la primera mitad.</p>
+</div>
+
+<h3>4.7 Reverso del FSB cuando se revierte el alta de un recluta</h3>
+<p>Dentro de los 14 días del cobro del alta del recluta (detalle y disparadores en la Parte 05 §4.3), <code>SignupCommissionReversal</code> busca la primera mitad en la que el recluta fue el segundo (por pedido de origen) y las partes retenidas que lo esperan; un bono es la primera mitad y sus partes (mismo beneficiario, tipo y <code>EarnedDate</code>) y <b>se revierte entero</b>, porque sin ese recluta el par no existe. Lo <code>Pending</code> u <code>OnHold</code> se cancela; lo <code>Paid</code> recibe un contra-asiento negativo. Revertir no reabre la ventana ni mueve el contador; como la ganancia cancelada deja de contar como "ganada", si la ventana sigue abierta y aparece otro par, el barrido puede volver a pagarla.</p>
+
+<h3>4.8 Builder Bonus</h3>
+<p>Es <b>otra cosa</b> que el FSB: se paga por cada pedido de alta VIP, Elite o Turbo, sin ventanas ni mitades retenidas, y sube por la línea de inscripción (patrocinador directo y luego ascendientes, leídos del <b>nodo vigente</b> con <code>CaminosVigentes</code>). Cada upline <b>Calificado</b> cobra el tramo de su rango de por vida <b>menos lo ya pagado debajo</b>; quien no está calificado se salta sin mover lo pagado, así su tramo sube al siguiente. Lo calcula <code>BonoDePatrocinio</code>, la misma regla del Member Bonus (Parte 05), con el mismo alta, el mismo barrido de 10 minutos y la misma ruta manual.</p>
+<figure><pre class="mermaid">
+flowchart TB
+  A[Alta Elite] --> S[Sponsor Silver, tramo 10<br/>cobra 10]
+  S --> U1[Upline Gold, tramo 20<br/>cobra 20 - 10 = 10]
+  U1 --> U2[Upline Platinum no calificado<br/>se salta]
+  U2 --> U3[Upline Jade, tramo 50<br/>cobra 50 - 20 = 30]
+  U3 --> U4[Upline Jade, tramo 50<br/>50 - 50 = 0, nada]
+</pre><figcaption>Figura 8. Diferencial con los montos de la base local (categoría 6, Elite). En total se reparten 50, el tramo más alto de la línea. El Platinum no calificado no cobra y su parte sube al Jade.</figcaption></figure>
+<ul>
+  <li>"Calificado" (<code>QualificationService</code>): membresía actual activa y, además, alta hace menos de 12 meses, anualidad pagada o marca <code>KeepQualified</code>.</li>
+  <li>Tramo = el tipo de la categoría (6 para Elite y VIP, 7 para Turbo) con <code>LevelNo</code> = nivel del pedido y el mayor <code>LifeTimeRank</code> que no pase el rango de por vida del upline. Turbo usa solo filas de Turbo.</li>
+</ul>
+<div class="caja ojo"><span class="etiqueta">Ojo con los montos de la base local</span>
+  <p>Los tramos "sin rango" (<code>LifeTimeRank = 0</code>) son mayores que los primeros tramos por rango: Elite tipo 34 = $60 frente a Silver (47) = $10; Turbo tipo 38 = $60 frente a Silver (66) = $10. Con esos valores, un patrocinador calificado <b>sin rango</b> cobra $60 y nadie arriba cobra diferencial hasta un tramo de más de $60; uno <b>Silver</b> cobra $10. Es configuración (pantalla de tipos), no código, pero conviene confirmarla con el negocio.</p>
+</div>
+
+<h2>5. Modelo de datos</h2>
+<figure><pre class="mermaid">
+erDiagram
+    MemberProfiles ||--o| CommissionCountDowns : "contador por UserId"
+    MemberProfiles ||--o{ MemberProfiles : "patrocina"
+    MemberProfiles ||--o{ MembershipSubscriptions : "tiene"
+    MembershipSubscriptions ||--o{ MembershipStatusHistories : "cambios"
+    MembershipSubscriptions ||--o{ Orders : "renovaciones"
+    CommissionTypes ||--o{ CommissionEarnings : "tipo"
+    MemberProfiles ||--o{ CommissionEarnings : "cobra"
+    Orders ||--o{ CommissionTriggerQueues : "dispara"
+    MemberProfiles {
+        string MemberId PK
+        guid UserId
+        string SponsorMemberId FK
+        datetime EnrollDate
+    }
+    CommissionCountDowns {
+        string Id PK
+        guid MemberId
+        datetime FastStartBonus1End
+        datetime FastStartBonus1ExtendedEnd
+        datetime FastStartBonus2Start
+        datetime FastStartBonus3Start
+    }
+    MembershipSubscriptions {
+        string Id PK
+        string MemberId FK
+        int MembershipLevelId
+        int SubscriptionStatus
+    }
+    MembershipStatusHistories {
+        long Id PK
+        string SubscriptionId FK
+        datetime ChangedAt
+        int OldStatus
+    }
+    Orders {
+        string Id PK
+        string MemberId FK
+        string MembershipSubscriptionId FK
+        datetime OrderDate
+        int Status
+    }
+    CommissionTypes {
+        int Id PK
+        bool IsActive
+        bool IsPaidOnSignup
+        int TriggerOrder
+        decimal Amount
+        int PaymentDelayDays
+    }
+    CommissionEarnings {
+        string Id PK
+        string BeneficiaryMemberId
+        string SourceMemberId
+        string SourceOrderId
+        int Status
+        datetime EarnedDate
+        datetime RebillDeadline
+    }
+    CommissionTriggerQueues {
+        long Id PK
+        string MemberId
+        string TriggerType
+        bool IsProcessed
+    }
+</pre><figcaption>Figura 9. Fíjate en dos detalles: el contador se une por <code>UserId</code> (Guid), no por <code>MemberId</code>; y la recompra se reconoce porque el pedido tiene <code>MembershipSubscriptionId</code>.</figcaption></figure>
+
+<table>
+  <thead><tr><th>Tabla</th><th>Lee / escribe</th><th>Qué guarda para el FSB</th></tr></thead>
+  <tbody>
+    <tr><td><code>CommissionTypes</code></td><td>Lee</td><td>Ids 4, 5, 6: categoría 2, <code>IsPaidOnSignup = 1</code>, <code>IsSponsorBonus = 0</code>, <code>TriggerOrder</code> = número de ventana, <code>Amount</code> total de la ventana, <code>PaymentDelayDays</code>.</td></tr>
+    <tr><td><code>CommissionCountDowns</code></td><td>Lee y escribe</td><td>Las ocho fechas de las ventanas. <code>MemberId</code> = <code>UserId</code> del ambassador.</td></tr>
+    <tr><td><code>CommissionCountDownHistories</code></td><td>Escribe</td><td>Foto previa al reinicio por promo (<code>Reason = promo:{id}</code>).</td></tr>
+    <tr><td><code>CommissionEarnings</code></td><td>Lee y escribe</td><td>Primera mitad (con pedido) y partes retenidas (sin pedido, con <code>RebillDeadline</code>). <code>EarnedDate</code> = calificación en las tres.</td></tr>
+    <tr><td><code>MembershipSubscriptions</code>, <code>MembershipStatusHistories</code></td><td>Lee</td><td>Tramos activos de cada recluta Elite/Turbo; en el reverso, la activación (cobro del alta).</td></tr>
+    <tr><td><code>Orders</code>, <code>OrderDetails</code>, <code>Products</code></td><td>Lee</td><td>Nivel del pedido; <code>MembershipSubscriptionId</code>, <code>OrderDate</code> y <code>Status</code> para la recompra.</td></tr>
+    <tr><td><code>CommissionTriggerQueues</code></td><td>Escribe (Billing)</td><td><code>TriggerType</code> = <code>FastStartBonus</code> / <code>BoostBonus</code>, <code>IsProcessed</code>, <code>ErrorMessage</code>.</td></tr>
+  </tbody>
+</table>
+<p><b>Índices que importan</b> (<code>CommissionEarningConfiguration</code>): único <code>(SourceOrderId, CommissionTypeId)</code> filtrado a pedido no nulo; <code>IX_CommissionEarnings_OnHold_Deadline</code> sobre <code>RebillDeadline</code> filtrado a <code>Status = 4 AND IsDeleted = 0</code> (incluye <code>SourceMemberId</code> y <code>EarnedDate</code>) para el barrido. El índice de <code>CommissionCountDowns.MemberId</code> está en la migración <code>IndiceContadoresPorMiembro</code>, creada y aún sin aplicar.</p>
+
+<h2>6. API y pantallas</h2>
+<table>
+  <thead><tr><th>Método y ruta</th><th>Proyecto</th><th>Autorización</th><th>Qué hace</th></tr></thead>
+  <tbody>
+    <tr><td><code>GET api/v1/bizcenter/commissions/fast-start-bonus</code></td><td><span class="proy api">BizCenter</span></td><td>Miembro autenticado</td><td>Lista paginada de sus ganancias FSB.</td></tr>
+    <tr><td><code>GET api/v1/bizcenter/commissions/fast-start-bonus/summary</code></td><td><span class="proy api">BizCenter</span></td><td>Miembro autenticado</td><td>Resumen y estado de ventanas.</td></tr>
+    <tr><td><code>GET api/v1/admin/members/{memberId}/commissions/fast-start-bonus[/summary]</code></td><td><span class="proy api">AdminAPI</span></td><td>SuperAdmin, Admin</td><td>Lo mismo para cualquier miembro.</td></tr>
+    <tr><td><code>POST api/v1/admin/members/{memberId}/commissions/fast-start-bonus/backfill?force&amp;window</code></td><td><span class="proy api">AdminAPI</span></td><td>SuperAdmin, Admin</td><td>Relleno manual con la regla única.</td></tr>
+    <tr><td><code>POST api/v1/admin/commissions/fsb-countdown/backfill</code></td><td><span class="proy api">AdminAPI</span></td><td>SuperAdmin, Admin</td><td>Crea contadores a ambassadors que no tienen, anclados en su <code>EnrollDate</code>.</td></tr>
+    <tr><td><code>POST api/v1/admin/corporate-promos/{id}/reset-fsb-countdowns</code></td><td><span class="proy api">AdminAPI</span></td><td>SuperAdmin, Admin</td><td>Reinicia ventanas por promo, una vez por promo.</td></tr>
+    <tr><td><code>POST api/v1/commissions/calculate/fast-start-bonus</code></td><td><span class="proy api">CommissionEngine</span></td><td>SuperAdmin, Admin</td><td>Recalcula el FSB del patrocinador del comprador.</td></tr>
+    <tr><td><code>POST api/v1/signups/admin/jobs/builder-bonus-sweep</code></td><td><span class="proy api">SignupAPI</span></td><td>SuperAdmin, Admin</td><td>Corre el barrido del Builder dentro del proceso, sin Hangfire.</td></tr>
+  </tbody>
+</table>
+<p><b>Relleno manual del admin</b> (hora <code>HoraNuevaYork.Ahora</code>): sin <code>window</code> evalúa las ventanas abiertas; con <code>window</code>, esa ventana aunque haya cerrado. Con <code>force=true</code> corrige una ventana ya pagada: si alguna de sus filas está <code>Paid</code>, no corrige y pide un reverso; si no, cancela la mitad <b>y todas sus partes</b> con nota <code>[CORRECTED]</code> y recalcula con pedido de origen <code>BACKFILL-{guid}</code> para no chocar con el índice único. Errores: <code>MEMBER_NOT_FOUND</code>, <code>COUNTDOWN_NOT_FOUND</code> (404).</p>
+<p><b>Endpoint del motor</b>: exige pedido <code>Completed</code> del comprador (<code>ORDER_NOT_FOUND</code>); si no es Elite/Turbo o no hay patrocinador, éxito sin registros con el motivo en <code>SkippedReasons</code>; si no, <code>CalcularPatrocinadorAsync</code>. Idempotente.</p>
+<p><b>Pantallas:</b> BizCenter <code>/commissions/fast-start</code> (<span class="proy web">BizCenterWeb</span> y <span class="proy web">BizCenterApp</span>, rol Ambassador) y admin, pestaña de comisiones del perfil del miembro (<span class="proy web">AdminWeb</span>, <code>AdminMemberProfile.razor</code>). Las dos usan <code>FastStartBonusReport.razor</code>; los datos salen de <code>CommissionsService.GetFastStartBonusSummaryAsync</code>; textos en los <code>SharedResources*.resx</code> (9 idiomas).</p>
+
+<h2>7. Procesos recurrentes</h2>
+<table>
+  <thead><tr><th>Job</th><th>Servicio</th><th>Cron (Nueva York)</th><th>Qué hace</th><th>Si falla</th></tr></thead>
+  <tbody>
+    <tr><td><code>fsb-sweep</code></td><td><span class="proy api">SignupAPI</span></td><td><code>*/5 * * * *</code>, cola <code>signups</code></td><td>Paga ventanas abiertas ya calificadas; adelanta ventanas y repara la W3.</td><td>Un patrocinador con error se registra y sigue. Si el recurrente está envenenado, solo paga el alta en línea.</td></tr>
+    <tr><td><code>builder-bonus-sweep</code></td><td><span class="proy api">SignupAPI</span></td><td><code>*/10 * * * *</code>, cola <code>signups</code></td><td>Member y Builder que falten de altas de 7 días.</td><td>Igual; hay ruta manual sin Hangfire.</td></tr>
+    <tr><td><code>rebill-hold-sweep</code></td><td><span class="proy api">Billing</span></td><td><code>15 * * * *</code>, cola <code>billing</code></td><td>Libera lo que tenga recompra y vence lo caducado.</td><td>Reintenta Hangfire; idempotente (solo toca <code>OnHold</code>).</td></tr>
+    <tr><td><code>ICommissionTriggerDispatcher</code></td><td><span class="proy api">Billing</span></td><td>Bajo demanda</td><td>Resuelve lo retenido de un miembro tras su renovación.</td><td>Si no se puede encolar, la fila de la cola guarda el error; si el trabajo falla, Hangfire reintenta. En los dos casos el barrido horario lo cubre.</td></tr>
+  </tbody>
+</table>
+<p>El FSB <b>no usa <code>CommissionPeriodRuns</code></b>: no es un bono por periodo. Su idempotencia es "una ventana por ambassador para siempre" más el índice único por pedido. Todos los registros llevan <code>TimeZone = HoraNuevaYork.Zona</code> y <code>QueueName</code> explícita.</p>
+
+<h2>8. Reglas, parámetros y decisiones del negocio</h2>
+<table>
+  <thead><tr><th>Id</th><th>Nombre</th><th>IsActive</th><th>TriggerOrder</th><th>Amount</th><th>PaymentDelayDays</th><th>ReverseId</th></tr></thead>
+  <tbody>
+    <tr><td>4</td><td>Fast Start Bonus - Window 1</td><td>1</td><td>1</td><td>150</td><td>4</td><td>0</td></tr>
+    <tr><td>5</td><td>Fast Start Bonus - Window 2</td><td>1</td><td>2</td><td>150</td><td>4</td><td>0</td></tr>
+    <tr><td>6</td><td>Fast Start Bonus - Window 3</td><td>1</td><td>3</td><td>150</td><td>4</td><td>0</td></tr>
+  </tbody>
+</table>
+<p class="pequeno">Valores leídos de la base local el 30-nov-2026.</p>
+<div class="caja ojo"><span class="etiqueta">Ojo: la semilla no coincide con la base local</span>
+  <p>En <code>CommissionTypeSeedConfiguration.cs</code> los tipos 4, 5 y 6 nacen con <code>PaymentDelayDays = 0</code> y <code>ReverseId = 32</code>; la base local tiene 4 y 0. En una base recién migrada, la primera mitad se pagaría el mismo día de la calificación y el reverso de un FSB pagado iría con el tipo 32 (Reversal - Fast Start Bonus) en lugar del mismo tipo. Revisar los valores en cada entorno desde la pantalla de tipos.</p>
+</div>
+<table>
+  <thead><tr><th>Columna o regla</th><th>Uso</th><th>Dónde</th></tr></thead>
+  <tbody>
+    <tr><td><code>IsActive</code></td><td>Único interruptor; apagar el tipo 5 apaga solo la ventana 2.</td><td><code>FastStartReglas.TiposAsync</code></td></tr>
+    <tr><td><code>IsPaidOnSignup = 1</code>, <code>IsSponsorBonus = 0</code></td><td>Identifican un tipo como FSB (también en el reverso).</td><td>Ídem y <code>SignupCommissionReversal</code></td></tr>
+    <tr><td><code>TriggerOrder</code></td><td>Número de ventana; con dos tipos del mismo número, el de menor Id.</td><td><code>TiposAsync</code></td></tr>
+    <tr><td><code>Amount</code></td><td>Monto total; se paga la mitad y se retiene el resto. <code>Percentage</code> y <code>AmountPromo</code> no se usan. Monto 0 no se evalúa.</td><td><code>Asientos</code>, <code>Evaluar</code></td></tr>
+    <tr><td><code>PaymentDelayDays</code></td><td>Pago de la 1a mitad = calificación + días; parte liberada = recompra + días.</td><td><code>Asientos</code>, <code>RebillHoldResolver</code></td></tr>
+    <tr><td>Niveles que cuentan</td><td>3 (Elite) y 4 (Turbo)</td><td><code>FastStartReglas.NivelesQueCuentan</code></td></tr>
+    <tr><td>Reclutas por ventana</td><td>2, activos a la vez</td><td><code>ReclutasPorVentana</code></td></tr>
+    <tr><td>Duración al adelantarse</td><td>7 días desde la calificación</td><td><code>DiasDeLaVentanaSiguiente</code></td></tr>
+    <tr><td>Duraciones iniciales</td><td>7 / 14 / 7 / 7</td><td><code>ReglasDelAlta</code> (y literales en backfill y reinicio, R10)</td></tr>
+    <tr><td>Gracia de la recompra</td><td>Alta + 1 mes + 14 días</td><td><code>RebillHolds.GraceDays</code>, <code>DeadlineFor</code></td></tr>
+  </tbody>
+</table>
+<div class="caja decision"><span class="etiqueta">Decisión del negocio (Nick, 29-nov-2026): la ventana 1 en la extendida</span>
+  <p>Ganarla en la parte extendida pierde las ventanas 2 y 3 (§4.2).</p>
+</div>
+<div class="caja decision"><span class="etiqueta">Decisión del negocio (Nick, 29-nov-2026, commit 23ce3cb): reverso del alta</span>
+  <p>Solo dentro de los 14 días del cobro; un FSB se revierte entero si cae uno de sus dos reclutas. Después de 14 días no se revierte: la parte retenida se pierde sola si no hay recompra.</p>
+</div>
+<div class="caja decision"><span class="etiqueta">Decisión del negocio (Nick): reinicio por promo</span>
+  <p><code>ResetFsbCountdownsHandler</code> exige promo activa con <code>ResetFsbCountdown = true</code> y sin haber corrido; reinicia a quien no está <code>Terminated</code> y tiene la W3 vencida, o se inscribió hace 14 días o menos sin ganar la W1. Guarda la foto previa y reescribe las fechas desde ahora. No borra lo ganado: cada ventana sigue siendo una vez en la vida.</p>
+</div>
+
+<h2>9. Dónde revisar un error</h2>
+<table>
+  <thead><tr><th>Síntoma</th><th>Dónde mirar</th><th>Causa típica</th></tr></thead>
+  <tbody>
+    <tr><td>Patrocinador con 2 Elite/Turbo no cobró</td><td><code>CommissionCountDowns</code> por <code>UserId</code>; <code>EnrollDate</code> de los reclutas; <code>MembershipStatusHistories</code>; ganancias no canceladas del tipo; log "FSB sweep: error processing sponsor"</td><td>Sin contador (usar el backfill de contadores), alta fuera de la ventana, nunca activos a la vez, ventana ya ganada o perdida por la extendida, tipo apagado.</td></tr>
+    <tr><td>Cobró dos veces la misma ventana</td><td>Ganancias del tipo con <code>Status &lt;&gt; 3</code></td><td>Filas anteriores a 98bd329.</td></tr>
+    <tr><td>La segunda mitad no se liberó</td><td>Fila <code>OnHold</code>; la renovación (<code>Completed</code>, con suscripción, entre <code>EarnedDate</code> y <code>RebillDeadline</code>); <code>CommissionTriggerQueues</code>; Hangfire del Billing</td><td>Renovación sin <code>MembershipSubscriptionId</code> o fuera de plazo; disparador con error.</td></tr>
+    <tr><td>Una parte se perdió y el recluta sí pagó</td><td><code>OrderDate</code> de la renovación frente a <code>RebillDeadline</code></td><td>Pagó después del límite.</td></tr>
+    <tr><td>FSB cancelado con <code>[signup-reversal]</code></td><td><code>Notes</code>, historia del recluta</td><td>El alta de un recluta se revirtió en 14 días.</td></tr>
+    <tr><td>Ventana 3 sin fechas</td><td>Contador; FSB2 no cancelado</td><td>La reparan el alta y el barrido a partir del FSB2.</td></tr>
+    <tr><td>La pantalla cuenta un recluta que el motor no</td><td><code>CommissionsService.GetFastStartBonusSummaryAsync</code></td><td>La pantalla cuenta activos <i>hoy</i>; el motor, al calificar (R9).</td></tr>
+    <tr><td>Monto distinto de 75 + 37,50 + 37,50</td><td><code>Amount</code> del tipo al calcular</td><td>Cambio de monto o reparto en centavos.</td></tr>
+  </tbody>
+</table>
+
+<h2>10. Dónde modificar</h2>
+<table>
+  <thead><tr><th>Quiero cambiar</th><th>Dónde</th><th>Prueba que lo cubre</th></tr></thead>
+  <tbody>
+    <tr><td>Monto, demora o encendido de una ventana</td><td><code>CommissionTypes</code> 4, 5, 6</td><td>Emulador (<code>--fsb</code>), <code>RebillHoldResolverTests</code></td></tr>
+    <tr><td>Duración de las ventanas iniciales</td><td><code>ReglasDelAlta</code> y los literales de <code>BackfillFsbCountdownsHandler</code> y <code>ResetFsbCountdownsHandler</code></td><td><code>Signups.Tests</code>, <code>CorporatePromosHandlerTests</code></td></tr>
+    <tr><td>Duración al adelantarse</td><td><code>FastStartReglas.DiasDeLaVentanaSiguiente</code> y la pantalla (<code>CommissionsService</code>)</td><td><code>FastStartReglaUnicaTests</code>, <code>FastStartBonusSweepJobTests</code></td></tr>
+    <tr><td>Regla de la extendida</td><td><code>FastStartReglas.Ventana1GanadaEnExtendida</code></td><td><code>FastStartReglaUnicaTests</code>, <code>BackfillFastStartTests</code></td></tr>
+    <tr><td>Niveles, reclutas o cuándo cuentan</td><td><code>NivelesQueCuentan</code>, <code>Calificacion</code>, <code>ActividadAsync</code>; la pantalla filtra por nombre "Elite"/"Turbo"</td><td><code>FastStartReglaUnicaTests</code>, <code>FastStartBonusServiceTests</code></td></tr>
+    <tr><td>Reparto 50 / 50</td><td><code>FastStartReglas.Asientos</code></td><td>Ídem y <code>RebillHoldResolverTests</code></td></tr>
+    <tr><td>Gracia o qué es recompra (afecta al Boost)</td><td><code>RebillHolds</code>, <code>RebillHoldResolver</code></td><td><code>RebillHoldResolverTests</code>, emulador</td></tr>
+    <tr><td>Disparador de la recompra</td><td><code>RecurringChargeWorker</code>, <code>DownstreamTriggers</code>, <code>CommissionTriggerDispatcher</code></td><td><code>DownstreamTriggersTests</code></td></tr>
+    <tr><td>Builder: diferencial, promos o calificado</td><td><code>BonoDePatrocinio</code>, <code>QualificationService</code></td><td><code>BuilderBonusSoloCalificadosTests</code>, <code>BonoDePatrocinioReglaUnicaTests</code></td></tr>
+  </tbody>
+</table>
+
+<h2>11. Pruebas y el emulador de recompras</h2>
+<table>
+  <thead><tr><th>Proyecto</th><th>Clase</th><th>Pruebas</th><th>Qué cubre</th></tr></thead>
+  <tbody>
+    <tr><td><span class="proy prueba">Signups.Tests</span></td><td><code>FastStartReglaUnicaTests</code></td><td>7</td><td>Extendida sin W2 (alta y barrido), W2 desde la calificación, recluta que canceló después sigue contando.</td></tr>
+    <tr><td></td><td><code>FastStartBonusSweepJobTests</code></td><td>6</td><td>Mitad, retención, segunda corrida no repite, VIP no cuenta, deriva la W3.</td></tr>
+    <tr><td></td><td><code>FastStartBonusServiceTests</code></td><td>3</td><td>Nivel del pedido con Lifestyle + Elite.</td></tr>
+    <tr><td></td><td><code>SignupCommissionReversalTests</code></td><td>16</td><td>Reverso del alta, FSB entero.</td></tr>
+    <tr><td></td><td><code>BuilderBonusSoloCalificadosTests</code>, <code>BonoDePatrocinioReglaUnicaTests</code></td><td>5 / 6</td><td>Builder diferencial, calificados, promos, nodo vigente.</td></tr>
+    <tr><td><span class="proy prueba">AdminAPI.Tests</span></td><td><code>BackfillFastStartTests</code></td><td>2</td><td><code>force</code> cancela mitad y partes; extendida no paga W2.</td></tr>
+    <tr><td><span class="proy prueba">CommissionEngine.Tests</span></td><td><code>RebillHoldResolverTests</code></td><td>7</td><td>Reparto exacto, libera solo su parte, vence, recompra tardía, idempotencia.</td></tr>
+    <tr><td></td><td><code>CalculateFastStartBonusHandlerTests</code></td><td>4</td><td>Endpoint del motor con la regla vigente.</td></tr>
+    <tr><td><span class="proy prueba">Billing.Tests</span></td><td><code>DownstreamTriggersTests</code></td><td>2</td><td>Un solo trabajo por miembro y renovación.</td></tr>
+  </tbody>
+</table>
+<p class="pequeno">Cantidades contadas con grep de <code>[Fact]</code>/<code>[Theory]</code> el 30-nov-2026. Usan EF InMemory; las <code>[SqlServerFact]</code> (ninguna en esta lista) usan la base local o <code>MLM_TEST_SQLSERVER</code> y se saltan sin servidor.</p>
+<pre><code>dotnet test MLMConquerorGlobalEdition.Signups.Tests --filter "FullyQualifiedName~FastStart|FullyQualifiedName~SignupCommissionReversalTests"
+dotnet test MLMConquerorGlobalEdition.AdminAPI.Tests --filter "FullyQualifiedName~BackfillFastStartTests"
+dotnet test MLMConquerorGlobalEdition.CommissionEngine.Tests --filter "FullyQualifiedName~RebillHoldResolverTests|FullyQualifiedName~CalculateFastStartBonusHandlerTests"
+dotnet test MLMConquerorGlobalEdition.Billing.Tests --filter "FullyQualifiedName~DownstreamTriggersTests"</code></pre>
+
+<h3>11.1 El emulador de recompras</h3>
+<p><code>MLMConquerorGlobalEdition.EmulacionRecompra</code> es una consola interna que responde la pregunta difícil de las mitades retenidas: <i>¿qué pasa un mes y medio después?</i> Usa el código real (<code>RebillHolds.Hold</code>, <code>RebillHoldResolver</code>) sobre miembros reales, dentro de <b>una transacción que por defecto se deshace al final</b>.</p>
+<figure><pre class="mermaid">
+flowchart TB
+  A[Elige patrocinadores con 2 o más<br/>Elite/Turbo activos] --> B[Crea calificaciones FSB:<br/>1a mitad y partes OnHold]
+  B --> C[Sortea por recluta:<br/>a tiempo, tarde o nunca]
+  C --> D[Recorre los días: inserta la recompra<br/>y llama al resolver como el disparador]
+  D --> E[Al cierre de cada día,<br/>resolver como el barrido]
+  E --> F{¿A tiempo = Pending y<br/>tarde o nunca = Cancelled?}
+  F -- sí --> G[Código 0]
+  F -- no --> H[Código 1 y detalle]
+</pre><figcaption>Figura 10. En segundos recorre los 45 días de espera y comprueba que cada parte quedó como debe. Al final deshace todo.</figcaption></figure>
+<table>
+  <thead><tr><th>Opción</th><th>Por defecto</th><th>Efecto</th></tr></thead>
+  <tbody>
+    <tr><td><code>--fsb N</code></td><td>300</td><td>Calificaciones FSB a emular.</td></tr>
+    <tr><td><code>--exito P</code> / <code>--tarde P</code> / <code>--semilla N</code></td><td>0.75 / 0.10 / 42</td><td>Probabilidad de recomprar, de llegar tarde y semilla (repetible).</td></tr>
+    <tr><td><code>--medir</code>, <code>--medir-fsb</code>, <code>--sql-lentos</code></td><td>—</td><td>Mide procesos reales y consultas de más de 200 ms.</td></tr>
+    <tr><td><code>--escala</code></td><td>—</td><td>Lee la base de escala (siempre con la transacción que se deshace).</td></tr>
+    <tr><td><code>--guardar</code></td><td>—</td><td>Confirma los cambios en la base local; prohibido con <code>--escala</code>. No usarlo para verificar.</td></tr>
+  </tbody>
+</table>
+<pre><code>dotnet run --project MLMConquerorGlobalEdition.EmulacionRecompra -- --fsb 300 --semilla 42</code></pre>
+
+<h2>12. Riesgos y pendientes abiertos</h2>
+<div class="caja riesgo"><span class="etiqueta">Riesgo abierto R8: fsb-sweep y builder-bonus-sweep envenenados</span>
+  <p><code>JobLoadException</code> en el Hangfire local: sus clases viven en el ensamblado del SignupAPI y los planificadores de otros servicios que comparten el almacenamiento no pueden cargarlas. Arreglo: el patrón del Rank Engine (interfaz en Repository, implementación en el servicio, cola explícita; commit 34d64ee) y limpiar los registros envenenados tras desplegar.</p>
+</div>
+<div class="caja riesgo"><span class="etiqueta">Riesgo abierto R9: la pantalla mide "activo hoy"</span>
+  <p>El contador de la pantalla cuenta reclutas con suscripción Elite/Turbo activa <b>hoy</b>; el motor mide al calificar. Un recluta que canceló después deja de verse aunque el bono esté bien pagado. Solo afecta a lo que se muestra. Arreglo: pasar la pantalla a <code>FastStartReglas.ActividadAsync</code>.</p>
+</div>
+<div class="caja riesgo"><span class="etiqueta">Deuda técnica R10: plazos repetidos</span>
+  <p>Las duraciones iniciales siguen como literales en <code>BackfillFsbCountdownsHandler</code> y <code>ResetFsbCountdownsHandler</code>, y los niveles del FSB están en <code>FastStartReglas</code> y también en <code>ReglasDelAlta.NivelesConFastStart</code> (sin uso). No cambia resultados hoy.</p>
+</div>
+<div class="caja riesgo"><span class="etiqueta">Pendiente: índice de contadores sin aplicar</span>
+  <p>La migración <code>IndiceContadoresPorMiembro</code> (índice en <code>CommissionCountDowns.MemberId</code>) está creada pero no aplicada en las bases.</p>
+</div>
+
+<h2>13. Glosario</h2>
+<table>
+  <thead><tr><th>Término</th><th>Qué es</th></tr></thead>
+  <tbody>
+    <tr><td>Fast Start Bonus, FSB (<code>CommissionCategoryId = 2</code>)</td><td>Bono por ventanas de las primeras semanas del ambassador.</td></tr>
+    <tr><td>Ventana (<code>TriggerOrder</code> 1, 2, 3)</td><td>Plazo en que hay que calificar; cada una se gana una vez en la vida.</td></tr>
+    <tr><td>Ventana extendida (<code>FastStartBonus1Extended*</code>)</td><td>La ventana 1 alargada a 14 días; ganarla ahí pierde la 2 y la 3.</td></tr>
+    <tr><td>Contador (<code>CommissionCountDowns</code>, entidad <code>MemberCommissionCountDown</code>)</td><td>Las fechas de las ventanas de un ambassador, por <code>UserId</code>.</td></tr>
+    <tr><td>Recluta (<code>FastStartReglas.Recluta</code>)</td><td>Patrocinado directo Elite o Turbo, con sus tramos activos.</td></tr>
+    <tr><td>Calificación (<code>Calificacion</code>)</td><td>Primer momento con dos reclutas de la ventana activos a la vez.</td></tr>
+    <tr><td>Parte retenida (<code>OnHold</code>, <code>RebillHolds.Hold</code>)</td><td>Porción de la segunda mitad que espera la recompra de un recluta.</td></tr>
+    <tr><td>Recompra (<i>rebill</i>)</td><td>Pedido <code>Completed</code> ligado a una suscripción, entre la retención y la fecha límite.</td></tr>
+    <tr><td>Fecha límite (<code>RebillDeadline</code>)</td><td>Alta del recluta + 1 mes + 14 días, hasta las 23:59:59.</td></tr>
+    <tr><td>Resolver (<code>RebillHoldResolver</code>)</td><td>Libera o vence partes retenidas.</td></tr>
+    <tr><td>Builder Bonus (categorías 6 y 7)</td><td>Bono diferencial por alta que sube por la línea de inscripción.</td></tr>
+    <tr><td>Calificado (<code>QualificationService</code>)</td><td>Membresía activa y alta de menos de 12 meses, anualidad pagada o <code>KeepQualified</code>.</td></tr>
+    <tr><td>Nodo vigente (<code>CaminosVigentes</code>)</td><td>El nodo más reciente del miembro en el árbol de inscripción.</td></tr>
+  </tbody>
+</table>
+
+<script>
+mermaid.initialize({ startOnLoad: true, theme: 'neutral', securityLevel: 'strict',
+  fontFamily: 'Segoe UI', flowchart: { htmlLabels: false, curve: 'basis' }, sequence: { mirrorActors: false },
+  gantt: { useWidth: 1000, fontSize: 15, sectionFontSize: 15, barHeight: 26, barGap: 6, topPadding: 30, leftPadding: 150, gridLineStartPadding: 30 } });
+</script>
+</body>
+</html>

@@ -1,0 +1,731 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<title>Arquitectura general</title>
+<link rel="stylesheet" href="../estilo.css">
+<style>@page { @top-left { content: "Arquitectura general"; font: 8pt "Segoe UI", sans-serif; color: #6b7280; } }
+.tabla-compacta td, .tabla-compacta th { padding: 1mm 1.6mm; font-size: 8.3pt; }
+.dos-col { display: grid; grid-template-columns: 1fr 1fr; gap: 4mm; }
+</style>
+<script src="https://cdn.jsdelivr.net/npm/mermaid@11.4.1/dist/mermaid.min.js"></script>
+</head>
+<body>
+
+<section class="portada">
+  <div>
+    <div class="serie">Documentación técnica interna · Parte 00</div>
+    <div class="titulo">Arquitectura general</div>
+    <div class="bajada">El mapa de todo el sistema: qué proyecto hace qué, cómo se hablan los servicios, qué estándares seguimos y por qué. Es lo primero que lee quien llega al equipo; las partes 01 a 10 profundizan en cada tema.</div>
+  </div>
+  <div class="datos">
+    <p><span class="sello">INTERNO — NO VIAJA AL CLIENTE</span></p>
+    <p>Código de referencia: <b>master b93fbb4</b> · 30-nov-2026 (hora de Nueva York)</p>
+    <p>Servicios: <b>los 8 servicios web, 3 portales, 2 apps MAUI y sus librerías</b> · Lectura estimada: <b>40 min</b></p>
+  </div>
+</section>
+
+<section class="indice">
+  <h1>Contenido</h1>
+  <ol>
+    <li>En una página</li>
+    <li>Mapa de la solución: proyectos y referencias</li>
+    <li>Despliegue: portales, APIs, base, caché y Hangfire</li>
+    <li>Los servicios, uno por uno</li>
+    <li>Estándares de arquitectura y su porqué</li>
+    <li>Un día típico del sistema, paso a paso</li>
+    <li>Modelo de datos del núcleo</li>
+    <li>La noche del sistema: procesos recurrentes</li>
+    <li>Decisiones del negocio que marcan la arquitectura</li>
+    <li>Dónde revisar un error</li>
+    <li>Dónde modificar</li>
+    <li>Primer día: entorno local, qué leer y cómo correr pruebas</li>
+    <li>Riesgos y pendientes abiertos</li>
+    <li>Glosario</li>
+  </ol>
+  <p class="pequeno">Los PDF de cada parte: 01-signup · 02-rank-engine · 03-daily-residual · 04-comisiones-general · 05-comisiones-sponsor-bonus · 06-comisiones-fast-start · 07-comisiones-boost · 08-comisiones-car · 09-comisiones-presidential · 10-comisiones-matching. La referencia exhaustiva sigue en <code>docs/tecnico/*.md</code>.</p>
+</section>
+
+<!-- ============================================================ 1 -->
+<h2>1. En una página</h2>
+<p>MLM Conqueror Global Edition es la plataforma de una empresa de venta multinivel: da de alta ambassadors y clientes, los coloca en dos árboles, cuenta sus puntos, calcula su rango, les calcula comisiones y les paga. Está hecha en .NET 10 (SDK fijado en <code>global.json</code>), con EF Core 10 sobre SQL Server, Blazor para las pantallas, MediatR dentro de cada API y Hangfire para los procesos programados.</p>
+<div class="tarjetas">
+  <div class="tarjeta"><b>Qué hace</b><span>Alta y pago del alta, árboles de patrocinio y binario, puntos, rangos, ocho familias de comisiones, cobro recurrente, pagos a ambassadors, tokens, tickets de soporte.</span></div>
+  <div class="tarjeta"><b>Quién lo usa</b><span>Aspirantes (portal de alta), ambassadors (BizCenter web y app), personal de la casa (Admin web y app), sistemas externos y pasarelas (SharedAPICenter).</span></div>
+  <div class="tarjeta"><b>Cuándo corre</b><span>De día, peticiones de los portales. Cada minuto y cada pocos minutos, colas y barridos. De noche, entre 23:30 y 03:30 de Nueva York, los cierres de día, semana y mes.</span></div>
+  <div class="tarjeta"><b>Dónde vive</b><span>Una solución (<code>MLMConquerorGlobalEdition.slnx</code>) con 37 proyectos. Local: <code>dotnet run</code> por servicio. Destino: AWS EKS con secretos en Secrets Manager.</span></div>
+  <div class="tarjeta"><b>Qué dispara</b><span>Un alta pagada encola deltas de estadísticas, deltas de piernas y evaluaciones de rango; la noche convierte esa foto en comisiones; el admin paga.</span></div>
+  <div class="tarjeta"><b>Qué decide el negocio</b><span>Qué comisiones están activas (solo <code>CommissionTypes.IsActive</code>), montos, rangos y requisitos, el pago (manual desde el admin) y la hora oficial (Nueva York).</span></div>
+</div>
+
+<h3>Seis ideas que conviene llevarse</h3>
+<ol>
+  <li><b>Microservicios con una sola base.</b> Hay ocho APIs independientes, pero todas usan el mismo <code>AppDbContext</code> (proyecto Repository) sobre la misma base SQL Server. Se separan por responsabilidad y despliegue, no por datos.</li>
+  <li><b>Los servicios se hablan sobre todo por la base, no por HTTP.</b> Un servicio escribe una fila en una cola (<code>RankEvaluationQueue</code>, <code>MemberStatisticDeltas</code>, <code>DualLegDeltas</code>) y un job de otro servicio la consume. Las llamadas HTTP entre servicios son pocas y concretas.</li>
+  <li><b>Todo en hora de Nueva York.</b> <code>HoraNuevaYork</code> e <code>IDateTimeProvider.Now</code> para negocio y base; <code>UtcNow</code> solo para JWT y protocolos. Los crons de Hangfire, también en Nueva York.</li>
+  <li><b>Cada API se organiza igual:</b> controlador delgado → MediatR → handler en <code>Features/</code> → <code>AppDbContext</code>, con respuesta envuelta en <code>ApiResponse&lt;T&gt;</code>.</li>
+  <li><b>Las pantallas se programan una vez.</b> Los componentes viven en <code>SharedComponents</code> y los portales web y las apps MAUI solo los montan con su ruta y su modo de render.</li>
+  <li><b>Las reglas que comparten varios servicios viven en Repository</b> (<code>Repository/Services</code>, <code>Repository/Queries</code>, <code>Repository/Jobs</code>), no copiadas en cada API: una regla, un sitio.</li>
+</ol>
+
+<!-- ============================================================ 2 -->
+<h2 class="salto">2. Mapa de la solución: proyectos y referencias</h2>
+<p>Los proyectos se llaman todos <code>MLMConquerorGlobalEdition.&lt;Nombre&gt;</code>; aquí se omite el prefijo. Las flechas van del proyecto que referencia al referenciado (sacadas de los <code>ProjectReference</code> de cada <code>.csproj</code>).</p>
+
+<figure><pre class="mermaid">
+flowchart TB
+  subgraph APIS["Servicios web (Sdk.Web)"]
+    direction LR
+    ADM[AdminAPI]
+    SUP[SignupAPI]
+    BIZ[BizCenter]
+    BIL[Billing]
+    COM[CommissionEngine]
+    RNK[RankEngine]
+    TKT[TicketManagementSystem]
+    SAC[SharedAPICenter]
+  end
+  subgraph LIBS["Librerías de apoyo"]
+    direction LR
+    AUT[Authn]
+    NOT[Notifications]
+    PDF[Pdf]
+  end
+  REP[Repository<br/>AppDbContext, migraciones,<br/>servicios y jobs comunes]
+  DOM[Domain<br/>entidades y enums]
+  SKS[SharedKernel.Server<br/>MediatR, validación, caché]
+  SK[SharedKernel<br/>ApiResponse, HoraNuevaYork, CacheKeys]
+  APIS --> REP
+  APIS --> SKS
+  ADM --> BIL
+  SUP --> BIL
+  ADM --> AUT
+  SUP --> AUT
+  ADM --> NOT
+  SUP --> NOT
+  BIZ --> NOT
+  BIL --> NOT
+  RNK --> NOT
+  BIL --> PDF
+  RNK --> PDF
+  AUT --> REP
+  NOT --> REP
+  REP --> DOM
+  REP --> SKS
+  SKS --> SK
+  DOM -.-> SK
+</pre><figcaption>Figura 1. Referencias del lado servidor. Mira que todas las APIs bajan a Repository: ahí está la única base. Billing, además de servicio, es una librería que AdminAPI y SignupAPI cargan en su proceso (pagos y alta del cobro recurrente).</figcaption></figure>
+
+<figure><pre class="mermaid">
+flowchart TB
+  subgraph HOSTS["Hosts web Blazor (Sdk.Web)"]
+    direction LR
+    AW[AdminWeb]
+    BW[BizCenterWeb]
+    SW[Signups]
+  end
+  subgraph WASM["Clientes WebAssembly"]
+    direction LR
+    AWC[AdminWeb.Client]
+    BWC[BizCenterWeb.Client]
+    SWC[Signups.Client]
+  end
+  subgraph MAUI["Apps MAUI"]
+    direction LR
+    AA[AdminApp]
+    BA[BizCenterApp]
+  end
+  SCS[SharedComponents.Server<br/>login, cookies, sesión]
+  SC[SharedComponents<br/>pantallas comunes, Syncfusion]
+  SCL[SharedComponents.Lite<br/>alta, idioma, sin Syncfusion]
+  CC[ClientCore<br/>cliente de autenticación]
+  SK[SharedKernel]
+  AW --> AWC
+  BW --> BWC
+  SW --> SWC
+  AW --> SC
+  BW --> SC
+  AW --> SCS
+  BW --> SCS
+  AA --> SC
+  BA --> SC
+  AA --> CC
+  SCS --> SC
+  SCS --> CC
+  SC --> SCL
+  SC --> CC
+  SWC --> SCL
+  SCL --> SK
+  CC --> SK
+</pre><figcaption>Figura 2. Referencias del lado de las pantallas. Los tres hosts web y las dos apps MAUI montan los mismos componentes de SharedComponents; el alta usa la variante ligera (.Lite) para que el WebAssembly que baja el navegador pese poco.</figcaption></figure>
+
+<table class="tabla-compacta">
+  <thead><tr><th>Proyecto</th><th>Tipo</th><th>Servicio / uso</th><th>Depende de</th></tr></thead>
+  <tbody>
+    <tr><td><span class="proy api">AdminAPI</span></td><td>API REST</td><td>Back-office de la casa</td><td>Repository, Billing, Authn, Notifications</td></tr>
+    <tr><td><span class="proy api">SignupAPI</span></td><td>API REST + Hangfire</td><td>Alta, colocación, autenticación (aloja Authn)</td><td>Repository, Billing, Authn, Notifications</td></tr>
+    <tr><td><span class="proy api">BizCenter</span></td><td>API REST + Hangfire</td><td>Oficina virtual del ambassador</td><td>Repository, Notifications</td></tr>
+    <tr><td><span class="proy api">Billing</span></td><td>API REST + Hangfire, y librería</td><td>Cobros, recurrente, payouts, tokens</td><td>Repository, Notifications, Pdf</td></tr>
+    <tr><td><span class="proy api">CommissionEngine</span></td><td>API REST + Hangfire</td><td>Comisiones por periodo</td><td>Repository</td></tr>
+    <tr><td><span class="proy api">RankEngine</span></td><td>API REST + Hangfire</td><td>Rangos y certificados</td><td>Repository, Notifications, Pdf</td></tr>
+    <tr><td><span class="proy api">TicketManagementSystem</span></td><td>API REST + Hangfire</td><td>Soporte (tickets, SLA, base de conocimiento)</td><td>Repository</td></tr>
+    <tr><td><span class="proy api">SharedAPICenter</span></td><td>API REST</td><td>API externa (clave) y webhooks firmados</td><td>Repository</td></tr>
+    <tr><td><span class="proy web">AdminWeb</span> + .Client</td><td>Host Blazor + WASM</td><td>Portal admin</td><td>SharedComponents(.Server), Domain</td></tr>
+    <tr><td><span class="proy web">BizCenterWeb</span> + .Client</td><td>Host Blazor + WASM</td><td>Portal del ambassador</td><td>SharedComponents(.Server)</td></tr>
+    <tr><td><span class="proy web">Signups</span> + .Client</td><td>Host Blazor + WASM</td><td>Portal de alta (9 idiomas)</td><td>SharedComponents.Lite, SharedKernel.Server</td></tr>
+    <tr><td><span class="proy web">AdminApp</span>, <span class="proy web">BizCenterApp</span></td><td>MAUI Blazor Hybrid</td><td>Apps móviles/escritorio</td><td>SharedComponents, ClientCore</td></tr>
+    <tr><td><span class="proy comun">SharedComponents</span> / .Lite / .Server</td><td>Bibliotecas Razor</td><td>Pantallas comunes, login, idioma</td><td>SharedKernel, ClientCore</td></tr>
+    <tr><td><span class="proy comun">ClientCore</span></td><td>Librería cliente</td><td>Llamar a la API de autenticación, refrescar token</td><td>SharedKernel</td></tr>
+    <tr><td><span class="proy dominio">Domain</span></td><td>Librería de dominio</td><td>154 entidades, enums, excepciones de dominio</td><td>(abstracciones de EF)</td></tr>
+    <tr><td><span class="proy datos">Repository</span></td><td>Repositorio / EF Core</td><td><code>AppDbContext</code> (129 <code>DbSet</code>), migraciones, interceptores, seeders, servicios, consultas y jobs comunes</td><td>Domain, SharedKernel(.Server)</td></tr>
+    <tr><td><span class="proy comun">SharedKernel</span></td><td>Kernel compartido</td><td><code>ApiResponse</code>, <code>Result</code>, <code>HoraNuevaYork</code>, <code>CacheKeys</code>, interfaces</td><td>nada</td></tr>
+    <tr><td><span class="proy comun">SharedKernel.Server</span></td><td>Kernel de servidor</td><td>Comportamientos MediatR, <code>CacheService</code> (Redis), secretos de AWS, idioma, step-up</td><td>SharedKernel</td></tr>
+    <tr><td><span class="proy comun">Authn</span></td><td>Librería</td><td>JWT, reto de 2FA, TOTP, step-up</td><td>Repository</td></tr>
+    <tr><td><span class="proy comun">Notifications</span></td><td>Librería</td><td>Correo (SES/SMTP) y SMS (Twilio); proveedor <code>Null</code> por defecto</td><td>Repository</td></tr>
+    <tr><td><span class="proy comun">Pdf</span></td><td>Librería</td><td>Fuentes incrustadas para PDFsharp 6.2.4 (recibos, certificados)</td><td>nada</td></tr>
+    <tr><td><span class="proy prueba">*.Tests</span> (10)</td><td>xUnit</td><td>Una por servicio más Domain y Authn</td><td>el proyecto que prueban</td></tr>
+    <tr><td><span class="proy prueba">EmulacionRecompra</span></td><td>Consola (fuera del .slnx)</td><td>Emula recompras contra la base local</td><td>Repository, CommissionEngine, SignupAPI</td></tr>
+  </tbody>
+</table>
+
+<div class="caja porque"><span class="etiqueta">Por qué funciona así</span>
+<p><b>Domain no sabe de nadie</b> (solo de las abstracciones de EF para atributos); <b>Repository</b> es la única puerta a la base; las <b>APIs</b> son la capa de aplicación. Así una regla de negocio que usan dos servicios (por ejemplo, cómo se califica un rango, que usan el RankEngine, el CommissionEngine y el BizCenter) se escribe una sola vez en <code>Repository/Services/Ranks</code> y no puede divergir entre pantallas y cálculos.</p></div>
+
+<div class="caja ojo"><span class="etiqueta">Ojo</span>
+<p>Las carpetas <code>MLMConquerorGlobalEdition.Assistant*</code> que verás en disco no están en el repositorio ni en la solución (solo <code>bin/obj</code> locales); ignóralas. <code>EmulacionRecompra</code> tampoco está en el <code>.slnx</code>: se compila aparte y no viaja al cliente.</p></div>
+
+<!-- ============================================================ 3 -->
+<h2 class="salto">3. Despliegue: portales, APIs, base, caché y Hangfire</h2>
+<figure><pre class="mermaid">
+flowchart LR
+  NAV([Navegador])
+  APP([Apps MAUI])
+  EXT([Externos y<br/>pasarelas])
+  SW["Signups :5147"]
+  BW["BizCenterWeb :5004"]
+  AW["AdminWeb :5001"]
+  SUP["SignupAPI :5005<br/>alta + login"]
+  BIZ["BizCenter :5003"]
+  ADM["AdminAPI :5002"]
+  RNK["RankEngine :5009"]
+  TKT["Tickets :5010"]
+  BIL["Billing :5007"]
+  COM["CommissionEngine :5008<br/>solo jobs"]
+  SAC["SharedAPICenter :5011"]
+  SQL[("SQL Server<br/>AppDbContext<br/>+ Hangfire<br/>+ Redis caché")]
+  NAV --> SW
+  NAV --> BW
+  NAV --> AW
+  APP --> SUP
+  APP --> BIZ
+  APP --> ADM
+  EXT --> SAC
+  SW --> SUP
+  BW --> BIZ
+  BW --> SUP
+  AW --> ADM
+  AW --> RNK
+  AW --> TKT
+  AW --> SUP
+  ADM --> SUP
+  ADM --> BIL
+  BIZ --> RNK
+  BIZ --> BIL
+  SUP --> SQL
+  BIZ --> SQL
+  ADM --> SQL
+  RNK --> SQL
+  TKT --> SQL
+  BIL --> SQL
+  COM --> SQL
+  SAC --> SQL
+</pre><figcaption>Figura 3. Quién llama a quién por HTTP, con los puertos http locales (launchSettings; https usa 70xx, y 7147 para Signups). CommissionEngine no recibe tráfico de los portales: trabaja con jobs. Todo termina en la misma base.</figcaption></figure>
+
+<table class="tabla-compacta">
+  <thead><tr><th>Pieza</th><th>Local (dotnet run)</th><th>docker-compose</th><th>Notas</th></tr></thead>
+  <tbody>
+    <tr><td>AdminWeb</td><td>5001 / 7001</td><td>8101</td><td>Cookie; llama a AdminAPI, RankEngine, Tickets y a SignupAPI para el login</td></tr>
+    <tr><td>AdminAPI</td><td>5002 / 7002</td><td>8102</td><td>Redis obligatorio en compose (<code>Cache:Mode=Required</code>)</td></tr>
+    <tr><td>BizCenter (API)</td><td>5003 / 7003</td><td>8103</td><td>Hangfire en memoria en Development</td></tr>
+    <tr><td>BizCenterWeb</td><td>5004 / 7004</td><td>8104</td><td>Cookie; llama a BizCenter y a SignupAPI</td></tr>
+    <tr><td>SignupAPI</td><td>5005 / 7005</td><td>8105</td><td>Emite los JWT; publica la llave pública (JWKS) para MAUI</td></tr>
+    <tr><td>Billing</td><td>5007 / 7007</td><td>8107</td><td>Colas <code>billing</code> y una por procesador</td></tr>
+    <tr><td>CommissionEngine</td><td>5008 / 7008</td><td>8108</td><td>Cola <code>commissions</code></td></tr>
+    <tr><td>RankEngine</td><td>5009 / 7009</td><td>8109</td><td>Cola <code>rank</code>; certificados PDF</td></tr>
+    <tr><td>TicketManagementSystem</td><td>5010 / 7010</td><td>8110</td><td>Cola <code>tickets</code></td></tr>
+    <tr><td>SharedAPICenter</td><td>5011 / 7011</td><td>8111</td><td>Sin JWT: clave <code>X-Api-Key</code> o firma HMAC</td></tr>
+    <tr><td>Signups</td><td>5147 / 7147</td><td>8147</td><td>Alta pública</td></tr>
+    <tr><td>SQL Server / Redis</td><td>instancia local</td><td>14333 / 16379</td><td>Una base: <code>MLMConquerorGlobalEditionDb</code></td></tr>
+  </tbody>
+</table>
+
+<div class="caja porque"><span class="etiqueta">Por qué funciona así</span>
+<p>El compose (<code>deploy/docker/docker-compose.yml</code>) levanta los 11 servicios con la <b>misma imagen</b> que va a EKS (un solo <code>Dockerfile</code> con el argumento <code>PROJECT</code>). Usa puertos 81xx para no chocar con los de desarrollo. <b>SignupAPI arranca primero</b> y los demás esperan a que esté sano: es el que siembra roles, cuenta raíz, países y productos, y así no hay dos servicios aplicando migraciones a la vez sobre una base vacía. Los secretos salen de AWS Secrets Manager (<code>AddSecretosDeAws</code>), nunca de <code>appsettings</code>.</p></div>
+
+<!-- ============================================================ 4 -->
+<h2 class="salto">4. Los servicios, uno por uno</h2>
+<table class="tabla-compacta">
+  <thead><tr><th>Servicio</th><th>Responsabilidad</th><th>Quién lo llama</th><th>Tablas principales</th><th>Jobs (cola)</th></tr></thead>
+  <tbody>
+    <tr><td><span class="proy api">SignupAPI</span></td><td>Alta en tres fases, pago del alta (token, cripto, Entrax; tarjeta cerrada), activación, colocación manual, login y 2FA (Authn), bonos que nacen del alta</td><td>Signups, los portales y las apps (login), AdminAPI</td><td>MemberProfiles, Orders, MembershipSubscriptions, GenealogyTree, CommissionCountDowns, AspNetUsers</td><td><code>signups</code>: cancelaciones programadas, FSB, Builder, concursos, Entrax, deltas de estadísticas</td></tr>
+    <tr><td><span class="proy api">BizCenter</span></td><td>Oficina virtual: dashboard, equipo, árboles, colocación, comisiones vistas por el miembro, tokens, billetera, lealtad, reportes</td><td>BizCenterWeb, BizCenterApp</td><td>MemberStatistics, DualTeamTree, DualLegDeltas, LoyaltyPoints, snapshots</td><td><code>bizcenter</code>: fotos de estadísticas, país y reportes, reconocimientos, auto-colocación, deltas de piernas</td></tr>
+    <tr><td><span class="proy api">AdminAPI</span></td><td>Back-office: miembros, comisiones, tipos, rangos, pagos, suscripciones, tokens, reportes, suplantación</td><td>AdminWeb, AdminApp</td><td>Casi todas; CommissionTypes, CommissionEarnings, PayoutBatches, RankRequirements</td><td>ninguno propio</td></tr>
+    <tr><td><span class="proy api">Billing</span></td><td>Cobros por pasarela con ruteo, cobro recurrente, cuota anual, payouts a la billetera, compra de tokens, tipos de cambio</td><td>AdminAPI y BizCenter (HTTP y en proceso), SignupAPI (en proceso)</td><td>SubscriptionBillingStates, RecurringBilling*, GatewayChargeAttempts, PayoutAttempts, TokenPurchases</td><td><code>billing</code> y <code>billing-&lt;procesador&gt;</code>: planificación y barrido del recurrente, conciliación, mitades retenidas</td></tr>
+    <tr><td><span class="proy api">CommissionEngine</span></td><td>Comisiones por periodo: Daily Residual, Matching, Rank Achievement, Boost, Car, Presidential; foto diaria de puntos</td><td>Hangfire (y su API para recalcular a mano)</td><td>CommissionEarnings, DailyResidualEarnings, DailyPointsSnapshots, CommissionPeriodRuns</td><td><code>commissions</code>: residual 00:30, Boost lunes, Car y Presidential día 1, consolidación lunes</td></tr>
+    <tr><td><span class="proy api">RankEngine</span></td><td>Evaluar y registrar rangos de por vida, certificados, progreso de rango</td><td>AdminWeb, BizCenter</td><td>RankDefinitions, RankRequirements, MemberRankHistories, RankEvaluationQueue</td><td><code>rank</code>: cola cada 5 min, barrido 03:30</td></tr>
+    <tr><td><span class="proy api">TicketManagementSystem</span></td><td>Tickets, SLA, respuestas predefinidas, base de conocimiento, métricas</td><td>AdminWeb (helpdesk)</td><td>Tickets, TicketComments, SlaPolicies, SlaBreaches, TicketMetrics</td><td>SLA cada 5 min, cierre automático, métricas 01:00</td></tr>
+    <tr><td><span class="proy api">SharedAPICenter</span></td><td>API para terceros (perfil, rango, validar token) y webhooks de pago y devolución</td><td>Sistemas externos y pasarelas</td><td>MemberProfiles, MemberRankHistories y los pedidos y pagos que tocan los webhooks</td><td>ninguno</td></tr>
+    <tr><td><span class="proy comun">Authn</span> (en SignupAPI)</td><td>Firmar JWT (RS256), reto de 2FA, TOTP, step-up</td><td>Todos los portales y apps vía SignupAPI</td><td>AspNetUsers, AuthSecurityEvents, StepUpPolicies</td><td>—</td></tr>
+    <tr><td><span class="proy comun">Notifications</span> (librería)</td><td>Enviar correo y SMS; en local el proveedor es <code>Null</code> (solo registra)</td><td>SignupAPI, AdminAPI, BizCenter, Billing, RankEngine</td><td>EmailTemplates, SmsTemplates</td><td>—</td></tr>
+  </tbody>
+</table>
+
+<h3>Los portales</h3>
+<table class="tabla-compacta">
+  <thead><tr><th>Portal</th><th>Para quién</th><th>Render</th><th>Autenticación</th></tr></thead>
+  <tbody>
+    <tr><td><span class="proy web">Signups</span></td><td>Aspirantes (público)</td><td><code>InteractiveWebAssembly</code> con prerender en <code>Signup.razor</code> y <code>MemberJoin.razor</code></td><td>Ninguna; al entrar cierra cualquier sesión abierta de los portales (<code>PortalSessionBounce</code>)</td></tr>
+    <tr><td><span class="proy web">BizCenterWeb</span></td><td>Ambassadors (rol <code>Ambassador</code>)</td><td><code>InteractiveServer</code> sin prerender en las páginas; SSR estático en las de cuenta</td><td>Cookie del portal que guarda el JWT emitido por SignupAPI</td></tr>
+    <tr><td><span class="proy web">AdminWeb</span></td><td>Personal de la casa (roles de staff)</td><td>Igual que BizCenterWeb</td><td>Igual, con el 2FA de administración preparado</td></tr>
+    <tr><td><span class="proy web">AdminApp / BizCenterApp</span></td><td>Los mismos, en móvil o escritorio</td><td>MAUI Blazor Hybrid</td><td>JWT validado con la llave pública (JWKS) de SignupAPI</td></tr>
+  </tbody>
+</table>
+
+<div class="caja porque"><span class="etiqueta">Por qué funciona así</span>
+<p><b>El alta es WebAssembly con prerender</b> porque es pública: el HTML llega ya pintado (rápido y visible para buscadores) y después la página corre en el navegador sin mantener un circuito por visitante en el servidor. <b>Los portales con sesión son InteractiveServer</b>: el JWT nunca sale del servidor (vive en la cookie del portal y lo adjunta <code>ApiAuthHandler</code>), y las grillas pesadas de Syncfusion no se descargan al navegador. Las páginas de cuenta (login, recuperar contraseña) son SSR estático porque postean formularios clásicos.</p></div>
+
+<!-- ============================================================ 5 -->
+<h2 class="salto">5. Estándares de arquitectura y su porqué</h2>
+
+<h3>5.1 Capas de una API: controlador delgado, MediatR, handler</h3>
+<figure><pre class="mermaid">
+sequenceDiagram
+  autonumber
+  participant P as Portal
+  participant C as Controlador
+  participant M as MediatR (pipeline)
+  participant H as Handler
+  participant DB as AppDbContext
+  P->>C: HTTP + JWT
+  Note over C: [Authorize(Roles)]
+  C->>M: Send(Command)
+  Note over M: 1. ValidationBehavior<br/>2. ErrorHandlingBehavior
+  M->>H: Handle()
+  H->>DB: consulta o SaveChanges
+  Note over DB: interceptores
+  H-->>C: Result&lt;T&gt;
+  C-->>P: ApiResponse&lt;T&gt;
+</pre><figcaption>Figura 4. El camino de cualquier petición. El controlador no tiene lógica: traduce HTTP a un mensaje de MediatR y el Result a ApiResponse. Mira el orden de los comportamientos: primero valida, luego atrapa errores.</figcaption></figure>
+<ul>
+  <li><b>Carpetas:</b> <code>Features/&lt;Área&gt;/&lt;Caso&gt;/</code> con <code>XxxCommand</code> o <code>XxxQuery</code> (un <code>record</code> que implementa <code>IRequest&lt;Result&lt;T&gt;&gt;</code>), <code>XxxHandler</code> y, si hace falta, <code>XxxValidator</code>. Ejemplo: <code>AdminAPI/Features/Commissions/CancelCommission/</code>.</li>
+  <li><b>Controladores:</b> <code>[ApiController]</code>, ruta <code>api/v1/...</code>, <code>[Authorize(Roles = ...)]</code> en la clase, inyectan solo <code>IMediator</code>. Ejemplo: <code>AdminAPI/Controllers/AdminCommissionsController.cs</code>.</li>
+  <li><b>Respuesta:</b> siempre <code>ApiResponse&lt;T&gt;</code> (<code>SharedKernel/ApiResponse.cs</code>): <code>Success</code>, <code>Data</code>, <code>ErrorCode</code>, <code>Errors</code>, <code>UserFriendlyMessage</code>, <code>TraceId</code> y <code>Timestamp</code> (en hora de Nueva York). Los errores de binding también salen como <code>ApiResponse</code> con <code>VALIDATION_ERROR</code>, y el filtro <code>ApiResponseTraceIdFilter</code> rellena el traceId.</li>
+  <li><b>Errores de dominio:</b> las excepciones de <code>Domain/Exceptions</code> las traduce <code>DomainExceptionMiddleware</code> a un código HTTP; <code>ErrorHandlingBehavior</code> deja pasar esas y registra el resto.</li>
+  <li><b>Acceso a datos:</b> los handlers usan <code>AppDbContext</code> directamente (existen <code>GenericRepository</code> y <code>UnitOfWork</code>, pero el código nuevo no los usa). Las consultas reutilizables van en <code>Repository/Queries</code>.</li>
+</ul>
+<div class="caja porque"><span class="etiqueta">Por qué funciona así</span>
+<p>Un caso de uso por carpeta hace que encontrar el código sea mecánico (la ruta del controlador lleva al Command, el Command al Handler) y que una prueba unitaria construya el handler con un <code>AppDbContext</code> en memoria sin levantar HTTP. <code>Result&lt;T&gt;</code> en lugar de excepciones para los errores esperados deja el código de error (<code>COMMISSION_ALREADY_PAID</code>…) explícito y estable para las pantallas, que lo traducen.</p></div>
+<div class="caja ojo"><span class="etiqueta">Ojo</span>
+<p><code>ValidationBehavior</code> solo está registrado en <b>AdminAPI y BizCenter</b>. En SignupAPI los validadores corren en el binding de MVC (<code>AddFluentValidationAutoValidation</code>), no en el pipeline; en Billing, CommissionEngine, RankEngine, Tickets y SharedAPICenter el pipeline solo tiene <code>ErrorHandlingBehavior</code>. Si añades un <code>Validator</code> a un Command de esos servicios, comprueba que de verdad se ejecuta.</p></div>
+
+<h3>5.2 Una sola base y migraciones que se aplican solas</h3>
+<p>Los ocho servicios registran <code>AddDbContext&lt;AppDbContext&gt;</code> con la misma cadena <code>DefaultConnection</code>. Las migraciones (277 archivos en <code>Repository/Migrations</code>) se aplican al arrancar con <code>db.Database.MigrateAsync()</code> en cada servicio; SignupAPI, AdminAPI, BizCenter y RankEngine siembran después datos base (roles, país, productos, puerta de rango…). En TicketManagementSystem y SharedAPICenter la migración va dentro de un <code>try</code> para que el servicio arranque aunque falle.</p>
+<p><code>AppDbContext</code> registra cinco interceptores en <code>OnConfiguring</code>, en este orden: <code>AuditInterceptor</code>, <code>SecurityFactorsInterceptor</code>, <code>StatusHistoryInterceptor</code> (historial de estados de miembro y membresía), <code>QualifiedTeamCountsInterceptor</code> (puntos y calificados, con candado por miembro; tiene que ser el último de guardado) y <code>RecompileTaggedQueriesInterceptor</code>.</p>
+<div class="caja porque"><span class="etiqueta">Por qué funciona así</span>
+<p>Una sola base evita sincronizar datos entre servicios y permite transacciones que cruzan dominios (el alta toca miembro, pedido, árbol y usuario en una sola transacción). Las migraciones al arrancar garantizan que ningún servicio corre contra un esquema viejo. Los interceptores existen para que las reglas transversales (auditoría, historial, puntos) no dependan de que cada handler se acuerde: <b>no ven <code>ExecuteUpdate</code> ni SQL crudo</b>, así que quien cambie estados o suscripciones debe guardar por EF.</p></div>
+
+<h3>5.3 Hangfire: cola explícita y clase del job en Repository</h3>
+<p>Todos los servicios con jobs guardan Hangfire en la misma base (<code>ConnectionStrings:HangFire</code>), y cada servidor escucha <b>solo su cola</b>: <code>signups</code>, <code>bizcenter</code>, <code>billing</code> (+ una por procesador), <code>commissions</code>, <code>rank</code>, <code>tickets</code>. Cada recurrente se registra con <code>RecurringJobOptions { TimeZone = HoraNuevaYork.Zona, QueueName = "&lt;cola&gt;" }</code>.</p>
+<div class="caja porque"><span class="etiqueta">Por qué funciona así</span>
+<p>El planificador de recurrentes corre en el servidor de <b>cada</b> servicio y tiene que poder cargar el tipo del job para programarlo. Si la clase vive en el ensamblado de un servicio (por ejemplo <code>CommissionEngine.Jobs.DailyResidualJob</code>), los demás fallan con <code>JobLoadException</code> y a los 5 intentos el recurrente queda <b>envenenado</b> (sin próxima ejecución): así se perdieron noches de residual. El patrón correcto es: la clase o una interfaz en <code>Repository/Jobs</code> (<code>IDailyResidualJob</code>, <code>ProcessRankQueueJob</code>, <code>RankEvaluationSweepJob</code>, <code>ApplyMemberStatisticDeltasJob</code>, <code>ApplyDualLegDeltasJob</code>), registrada en el contenedor del servicio dueño, y la cola explícita en el registro (el atributo <code>[Queue]</code> no se lee a través de una interfaz). Sin <code>QueueName</code> el trabajo va a <code>default</code>, que nadie escucha.</p></div>
+<div class="caja ojo"><span class="etiqueta">Ojo</span>
+<p>En <b>Development</b>, BizCenter usa Hangfire <b>en memoria</b> (<code>UseInMemoryStorage</code>): sus jobs no aparecen en el panel compartido de la base local y se pierden al reiniciar. Los paneles <code>/hangfire</code> de BizCenter y CommissionEngine exigen Admin o SuperAdmin (libres en Development); los demás solo aceptan peticiones locales (en EKS se abren con <code>kubectl port-forward</code>).</p></div>
+
+<h3>5.4 Hora de Nueva York</h3>
+<p>Fuente única: <code>SharedKernel/HoraNuevaYork.cs</code> (<code>Zona</code>, <code>Ahora</code>, <code>Hoy</code>, <code>DesdeUtc</code>, <code>AUtc</code>). Cada servicio tiene su <code>DateTimeProvider</code> con <code>Now =&gt; HoraNuevaYork.Ahora</code> y <code>UtcNow =&gt; DateTime.UtcNow</code>. Regla práctica (del comentario de <code>IDateTimeProvider</code>): si el valor se guarda en nuestra base o se compara con otro valor nuestro, <code>Now</code>; si cruza un límite de protocolo (JWT <code>exp/nbf/iat</code>, firmas, cabeceras de terceros), <code>UtcNow</code>.</p>
+<div class="caja porque"><span class="etiqueta">Por qué funciona así</span>
+<p>"Ayer", "la semana" y "el mes" de las comisiones son los de la empresa, en Nueva York, no los del servidor ni del contenedor (que en EKS puede estar en UTC). Inyectar <code>IDateTimeProvider</code> además permite fijar la hora en las pruebas. Un JWT sellado con hora local nacería caducado: por eso <code>UtcNow</code> sigue existiendo.</p></div>
+<div class="caja ojo"><span class="etiqueta">Ojo</span>
+<p>Hay varias interfaces <code>IDateTimeProvider</code>: la de SharedKernel y una propia en cada servicio. Las de BizCenter, CommissionEngine, SharedAPICenter y Tickets heredan de la de SharedKernel; las de <b>Billing y RankEngine no</b> (son tipos distintos con los mismos miembros). Por eso SignupAPI y AdminAPI registran dos (la suya y la de Billing).</p></div>
+
+<h3>5.5 Caché</h3>
+<p><code>ICacheService</code> (SharedKernel) lo implementa <code>CacheService</code> (SharedKernel.Server) sobre <code>IDistributedCache</code>. Al arrancar, AdminAPI, BizCenter y SignupAPI sondean Redis: con <code>Cache:Mode=Required</code> (producción) no arrancan sin él; con <code>Optional</code> (desarrollo) caen a caché en memoria. <code>/health/cache</code> dice qué backend está activo. Las claves y sus TTL se construyen <b>solo</b> con <code>SharedKernel/CacheKeys.cs</code> (por ejemplo <code>CacheKeys.SignupProducts(pais)</code>), que lleva versión en la clave (<code>v2</code>) para invalidar en bloque al cambiar la forma del dato.</p>
+
+<h3>5.6 Autenticación y roles</h3>
+<p>SignupAPI aloja la librería Authn: firma los JWT con RSA (llave privada en secretos), y todas las APIs los validan con la llave pública (emisor, audiencia, vida, <code>ClockSkew = 0</code>). Un token que lleve el claim de propósito es un <b>reto de 2FA sin terminar</b> y se rechaza en <code>OnTokenValidated</code>: el reto no es un token de acceso. Roles sembrados por <code>RolesSeeder</code>: <code>SuperAdmin</code>, <code>Admin</code>, <code>CommissionManager</code>, <code>BillingManager</code>, <code>SupportManager</code>, <code>SupportLevel1-3</code>, <code>IT</code>, <code>Ambassador</code>, <code>Member</code>. Las operaciones sensibles piden <b>step-up</b> (<code>[RequiresStepUp]</code>), y un token de suplantación de solo lectura no escribe (<code>UseImpersonationReadOnly</code>). SharedAPICenter no usa JWT: clave <code>X-Api-Key</code> para <code>/external</code> y firma HMAC por pasarela para <code>/webhooks</code>, las dos fallan cerradas.</p>
+
+<h3>5.7 Componentes compartidos: se programa una vez</h3>
+<p>Una pantalla del BizCenter es un archivo de pocas líneas en el portal: la ruta, el modo de render, el rol y el componente. Ejemplo, <code>BizCenterWeb/Components/Pages/Commissions.razor</code>: <code>@page "/commissions"</code>, <code>InteractiveServerRenderMode(prerender: false)</code>, <code>[Authorize(Roles = "Ambassador")]</code> y <code>&lt;CommissionsDashboard MemberProfileId=... /&gt;</code>. El componente vive en <code>SharedComponents/Components/Commissions</code> y lo monta igual <code>BizCenterApp</code>. Lo propio de cada portal (de quién son los datos que se ven, cómo se obtiene el token) se <b>inyecta</b> (<code>IViewContextService</code>, <code>IAccessTokenProvider</code>), nunca se duplica.</p>
+<ul>
+  <li><span class="proy comun">SharedComponents</span>: las pantallas (unos cien componentes Razor en 17 áreas), con Syncfusion.</li>
+  <li><span class="proy comun">SharedComponents.Lite</span>: lo que necesita el alta sin arrastrar Syncfusion (selector de idioma con bandera, pagos, textos).</li>
+  <li><span class="proy comun">SharedComponents.Server</span>: login, cookies del reto, cierre y caducidad de sesión, <code>ApiAuthHandler</code>; lo comparten AdminWeb y BizCenterWeb.</li>
+</ul>
+
+<h3>5.8 Localización</h3>
+<p>Nueve idiomas: inglés (recurso base), español, portugués, francés, alemán, italiano, chino, coreano y georgiano (<code>SharedResources.*.resx</code> en SharedComponents y <code>LiteResources.*.resx</code> en .Lite). El idioma de la página se guarda en una cookie (<code>SharedKernel.Server/Hosting/CookieDeIdioma.cs</code>, <code>IdiomaDeLaPagina.cs</code>). Las descripciones de producto vienen de <code>ProductTranslations</code> (editables en el admin); los errores de la API viajan como código y la pantalla los traduce.</p>
+
+<h3>5.9 Convenciones de código</h3>
+<ul>
+  <li><b>Código nuevo en español</b> (clases, métodos, comentarios): <code>HoraNuevaYork</code>, <code>RangoActual</code>, <code>ReglasDePeriodo</code>, <code>CandadoDeCalculo</code>, <code>SqlServerMemberFundsGate</code> conviven con nombres heredados en inglés. No se renombra lo viejo por renombrar.</li>
+  <li>Los comentarios explican el <b>porqué</b> (incidentes, decisiones), no qué hace la línea.</li>
+  <li>Las comisiones se encienden y apagan <b>solo</b> con <code>CommissionTypes.IsActive</code> (base y admin); ningún <code>appsettings</code> tiene banderas de comisiones.</li>
+  <li>Los interruptores operativos sí van en configuración: <code>Signup:CardEnabled</code>, <code>Entrax:Enabled</code>, <code>Membership:UpgradeEnabled</code>, <code>Billing:*:CardEnabled</code>.</li>
+  <li>Concurrencia con candados de SQL Server (<code>sp_getapplock</code>): candado de fondos por miembro, candado de cálculo por comisión, candado de puntos por miembro.</li>
+</ul>
+
+<h3>5.10 Entrega al cliente</h3>
+<p>Al repositorio del cliente solo viajan fotos sin historial armadas con <code>docs/entrega/entregar.sh</code>. Lo que <b>nunca</b> viaja está en <code>docs/entrega/no-viaja.txt</code>: todos los <code>*.md</code>, los proyectos <code>*.Tests/</code>, <code>docs/tecnico/</code> (este PDF incluido), <code>deploy/</code>, <code>Scripts/</code>, <code>Dockerfile</code>, <code>UI-Templates/</code>, <code>EmulacionRecompra</code>, reglas de agentes. El push solo se hace con el OK explícito de Nick para esa entrega.</p>
+
+<!-- ============================================================ 6 -->
+<h2 class="salto">6. Un día típico del sistema, paso a paso</h2>
+<p>Seguimos a una persona que se inscribe como ambassador hasta que cobra. Cada paso remite al PDF que lo explica a fondo.</p>
+<figure><pre class="mermaid">
+sequenceDiagram
+  autonumber
+  actor A as Aspirante
+  participant S as SignupAPI
+  participant DB as SQL Server
+  participant J as Jobs de cada servicio
+  participant AD as Admin
+  A->>S: fases 1 y 2
+  A->>S: fase 3, paga
+  S->>DB: activa pedido, miembro, membresía
+  Note over DB: interceptor: puntos
+  S->>DB: Member, Builder, Fast Start
+  S->>DB: deltas y cola de rango
+  J->>DB: cada minuto: deltas
+  J->>DB: cada 5 min: rangos
+  Note over J: colocación manual o al día 30
+  J->>DB: 00:30 residual, foto, Matching
+  J->>DB: lunes Boost, día 1 Car y Presidential
+  AD->>DB: payout: Pending a Paid
+</pre><figcaption>Figura 5. Un alta de punta a punta. Fíjate en que SignupAPI no llama por HTTP al RankEngine ni al CommissionEngine: deja filas en colas y cada servicio las recoge con su job.</figcaption></figure>
+
+<table class="tabla-compacta">
+  <thead><tr><th>#</th><th>Momento</th><th>Qué pasa</th><th>Servicio</th><th>Leer</th></tr></thead>
+  <tbody>
+    <tr><td>1</td><td>Alta y pago</td><td>Tres fases; activar en <code>SignupActivationService.ActivateAsync</code>. Sin patrocinador, va al miembro corporativo</td><td>SignupAPI</td><td>01-signup</td></tr>
+    <tr><td>2</td><td>Bonos del alta</td><td>Member/Sponsor Bonus y Builder Bonus en el acto; barrido cada 10 min</td><td>SignupAPI</td><td>05-sponsor-bonus</td></tr>
+    <tr><td>3</td><td>Fast Start</td><td>Ventanas por contador, mitad retenida hasta la recompra</td><td>SignupAPI</td><td>06-fast-start</td></tr>
+    <tr><td>4</td><td>Puntos</td><td>Interceptor y deltas: <code>MemberStatistics</code>, piernas de <code>DualTeamTree</code></td><td>SignupAPI, BizCenter</td><td>01-signup, 03-daily-residual</td></tr>
+    <tr><td>5</td><td>Rango</td><td>Cola de evaluación cada 5 min (10 niveles de upline) y barrido 03:30</td><td>RankEngine</td><td>02-rank-engine</td></tr>
+    <tr><td>6</td><td>Residual diario</td><td>00:30: paga el rango calificado de ayer; foto de 45 días</td><td>CommissionEngine</td><td>03-daily-residual</td></tr>
+    <tr><td>7</td><td>Matching y Rank Achievement</td><td>Mismo job del residual, después del residual</td><td>CommissionEngine</td><td>10-matching, 02-rank-engine</td></tr>
+    <tr><td>8</td><td>Semanal y mensual</td><td>Boost (lunes 02:00), Car (día 1, 01:30), Presidential (día 1, 01:00)</td><td>CommissionEngine</td><td>07-boost, 08-car, 09-presidential</td></tr>
+    <tr><td>9</td><td>Recompra mensual</td><td>Cobro recurrente 01:00/03:00; libera mitades retenidas</td><td>Billing</td><td>04-comisiones-general</td></tr>
+    <tr><td>10</td><td>Pago al ambassador</td><td>Manual desde el admin; <code>PayoutOrchestrator</code> de Billing corre dentro de AdminAPI</td><td>AdminAPI + Billing</td><td>04-comisiones-general</td></tr>
+  </tbody>
+</table>
+
+<figure><pre class="mermaid">
+flowchart LR
+  SUP[SignupAPI<br/>activa el alta] -->|MemberStatisticDeltas| Q1[(cola)]
+  SUP -->|interceptor: DualLegDeltas| Q2[(cola)]
+  SUP -->|RankEvaluationQueue| Q3[(cola)]
+  BIL[Billing<br/>renovaciones] -->|RankEvaluationQueue| Q3
+  Q1 -->|apply-member-statistic-deltas<br/>cada minuto| MS[MemberStatistics]
+  Q2 -->|apply-dual-leg-deltas<br/>cada minuto| DT[DualTeamTree<br/>piernas]
+  Q3 -->|process-rank-queue<br/>cada 5 min| MRH[MemberRankHistories]
+  MS --> CE[CommissionEngine<br/>00:30]
+  DT --> CE
+  CE --> EARN[DailyResidualEarnings<br/>CommissionEarnings]
+</pre><figcaption>Figura 6. Comunicación por la base. Cada flecha a una cola es un INSERT en la misma transacción del cambio que lo provoca; cada flecha que sale es un job que agrupa y aplica. Si un job se para, las filas esperan: no se pierde nada.</figcaption></figure>
+
+<div class="caja porque"><span class="etiqueta">Por qué funciona así</span>
+<p>Un alta en lo profundo del árbol toca a decenas de ancestros. Hacerlo en línea alargaría la transacción del alta y bloquearía a otros guardados del mismo upline. Con colas, el alta escribe una fila por ancestro en lote y termina rápido; el job agrupa por miembro y aplica la suma una vez por ciclo. Las estadísticas quedan desfasadas menos de un minuto, muy por debajo del ciclo de rango (5 min) y del cálculo nocturno. Y como la cola está en la misma base, la escritura es atómica con el cambio que la provoca.</p></div>
+
+<!-- ============================================================ 7 -->
+<h2 class="salto">7. Modelo de datos del núcleo</h2>
+<figure><pre class="mermaid">
+erDiagram
+  MemberProfiles ||--o{ MembershipSubscriptions : tiene
+  MemberProfiles ||--o{ Orders : compra
+  Orders ||--o{ OrderDetails : lineas
+  MemberProfiles ||--|| GenealogyTree : patrocinio
+  MemberProfiles ||--o| DualTeamTree : binario
+  MemberProfiles ||--o| MemberStatistics : puntos
+  MemberProfiles {
+    string Id PK
+    string MemberId "AMB- o MBR-"
+    string SponsorMemberId
+    int MemberType
+    int Status
+  }
+  MembershipSubscriptions {
+    string MemberId FK
+    int SubscriptionStatus
+    string LastOrderId
+  }
+  GenealogyTree {
+    string MemberId FK
+    string ParentMemberId
+    hierarchyid Node
+  }
+  DualTeamTree {
+    string MemberId FK
+    decimal LeftLegPoints
+    decimal RightLegPoints
+  }
+</pre><figcaption>Figura 7. El miembro, su membresía, sus pedidos y sus dos árboles, con solo las columnas que conviene reconocer. El miembro está en dos árboles a la vez: el de patrocinio (quién lo trajo) y el binario (dónde quedó colocado).</figcaption></figure>
+<figure><pre class="mermaid">
+erDiagram
+  RankDefinitions ||--o{ RankRequirements : exige
+  RankDefinitions ||--o{ MemberRankHistories : logrado
+  CommissionTypes ||--o{ CommissionEarnings : tipo
+  CommissionEarnings ||--o{ DailyResidualEarnings : "consolida (lunes)"
+  RankDefinitions {
+    int Id PK
+    int SortOrder
+  }
+  MemberRankHistories {
+    string MemberId FK
+    int RankDefinitionId FK
+    datetime AchievedAt
+  }
+  CommissionTypes {
+    int Id PK
+    bool IsActive
+    decimal Amount
+  }
+  CommissionEarnings {
+    string BeneficiaryMemberId FK
+    int CommissionTypeId FK
+    decimal Amount
+    int Status
+    date PaymentDate
+  }
+  DailyResidualEarnings {
+    string BeneficiaryMemberId FK
+    date EarnedDate
+    decimal Amount
+  }
+</pre><figcaption>Figura 8. Rangos y comisiones. Toda comisión termina en CommissionEarnings (el residual pasa antes por DailyResidualEarnings y se consolida los lunes); el tipo decide la regla y si está encendida.</figcaption></figure>
+<table class="tabla-compacta">
+  <thead><tr><th>Tabla</th><th>Qué guarda</th><th>Quién escribe</th></tr></thead>
+  <tbody>
+    <tr><td><code>MemberProfiles</code></td><td>El miembro: <code>MemberId</code> (<code>AMB-</code> o <code>MBR-</code>), tipo, estado, patrocinador</td><td>SignupAPI, AdminAPI</td></tr>
+    <tr><td><code>MembershipSubscriptions</code></td><td>La membresía y su estado; entrar o salir de <code>Active</code> suma o resta puntos al upline</td><td>SignupAPI, Billing, AdminAPI</td></tr>
+    <tr><td><code>Orders</code> / <code>OrderDetails</code></td><td>Pedidos de alta y de recompra</td><td>SignupAPI, Billing</td></tr>
+    <tr><td><code>GenealogyTree</code></td><td>Árbol de patrocinio (Enrollment Tree), con <code>hierarchyid</code></td><td>SignupAPI</td></tr>
+    <tr><td><code>DualTeamTree</code></td><td>Árbol binario (Dual Team) y puntos de cada pierna</td><td>BizCenter (colocación y deltas), SignupAPI</td></tr>
+    <tr><td><code>MemberStatistics</code></td><td>Puntos personales, de inscripción y de equipo; calificados</td><td>Interceptor y jobs de deltas</td></tr>
+    <tr><td><code>RankDefinitions</code> / <code>RankRequirements</code></td><td>La escalera de rangos y lo que exige cada uno</td><td>AdminAPI (seeds y admin)</td></tr>
+    <tr><td><code>MemberRankHistories</code></td><td>Rangos de por vida logrados (no bajan salvo override del admin)</td><td>RankEngine</td></tr>
+    <tr><td><code>CommissionTypes</code></td><td>Regla de cada comisión; <code>IsActive</code> la enciende o apaga</td><td>AdminAPI</td></tr>
+    <tr><td><code>CommissionEarnings</code></td><td>Cada comisión ganada y su estado (<code>Pending</code>, <code>Paid</code>, <code>Cancelled</code>, <code>OnHold</code>)</td><td>SignupAPI, CommissionEngine, Billing, AdminAPI</td></tr>
+    <tr><td><code>DailyResidualEarnings</code> / <code>DailyPointsSnapshots</code></td><td>Residual diario antes de consolidar; foto diaria de puntos (45 días)</td><td>CommissionEngine</td></tr>
+    <tr><td><code>CommissionPeriodRuns</code></td><td>Marca de periodo ya calculado (evita pagar dos veces)</td><td>CommissionEngine</td></tr>
+  </tbody>
+</table>
+<p class="pequeno">Columnas y tablas completas: <code>comisiones-general.md §4</code>, <code>rank-engine.md</code>, <code>signup.md</code> y <code>daily-residual.md</code>.</p>
+
+<!-- ============================================================ 8 -->
+<h2 class="salto">8. La noche del sistema: procesos recurrentes</h2>
+<p>Los jobs nocturnos, en hora de Nueva York. El orden importa: el residual de las 00:30 usa la foto del día que cerró; los mensuales del día 1 van después; el barrido de rangos de las 03:30 evalúa con todo ya calculado.</p>
+<figure><pre class="mermaid">
+gantt
+  dateFormat YYYY-MM-DD HH:mm
+  axisFormat %H:%M
+  tickInterval 1hour
+  todayMarker off
+  section BizCenter
+  member-statistic-snapshot     :b1, 2026-11-30 23:30, 15m
+  member-country-snapshot       :b2, 2026-12-01 00:30, 10m
+  club-recognition              :b3, 2026-12-01 00:45, 10m
+  expired-token-cleanup         :b4, 2026-12-01 01:00, 10m
+  report-snapshot (lunes)       :b5, 2026-12-01 01:15, 10m
+  loyalty rollup (día 1)        :b6, 2026-12-01 02:30, 10m
+  section CommissionEngine
+  daily-residual                :c1, 2026-12-01 00:30, 30m
+  presidential-bonus (día 1)    :c2, 2026-12-01 01:00, 15m
+  car-bonus (día 1)             :c3, 2026-12-01 01:30, 15m
+  boost-bonus (lunes)           :c4, 2026-12-01 02:00, 20m
+  car-bonus-sweep               :c5, 2026-12-01 02:30, 10m
+  consolidación (lunes)         :c6, 2026-12-01 03:00, 15m
+  section RankEngine
+  rank-evaluation-sweep         :r1, 2026-12-01 03:30, 30m
+  section Billing
+  annual-fee-state-enrollment   :f1, 2026-12-01 00:30, 10m
+  recurring-billing-planning    :f2, 2026-12-01 01:00, 15m
+  receipt-anchor                :f3, 2026-12-01 01:30, 10m
+  recurring-billing-sweep       :f4, 2026-12-01 03:00, 30m
+  section SignupAPI y Tickets
+  scheduled-cancellations       :s1, 2026-12-01 01:00, 10m
+  metrics-aggregator            :s2, 2026-12-01 01:00, 10m
+</pre><figcaption>Figura 9. La noche de un lunes día 1 (cuando coinciden todos). Las barras marcan la hora de inicio; su largo es ilustrativo, no una medición. Los jobs de cada pocos minutos no aparecen: van en la tabla.</figcaption></figure>
+
+<table class="tabla-compacta">
+  <thead><tr><th>Servicio (cola)</th><th>Job</th><th>Cron NY</th><th>Qué hace / si falla</th></tr></thead>
+  <tbody>
+    <tr><td rowspan="7">CommissionEngine (<code>commissions</code>)</td><td><code>daily-residual</code></td><td>00:30</td><td>Residual de ayer, foto, Matching y Rank Achievement. Un día no calculado a tiempo no se recupera (solo ayer es recalculable)</td></tr>
+    <tr><td><code>boost-bonus</code> / <code>-sweep</code></td><td>lun 02:00 / cada 5 min</td><td>Semana lunes-domingo cerrada; el barrido cubre semanas que falten</td></tr>
+    <tr><td><code>presidential-bonus</code></td><td>día 1 01:00</td><td>Mes cerrado</td></tr>
+    <tr><td><code>car-bonus</code></td><td>día 1 01:30</td><td>Mes cerrado</td></tr>
+    <tr><td><code>car-bonus-sweep</code></td><td>02:30</td><td>Recupera el mes anterior si faltó</td></tr>
+    <tr><td><code>daily-residual-consolidation</code></td><td>lun 03:00</td><td>Suma el residual por miembro y crea un crédito en <code>CommissionEarnings</code> si llega al mínimo</td></tr>
+    <tr><td colspan="2" class="pequeno">Marca <code>CommissionPeriodRuns</code> y candado <code>sp_getapplock</code>: reintentar no paga dos veces.</td></tr>
+    <tr><td rowspan="2">RankEngine (<code>rank</code>)</td><td><code>process-rank-queue</code></td><td>cada 5 min</td><td>Evalúa la cola; si se para, la cola crece y el barrido de la noche recupera</td></tr>
+    <tr><td><code>rank-evaluation-sweep</code></td><td>03:30</td><td>Recupera entradas perdidas y barre a todos los ambassadors</td></tr>
+    <tr><td rowspan="3">BizCenter (<code>bizcenter</code>)</td><td><code>apply-dual-leg-deltas</code></td><td>cada minuto</td><td>Piernas del binario; filas fallidas a <code>DualLegDeltaDeadLetters</code></td></tr>
+    <tr><td><code>auto-placement</code></td><td>cada 6 h</td><td>Coloca en el binario a quien venció el plazo de 30 días</td></tr>
+    <tr><td>snapshots, club, tokens, lealtad</td><td>23:30 a 02:30</td><td>Fotos para reportes y pantallas; ver README §2</td></tr>
+    <tr><td rowspan="2">SignupAPI (<code>signups</code>)</td><td><code>apply-member-statistic-deltas</code></td><td>cada minuto</td><td>Estadísticas del upline</td></tr>
+    <tr><td>FSB, Builder, concursos, Entrax, cancelaciones</td><td>2 a 10 min; 01:00</td><td>Barridos de recuperación de lo que el alta no completó</td></tr>
+    <tr><td>Billing (<code>billing</code>)</td><td>recurrente, conciliación, retenidas, tipos de cambio</td><td>01:00, 03:00, cada 15-60 min</td><td>Cobra lo que vence hoy; <code>commission-payout</code> desregistrado a propósito</td></tr>
+    <tr><td>Tickets (<code>tickets</code>)</td><td><code>sla-checker</code>, <code>auto-close</code>, <code>metrics-aggregator</code></td><td>5 min, cada hora, 01:00</td><td>SLA, cierre de resueltos, métricas de ayer</td></tr>
+  </tbody>
+</table>
+<p class="pequeno">Tabla completa con todos los crons: <code>docs/tecnico/README.md §2</code>. Hay recurrentes que hoy aparecen con <code>JobLoadException</code> en el Hangfire local (sección 13).</p>
+
+<!-- ============================================================ 9 -->
+<h2 class="salto">9. Decisiones del negocio que marcan la arquitectura</h2>
+<div class="caja decision"><span class="etiqueta">Decisión del negocio (Nick, 29-nov-2026)</span>
+<p>Todas las fechas y horas del sistema van en hora de Nueva York, con horario de verano, sin depender del servidor. Los crons de Hangfire, también. <code>UtcNow</code> queda solo para JWT, protocolos, cookies y cachés.</p></div>
+<div class="caja decision"><span class="etiqueta">Decisión del negocio (Nick)</span>
+<p>Las comisiones se encienden y apagan <b>solo</b> con <code>CommissionTypes.IsActive</code>, desde la base o el admin. Nunca con <code>appsettings</code>.</p></div>
+<div class="caja decision"><span class="etiqueta">Decisión del negocio (Nick)</span>
+<p>El pago de comisiones es <b>manual</b> desde el admin. <code>CommissionPayoutJob</code> está desregistrado a propósito; <code>PaymentDate</code> es informativa.</p></div>
+<div class="caja decision"><span class="etiqueta">Decisión del negocio (Nick, 29-nov-2026)</span>
+<p>El rango de por vida es lograr el rango una vez; el Rank Achievement Bonus exige calificarlo días seguidos. La puerta de rango cuenta los puntos de los patrocinados sin filtrar tipo ni estado.</p></div>
+<div class="caja decision"><span class="etiqueta">Decisión del negocio (Nick, 30-nov-2026)</span>
+<p>El alta sale en nueve idiomas; la descripción del producto se traduce (<code>ProductTranslations</code>), el nombre del producto no.</p></div>
+<div class="caja decision"><span class="etiqueta">Decisión del negocio (Nick)</span>
+<p>Al cliente solo viajan fotos sin historial y sin documentación interna (<code>no-viaja.txt</code>). PDFsharp se queda en 6.2.4, la última versión MIT.</p></div>
+<div class="caja decision"><span class="etiqueta">Decisión del negocio (Nick)</span>
+<p>La tarjeta en el alta está cerrada hasta integrar el cobro real con 3DS: el stub actual no cobra y, si se enciende <code>Signup:CardEnabled</code>, el alta con tarjeta se rechaza en vez de activar sin cobrar.</p></div>
+
+<!-- ============================================================ 10 -->
+<h2>10. Dónde revisar un error</h2>
+<table class="tabla-compacta">
+  <thead><tr><th>Síntoma</th><th>Dónde mirar</th><th>Causa típica</th></tr></thead>
+  <tbody>
+    <tr><td>Un servicio no arranca</td><td>Consola del servicio</td><td>Falta un secreto de AWS (<code>SecretoNoDisponibleException</code>), llave JWT inválida (<code>JwtKeyGuard</code>), Redis caído con <code>Cache:Mode=Required</code>, migración que falla</td></tr>
+    <tr><td>Un job no corre</td><td>Panel <code>/hangfire</code> del servicio dueño, pestaña Recurrentes</td><td><code>JobLoadException</code> (clase fuera de Repository) o cola <code>default</code>; recurrente envenenado sin próxima ejecución</td></tr>
+    <tr><td>Estadísticas o piernas atrasadas</td><td>Tablas <code>MemberStatisticDeltas</code>, <code>DualLegDeltas</code>, <code>DualLegDeltaDeadLetters</code></td><td>Job de deltas parado (SignupAPI o BizCenter caído)</td></tr>
+    <tr><td>Un rango no sube</td><td><code>RankEvaluationQueue</code>, <code>MemberRankHistories</code>, progreso en el BizCenter</td><td>Cola parada; no cumple la puerta universal; ver 02-rank-engine</td></tr>
+    <tr><td>Falta una comisión de un periodo</td><td><code>CommissionPeriodRuns</code>, <code>CommissionTypes.IsActive</code>, Hangfire de CommissionEngine</td><td>Tipo apagado, periodo ya marcado, candado ocupado (<code>CALCULATION_IN_PROGRESS</code>)</td></tr>
+    <tr><td>Error 500 o mensaje genérico en pantalla</td><td>Tabla <code>ErrorLogs</code> con el <code>TraceId</code> de la <code>ApiResponse</code></td><td>Excepción no de dominio atrapada por <code>ErrorHandlingBehavior</code></td></tr>
+    <tr><td>Datos viejos en pantalla</td><td><code>/health/cache</code> del servicio</td><td>Clave de caché no invalidada tras un cambio del admin</td></tr>
+    <tr><td>Hora o día corridos</td><td>Uso de <code>DateTime.Now</code>/<code>UtcNow</code> en el código</td><td>No pasar por <code>IDateTimeProvider.Now</code> ni <code>HoraNuevaYork</code></td></tr>
+    <tr><td>401 con token válido</td><td>Claims del token</td><td>Es un reto de 2FA sin terminar, o audiencia/emisor distintos</td></tr>
+  </tbody>
+</table>
+
+<!-- ============================================================ 11 -->
+<h2>11. Dónde modificar</h2>
+<table class="tabla-compacta">
+  <thead><tr><th>Quiero cambiar…</th><th>Archivo / tabla / pantalla</th><th>Prueba que lo cubre</th></tr></thead>
+  <tbody>
+    <tr><td>Un endpoint o caso de uso</td><td><code>&lt;Servicio&gt;/Features/&lt;Área&gt;/&lt;Caso&gt;/</code> y su controlador</td><td><code>&lt;Servicio&gt;.Tests/Features/...</code></td></tr>
+    <tr><td>Una regla compartida (rango, puntos, árboles)</td><td><code>Repository/Services/Ranks</code>, <code>Teams</code>, <code>Commissions</code>; <code>Repository/Queries</code></td><td>RankEngine.Tests, CommissionEngine.Tests, BizCenter.Tests</td></tr>
+    <tr><td>Una tabla o columna</td><td>Entidad en <code>Domain/Entities</code>, configuración en <code>Repository/Configurations</code>, migración nueva en <code>Repository/Migrations</code></td><td>Las de SQL Server del área</td></tr>
+    <tr><td>Un job nuevo</td><td>Clase o interfaz en <code>Repository/Jobs</code>, registro en <code>Program.cs</code> del dueño con <code>TimeZone</code> y <code>QueueName</code></td><td>Prueba del job con hora fija</td></tr>
+    <tr><td>Encender o apagar una comisión</td><td><code>CommissionTypes.IsActive</code> (admin, tipos de comisión)</td><td>Pruebas del cálculo de ese tipo</td></tr>
+    <tr><td>Una pantalla</td><td><code>SharedComponents/Components/&lt;Área&gt;</code>; la página del portal solo si cambia la ruta o el rol</td><td>BizCenter.Tests (bUnit)</td></tr>
+    <tr><td>Un texto o idioma</td><td><code>SharedResources.*.resx</code> o <code>LiteResources.*.resx</code></td><td>Signups.Tests</td></tr>
+    <tr><td>Una clave o TTL de caché</td><td><code>SharedKernel/CacheKeys.cs</code></td><td>Prueba del handler que la usa</td></tr>
+    <tr><td>Un puerto o URL entre servicios</td><td><code>Properties/launchSettings.json</code>, <code>appsettings*.json</code>, <code>deploy/docker/docker-compose.yml</code></td><td>—</td></tr>
+  </tbody>
+</table>
+
+<!-- ============================================================ 12 -->
+<h2 class="salto">12. Primer día: entorno local, qué leer y cómo correr pruebas</h2>
+<h3>Levantar el entorno</h3>
+<ol>
+  <li>Requisitos: SDK .NET 10.0.201 (o parche posterior), SQL Server local con autenticación integrada, Redis opcional en desarrollo (sin él, caché en memoria), perfil de AWS para leer los secretos de <code>mlmconqueror/local/*</code>.</li>
+  <li>Arranca <b>primero SignupAPI</b> (<code>dotnet run --project MLMConquerorGlobalEdition.SignupAPI</code>): aplica migraciones y siembra roles, cuenta raíz, países y productos. Después las demás APIs y, al final, los portales.</li>
+  <li>Alternativa: el compose (<code>bash deploy/docker/generar-secretos.sh</code> una vez y <code>docker compose -f deploy/docker/docker-compose.yml up -d --build</code>), con los puertos 81xx.</li>
+  <li>Dónde mirar: Swagger en <code>/swagger</code> de cada API, salud en <code>/health</code> y <code>/health/cache</code>, Hangfire en <code>/hangfire</code> de cada servicio con jobs, errores en la tabla <code>ErrorLogs</code> y en la consola (con PII enmascarada por <code>AddPiiMaskingConsole</code>).</li>
+</ol>
+<div class="caja ojo"><span class="etiqueta">Ojo</span>
+<p>Las pruebas contra SQL Server usan por defecto la base local <code>MLMConquerorGlobalEditionDb</code> (o la de <code>MLM_TEST_SQLSERVER</code>). Escriben sus propios datos y los deshacen o los borran, pero corren contra la base en la que trabajas: no las lances en paralelo con una carga de datos.</p></div>
+
+<h3>Qué leer y en qué orden</h3>
+<ol>
+  <li>Este documento, completo.</li>
+  <li><b>01-signup</b>: es la puerta de entrada de los datos y toca casi todos los servicios.</li>
+  <li><b>02-rank-engine</b>: puntos, árboles y rangos; todo lo demás depende de esto.</li>
+  <li><b>04-comisiones-general</b>: tipos, estados, pago y reversos.</li>
+  <li><b>03-daily-residual</b>: el job más importante de la noche.</li>
+  <li>Las comisiones concretas según lo que te toque: 05 a 10.</li>
+  <li><code>docs/tecnico/README.md</code> (hora, jobs, pendientes) y el <code>Program.cs</code> de un servicio de punta a punta.</li>
+</ol>
+
+<h3>Pruebas</h3>
+<p>xUnit con FluentAssertions y Moq; bUnit para componentes (BizCenter.Tests, Signups.Tests); EF Core InMemory para handlers; y pruebas contra <b>SQL Server real</b> (atributo <code>[SqlServerFact]</code> y similares, que se marcan como saltadas si no hay servidor) para lo que InMemory no ve: candados <code>sp_getapplock</code>, <code>hierarchyid</code>, concurrencia de colocación, SQL crudo, migraciones de datos. Esas abren transacción y la deshacen, o limpian lo que escriben.</p>
+<table class="tabla-compacta">
+  <thead><tr><th>Proyecto de prueba</th><th>[Fact] + [Theory]</th><th>Archivos</th><th>Con SQL Server real</th></tr></thead>
+  <tbody>
+    <tr><td><span class="proy prueba">Signups.Tests</span> (SignupAPI, Signups, SharedAPICenter)</td><td>1061</td><td>134</td><td>12 archivos</td></tr>
+    <tr><td><span class="proy prueba">BizCenter.Tests</span> (incluye bUnit)</td><td>901</td><td>110</td><td>61 archivos</td></tr>
+    <tr><td><span class="proy prueba">AdminAPI.Tests</span></td><td>812</td><td>114</td><td>10 archivos</td></tr>
+    <tr><td><span class="proy prueba">Billing.Tests</span></td><td>651</td><td>81</td><td>9 archivos</td></tr>
+    <tr><td><span class="proy prueba">CommissionEngine.Tests</span></td><td>173</td><td>24</td><td>2 archivos</td></tr>
+    <tr><td><span class="proy prueba">Authn.Tests</span></td><td>140</td><td>8</td><td>—</td></tr>
+    <tr><td><span class="proy prueba">Domain.Tests</span> (incluye <code>HoraNuevaYorkTests</code>)</td><td>114</td><td>14</td><td>—</td></tr>
+    <tr><td><span class="proy prueba">RankEngine.Tests</span></td><td>114</td><td>25</td><td>2 archivos</td></tr>
+    <tr><td><span class="proy prueba">TicketManagementSystem.Tests</span></td><td>51</td><td>10</td><td>—</td></tr>
+    <tr><td><span class="proy prueba">Notifications.Tests</span></td><td>26</td><td>4</td><td>—</td></tr>
+  </tbody>
+</table>
+<p class="pequeno">Conteo con grep de <code>[Fact]</code>/<code>[Theory]</code> (una Theory cuenta una vez). Total: 4043.</p>
+<pre><code>dotnet test MLMConquerorGlobalEdition.RankEngine.Tests
+dotnet test MLMConquerorGlobalEdition.BizCenter.Tests --filter "FullyQualifiedName~Binario"
+set MLM_TEST_SQLSERVER=...   (otra instancia para las de SQL Server)</code></pre>
+
+<!-- ============================================================ 13 -->
+<h2 class="salto">13. Riesgos y pendientes abiertos</h2>
+<p>Lo transversal, tal como está en <code>docs/tecnico/README.md §3</code> y en el código. Lo de cada parte está en su PDF.</p>
+<div class="caja riesgo"><span class="etiqueta">Riesgo abierto</span>
+<p><b>Recurrentes con <code>JobLoadException</code> en el Hangfire local:</b> Billing (<code>annual-fee-stale-pending</code>, <code>deferred-payout-accounts</code>, <code>exchange-rate-refresh</code>, <code>payout-reconciliation</code>), SignupAPI (<code>builder-bonus-sweep</code>, <code>contest-points-sweep</code>, <code>entrax-signup-sweep</code>, <code>fsb-sweep</code>), Tickets (<code>auto-close</code>, <code>metrics-aggregator</code>) y CommissionEngine (<code>boost-bonus-sweep</code>). Se arreglan con el patrón de la sección 5.3. En Tickets la cola va por el atributo <code>[Queue("tickets")]</code> de cada clase y no en el registro; <code>sla-checker</code> tiene la clase en el mismo ensamblado del servicio que los otros dos, así que corre el mismo riesgo aunque el README no lo liste.</p></div>
+<div class="caja riesgo"><span class="etiqueta">Riesgo abierto</span>
+<p><b>Limpieza de los registros envenenados</b> de Hangfire en cada entorno tras desplegar: paso operativo con SQL en <code>rank-engine.md §5.1</code> y <code>daily-residual.md §7.1</code>.</p></div>
+<div class="caja riesgo"><span class="etiqueta">Riesgo abierto</span>
+<p><b>Migraciones pendientes:</b> <code>IndiceContadoresPorMiembro</code> (creada, no aplicada en todas las bases) e índices recomendados en <code>MemberRankHistories</code> y <code>Orders(MemberId, OrderDate)</code>.</p></div>
+<div class="caja riesgo"><span class="etiqueta">Riesgo abierto</span>
+<p><b>BizCenterApp apunta la API del BizCenter a <code>https://localhost:7001</code></b> (que es el puerto de AdminWeb; la API del BizCenter es 7003), con un <code>TODO</code> de pasarlo a configuración antes de producción (<code>BizCenterApp/MauiProgram.cs</code>).</p></div>
+<div class="caja riesgo"><span class="etiqueta">Riesgo abierto</span>
+<p><b>Validación desigual:</b> <code>ValidationBehavior</code> solo en AdminAPI y BizCenter (sección 5.1). <b>BizCenter en Development con Hangfire en memoria</b>: lo que se prueba en local no es lo que corre en producción.</p></div>
+<div class="caja riesgo"><span class="etiqueta">Riesgo abierto</span>
+<p>Otros pendientes del README: botón ForcePay de <code>CommissionEarningsTable</code> roto, descripción sembrada del Turbo con "$80" (el monto es 40), Boost que cuenta a quien cancela antes del cálculo, <code>EarnedDate</code> de las partes retenidas del Boost. Ver 04 y 07.</p></div>
+
+<!-- ============================================================ 14 -->
+<h2>14. Glosario</h2>
+<table class="tabla-compacta">
+  <thead><tr><th>Término</th><th>Qué es</th><th>En código</th></tr></thead>
+  <tbody>
+    <tr><td>Ambassador</td><td>Distribuidor: patrocina, cobra comisiones, tiene rango y billetera</td><td><code>MemberType.Ambassador</code>, <code>AMB-######</code>, rol <code>Ambassador</code></td></tr>
+    <tr><td>Cliente (member, externo)</td><td>Compra membresía pero no construye red ni cobra; nunca va al binario</td><td><code>MemberType.ExternalMember</code>, <code>MBR-######</code>, rol <code>Member</code></td></tr>
+    <tr><td>Patrocinador (sponsor)</td><td>Quien trajo al miembro</td><td><code>MemberProfiles.SponsorMemberId</code></td></tr>
+    <tr><td>Upline / downline</td><td>Los que están por encima / por debajo en un árbol</td><td><code>GenealogySubtree</code>, <code>DualAncestors</code></td></tr>
+    <tr><td>Árbol de patrocinio (Enrollment Tree)</td><td>Quién trajo a quién; nace en el alta</td><td><code>GenealogyTree</code> (<code>hierarchyid</code>)</td></tr>
+    <tr><td>Árbol binario (Dual Team)</td><td>Cada nodo tiene dos piernas; se coloca a mano o solo a los 30 días</td><td><code>DualTeamTree</code>, <code>AutoPlacementJob</code></td></tr>
+    <tr><td>Pierna</td><td>Cada uno de los dos lados del binario y sus puntos</td><td><code>LeftLegPoints</code>, <code>RightLegPoints</code></td></tr>
+    <tr><td>Rama</td><td>Cada hijo directo en el árbol de patrocinio, con sus puntos</td><td><code>EnrollmentTeamPointsService</code></td></tr>
+    <tr><td>Puntos</td><td>Valor de calificación de un producto con membresía activa</td><td><code>Products.QualificationPoins</code>, <code>MemberStatistics</code></td></tr>
+    <tr><td>PCP</td><td>Puntos de clientes personales: los propios y los de los patrocinados directos</td><td><code>PersonalCustomerPointsService</code></td></tr>
+    <tr><td>Puerta universal</td><td>Requisito mínimo de cualquier rango</td><td><code>RankGateParameters</code>, <code>MeetsGate</code></td></tr>
+    <tr><td>Rango calificado / de por vida</td><td>El que cumple hoy (puede bajar) / el más alto logrado (no baja)</td><td><code>RangoActual</code> / <code>MemberRankHistories</code></td></tr>
+    <tr><td>Residual (Daily Residual)</td><td>Pago diario fijo según el rango calificado de ayer</td><td><code>DailyResidualEarnings</code>, <code>daily-residual</code></td></tr>
+    <tr><td>Comisión / ganancia</td><td>Un pago debido a un miembro, con estado</td><td><code>CommissionEarnings</code>, <code>CommissionEarningStatus</code></td></tr>
+    <tr><td>Tipo de comisión</td><td>Regla de una comisión; se enciende con <code>IsActive</code></td><td><code>CommissionTypes</code></td></tr>
+    <tr><td>Mitad retenida</td><td>Segunda mitad de Fast Start o Boost que espera la recompra</td><td><code>Status = OnHold</code>, <code>RebillDeadline</code></td></tr>
+    <tr><td>Recompra / recurrente</td><td>Cobro mensual de la membresía</td><td><code>SubscriptionBillingStates</code>, <code>recurring-billing-*</code></td></tr>
+    <tr><td>Payout</td><td>Pago de comisiones a la billetera del ambassador</td><td><code>PayoutOrchestrator</code>, <code>PayoutBatches</code></td></tr>
+    <tr><td>Token</td><td>Código prepagado que paga un alta o una mejora</td><td><code>TokenTypes</code>, <code>TokenBalances</code></td></tr>
+    <tr><td>Foto diaria</td><td>Estado de puntos de cada miembro cada noche (45 días)</td><td><code>DailyPointsSnapshots</code></td></tr>
+    <tr><td>Marca de periodo</td><td>Constancia de que un día, semana o mes ya se calculó</td><td><code>CommissionPeriodRuns</code></td></tr>
+    <tr><td>Delta</td><td>Fila de cambio pendiente que un job aplica después</td><td><code>MemberStatisticDeltas</code>, <code>DualLegDeltas</code></td></tr>
+    <tr><td>Step-up</td><td>Pedir un código antes de una operación sensible</td><td><code>[RequiresStepUp]</code></td></tr>
+    <tr><td>Envenenado</td><td>Recurrente de Hangfire que dejó de programarse tras 5 fallos</td><td><code>JobLoadException</code>, NextExecution vacío</td></tr>
+  </tbody>
+</table>
+
+<script>
+mermaid.initialize({ startOnLoad: true, theme: 'neutral', securityLevel: 'strict',
+  fontFamily: 'Segoe UI', flowchart: { htmlLabels: false, curve: 'basis' }, sequence: { mirrorActors: false, actorMargin: 30, width: 130, messageFontSize: 13, noteFontSize: 12, actorFontSize: 13 },
+  gantt: { barHeight: 16, fontSize: 12, sectionFontSize: 12, leftPadding: 120, rightPadding: 30, useWidth: 1000, topAxis: false } });
+</script>
+</body>
+</html>

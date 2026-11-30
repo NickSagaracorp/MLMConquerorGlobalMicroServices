@@ -1,0 +1,720 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<title>Motor de rangos (Rank Engine)</title>
+<link rel="stylesheet" href="../estilo.css">
+<!-- Nombre de la parte en la cabecera de cada pagina -->
+<style>@page { @top-left { content: "Motor de rangos (Rank Engine)"; font: 8pt "Segoe UI", sans-serif; color: #6b7280; } }</style>
+<style>
+  /* Solo para el ejemplo numerico ilustrado de topes (seccion 4.3) */
+  .ejemplo-topes { display: grid; grid-template-columns: 1fr 1fr; gap: 4mm; margin: 3mm 0 2mm; break-inside: avoid; }
+  .ejemplo-topes .panel { border: 1px solid var(--linea); border-radius: 5px; padding: 3mm; }
+  .ejemplo-topes h4 { margin: 0 0 2mm; font-size: 9.5pt; color: var(--azul); }
+  .ejemplo-topes svg { width: 100%; height: auto; display: block; }
+  .ejemplo-topes .cuenta { font: 8.4pt Consolas, monospace; margin-top: 2mm; color: var(--tinta); }
+  .ejemplo-topes .veredicto { font-weight: 700; font-size: 9pt; margin-top: 1mm; }
+  .ejemplo-topes .no { color: var(--rojo); } .ejemplo-topes .si { color: var(--verde); }
+</style>
+<script src="https://cdn.jsdelivr.net/npm/mermaid@11.4.1/dist/mermaid.min.js"></script>
+</head>
+<body>
+
+<section class="portada">
+  <div>
+    <div class="serie">Documentación técnica interna · Parte 02</div>
+    <div class="titulo">Motor de rangos (Rank Engine)</div>
+    <div class="bajada">Cómo se califica, se guarda y se vuelve a evaluar el rango de un ambassador, y cómo se paga el Rank Achievement Bonus por días seguidos. Para el ingeniero que llega y tiene que tocar rangos sin romper comisiones.</div>
+  </div>
+  <div class="datos">
+    <p><span class="sello">INTERNO — NO VIAJA AL CLIENTE</span></p>
+    <p>Código de referencia: <b>master b93fbb4</b> · 30-nov-2026 (hora de Nueva York)</p>
+    <p>Servicios: <b>RankEngine · Repository · CommissionEngine · BizCenter · AdminAPI · SignupAPI · Billing</b> · Lectura estimada: <b>35 min</b></p>
+    <p>Referencia exhaustiva: <b>docs/tecnico/rank-engine.md</b></p>
+  </div>
+</section>
+
+<section class="indice">
+  <h1>Contenido</h1>
+  <ol>
+    <li>En una página</li>
+    <li>Dónde vive cada cosa (proyectos y relaciones)</li>
+    <li>Arquitectura y estándares de los servicios involucrados</li>
+    <li>Cómo funciona, paso a paso, y por qué
+      <ol>
+        <li>Los tres rangos de un miembro (calificado, de por vida, el que persigue)</li>
+        <li>Cómo se califica un rango</li>
+        <li>Topes por pierna y por rama, con ejemplo numérico</li>
+        <li>La evaluación y el ascenso</li>
+        <li>La cola y el barrido: por qué hay dos caminos</li>
+        <li>Rank Achievement Bonus por días seguidos</li>
+        <li>De punta a punta: evento → cola → evaluación → historial → bono</li>
+      </ol>
+    </li>
+    <li>Modelo de datos</li>
+    <li>API y pantallas (dónde se ve el rango en cada portal)</li>
+    <li>Procesos recurrentes</li>
+    <li>Reglas, parámetros y decisiones del negocio</li>
+    <li>Dónde revisar un error</li>
+    <li>Dónde modificar</li>
+    <li>Pruebas</li>
+    <li>Riesgos y pendientes abiertos</li>
+    <li>Glosario</li>
+  </ol>
+</section>
+
+<!-- ═══════════════════════════════════════════════════════════════ 1 -->
+<h2>1. En una página</h2>
+<div class="tarjetas">
+  <div class="tarjeta"><b>Qué hace</b><span>Decide qué rango tiene cada ambassador según su foto de puntos (puerta, Dual Team, Enrollment Team), registra los ascensos de por vida en <code>MemberRankHistories</code> y avisa. Aparte, cada noche paga el Rank Achievement Bonus a quien califica un rango los días seguidos que pide.</span></div>
+  <div class="tarjeta"><b>Quién lo usa</b><span>El ambassador (Rank Dashboard del BizCenter), el personal del admin (configuración, panel, override, reportes) y, sobre todo, otros servicios: el residual diario, Boost, Presidential, Sponsor/Builder y el propio Rank Achievement.</span></div>
+  <div class="tarjeta"><b>Cuándo corre</b><span>Cola cada 5 min; barrido completo a las 03:30; Rank Achievement a las 00:30 dentro del residual. Todo en hora de Nueva York. También a mano con <code>POST /api/v1/ranks/evaluate/{id}</code>.</span></div>
+  <div class="tarjeta"><b>Dónde vive</b><span>Servicio <code>MLMConquerorGlobalEdition.RankEngine</code> (API, handler de evaluación, certificados, notificaciones). La regla de calificación y las clases de los jobs están en <code>Repository</code>. El bono está en <code>CommissionEngine</code>.</span></div>
+  <div class="tarjeta"><b>Qué lo dispara</b><span>Altas pagadas, colocaciones en el binario, cambios de membresía, deltas de estadísticas y piernas que cruzan un umbral de Dual Team. Todos escriben en <code>RankEvaluationQueue</code>; nadie llama al motor directamente.</span></div>
+  <div class="tarjeta"><b>Qué decide el negocio</b><span>La escalera (umbrales, topes, monto y días seguidos del bono) en <code>RankRequirements</code>; la puerta universal en <code>GlobalParameters</code>; encender o apagar el bono por rango con <code>CommissionTypes.IsActive</code>.</span></div>
+</div>
+
+<h3>Ideas clave</h3>
+<ol>
+  <li><b>Hay tres rangos distintos</b> y no hay que mezclarlos: el <i>calificado</i> (se calcula en vivo, sube y baja cada día y con él se paga el residual), el <i>de por vida</i> (el más alto de <code>MemberRankHistories</code>, nunca baja) y el <i>que persigue</i> (el siguiente por encima del calificado).</li>
+  <li><b>Una sola regla</b>: toda calificación pasa por <code>RankQualificationService.Evaluate</code> y los topes por <code>RankCaps</code>. Motor, residual, pantallas y barra de progreso usan la misma cuenta.</li>
+  <li><b>Lograr el rango de por vida es inmediato</b>: basta una evaluación en la que califique. <b>El bono de ese rango exige días seguidos</b>. Decisión de Nick (29-nov-2026).</li>
+  <li><b>Dos caminos de evaluación</b>: la cola (rápida, solo a quien algo le cambió) y el barrido nocturno (lento, a todos). La cola da inmediatez; el barrido, la garantía.</li>
+  <li><b>Evaluar dos veces no hace daño</b>: el motor solo inserta rangos por encima del de por vida actual. Por eso cola, barrido y botón manual pueden coincidir sin duplicar.</li>
+  <li><b>Las clases de los jobs viven en Repository</b>, no en RankEngine: así cualquier servidor de Hangfire puede cargar su tipo, y solo el que escucha la cola <code>rank</code> los ejecuta.</li>
+</ol>
+
+<!-- ═══════════════════════════════════════════════════════════════ 2 -->
+<h2 class="salto">2. Dónde vive cada cosa</h2>
+<p>El motor de rangos no es un solo proyecto. Cinco servicios escriben en la cola, uno evalúa, la regla vive en una biblioteca común y varios consumen el resultado. El diagrama muestra quién escribe y quién lee cada tabla.</p>
+
+<figure><pre class="mermaid">
+flowchart TB
+  subgraph ENC["Encolan (escriben en la cola)"]
+    SU["SignupAPI<br/>SignupActivationService<br/>PlaceMemberHandler"]
+    BI["Billing<br/>DownstreamTriggers"]
+    MS["SignupAPI ejecuta<br/>ApplyMemberStatisticDeltasJob"]
+    LP["BizCenter ejecuta<br/>ApplyDualLegDeltasJob<br/>(LegPointMaintenance)"]
+  end
+  Q[("RankEvaluationQueue")]
+  SU --> Q
+  BI --> Q
+  MS --> Q
+  LP --> Q
+  subgraph RE["RankEngine (cola Hangfire rank)"]
+    PJ["ProcessRankQueueJob<br/>cada 5 min"]
+    SW["RankEvaluationSweepJob<br/>03:30"]
+    EH["EvaluateRankHandler"]
+  end
+  Q --> PJ
+  PJ --> EH
+  SW --> EH
+  RS["Repository/Services/Ranks<br/>RankQualificationService<br/>RankCaps · RangoActual"]
+  EH --> RS
+  EH --> H[("MemberRankHistories")]
+  subgraph CON["Consumen"]
+    CE["CommissionEngine<br/>Residual · Boost · Presidential<br/>Rank Achievement"]
+    BC["BizCenter API<br/>Rank Dashboard"]
+    AA["AdminAPI<br/>panel · override · reportes"]
+  end
+  CE --> RS
+  CE --> H
+  BC --> RS
+  AA --> H
+  CE --> ST[("MemberRankStreaks<br/>MemberRankAchievementStates")]
+</pre><figcaption>Figura 1. Relaciones del motor de rangos. Mirar el embudo: cuatro orígenes escriben en una sola tabla de cola, y solo RankEngine la consume. La regla (Repository/Services/Ranks) la usan tanto el motor como CommissionEngine y las pantallas; el Rank Achievement no lee el historial para calificar, solo la regla.</figcaption></figure>
+
+<table>
+  <thead><tr><th>Pieza</th><th>Proyecto</th><th>Capa</th><th>Para qué</th></tr></thead>
+  <tbody>
+    <tr><td><code>RanksController</code> (<code>api/v1/ranks</code>)</td><td><span class="proy api">RankEngine</span></td><td>API</td><td>Definiciones, barra de progreso, evaluación manual y certificados.</td></tr>
+    <tr><td><code>EvaluateRankHandler</code></td><td><span class="proy api">RankEngine</span></td><td>Aplicación (MediatR)</td><td>Evalúa y asciende de por vida; encola avisos.</td></tr>
+    <tr><td><code>EvaluadorDeRango</code></td><td><span class="proy api">RankEngine</span></td><td>Servicio</td><td>Implementa <code>IEvaluadorDeRango</code>: los jobs de Repository llegan al handler por MediatR.</td></tr>
+    <tr><td><code>RankNotificationJobs</code></td><td><span class="proy api">RankEngine</span></td><td>Job Hangfire</td><td>Push al miembro, push a la línea de arriba y correo de ascenso.</td></tr>
+    <tr><td><code>GetRankProgressHandler</code></td><td><span class="proy api">RankEngine</span></td><td>Aplicación (MediatR)</td><td>Barra de progreso con la misma foto y regla que el motor.</td></tr>
+    <tr><td>Certificados (<code>GenerateCertificateHandler</code>, <code>S3CertificateStorage</code>…)</td><td><span class="proy api">RankEngine</span></td><td>Aplicación + infraestructura</td><td>PDF del rango, bajo demanda; S3 fuera de desarrollo.</td></tr>
+    <tr><td><code>RankQualificationService</code></td><td><span class="proy datos">Repository</span></td><td>Servicio de dominio</td><td>Carga la foto del miembro (una o en bloque) y evalúa un requisito.</td></tr>
+    <tr><td><code>RankCaps</code></td><td><span class="proy datos">Repository</span></td><td>Regla pura</td><td>Única copia de las cuentas de topes por pierna y por rama.</td></tr>
+    <tr><td><code>RangoActual</code></td><td><span class="proy datos">Repository</span></td><td>Regla pura</td><td>Rango calificado, el que persigue y aportes por pierna/rama.</td></tr>
+    <tr><td><code>RankComputationService</code></td><td><span class="proy datos">Repository</span></td><td>Servicio</td><td>Resumen para el Rank Dashboard (calificado, siguiente, de por vida).</td></tr>
+    <tr><td><code>PersonalCustomerPointsService</code>, <code>EnrollmentTeamPointsService</code></td><td><span class="proy datos">Repository</span></td><td>Servicio</td><td>PCP de la puerta y ramas del Enrollment Team.</td></tr>
+    <tr><td><code>MemberRankQueries</code></td><td><span class="proy datos">Repository</span></td><td>Consultas</td><td>Rango vigente y de por vida sobre filas vivas (<code>LiveRankHistories</code>).</td></tr>
+    <tr><td><code>ProcessRankQueueJob</code>, <code>RankEvaluationSweepJob</code></td><td><span class="proy datos">Repository</span></td><td>Job Hangfire</td><td>Cola cada 5 min y barrido nocturno (se ejecutan en RankEngine).</td></tr>
+    <tr><td><code>LegPointMaintenance</code></td><td><span class="proy datos">Repository</span></td><td>Servicio</td><td>Vacía <code>DualLegDeltas</code> a las piernas y encola a quien cruza un umbral DT.</td></tr>
+    <tr><td><code>RankDefinition</code>, <code>RankRequirement</code>, <code>MemberRankHistory</code>, <code>RankEvaluationQueue</code>, <code>MemberRankStreak</code>, <code>MemberRankAchievementState</code></td><td><span class="proy dominio">Domain</span></td><td>Entidades</td><td><code>Entities/Rank/*</code>.</td></tr>
+    <tr><td><code>GenealogyUpline</code>, <code>RankEvaluationTrigger</code>, <code>RankAchievementBonus</code></td><td><span class="proy dominio">Domain</span></td><td>Servicio / enum / constantes</td><td>Cota de 10 niveles, motivo de la entrada de cola, constantes del bono.</td></tr>
+    <tr><td><code>EvaluateRankAchievementsHandler</code></td><td><span class="proy api">CommissionEngine</span></td><td>Aplicación (MediatR)</td><td>Rachas por rango y pago del Rank Achievement Bonus.</td></tr>
+    <tr><td><code>DailyResidualJob</code> (por <code>IDailyResidualJob</code>)</td><td><span class="proy api">CommissionEngine</span></td><td>Job Hangfire</td><td>00:30: residual, Matching y Rank Achievement del día que cerró.</td></tr>
+    <tr><td><code>SignupActivationService</code>, <code>PlaceMemberHandler</code></td><td><span class="proy api">SignupAPI</span></td><td>Servicio / MediatR</td><td>Encolan por alta ya pagada y por colocación.</td></tr>
+    <tr><td><code>DownstreamTriggers</code></td><td><span class="proy api">Billing</span></td><td>Servicio</td><td>Encola por activación o cancelación de membresía.</td></tr>
+    <tr><td><code>GetRankDashboardHandler</code>, <code>RankEngineClient</code>, <code>CertificatePdfReader</code></td><td><span class="proy api">BizCenter</span></td><td>MediatR / clientes</td><td>Rank Dashboard del miembro (caché 1 h) y certificados.</td></tr>
+    <tr><td><code>SetLifetimeRankHandler</code>, <code>GetRankDashboardHandler</code></td><td><span class="proy api">AdminAPI</span></td><td>MediatR</td><td>Override del rango de por vida y panel global.</td></tr>
+    <tr><td><code>RankDashboard.razor</code></td><td><span class="proy comun">SharedComponents</span></td><td>Componente Blazor</td><td>Una pantalla para BizCenter y admin; cambia solo el <code>ApiBaseUrl</code>.</td></tr>
+    <tr><td><code>AdminRanks</code>, <code>AdminRankRequirements</code>, <code>AdminRankDashboard</code>, reportes</td><td><span class="proy web">AdminWeb</span></td><td>Páginas Blazor</td><td>Configuración, panel global y reportes de rango.</td></tr>
+  </tbody>
+</table>
+
+<!-- ═══════════════════════════════════════════════════════════════ 3 -->
+<h2>3. Arquitectura y estándares de los servicios involucrados</h2>
+<p>Lo común a todos los servicios (API delgada → MediatR → <code>Result&lt;T&gt;</code> → <code>ApiResponse&lt;T&gt;</code>, JWT RSA, migraciones al arrancar, Hangfire con una cola por servicio, hora de Nueva York) está explicado en <b>00-arquitectura-general</b>. Aquí va lo que cambia o importa para rangos.</p>
+
+<h3>3.1. RankEngine</h3>
+<table>
+  <thead><tr><th>Aspecto</th><th>Cómo está</th><th>Por qué</th></tr></thead>
+  <tbody>
+    <tr><td>Carpetas</td><td><code>Controllers/</code>, <code>Features/&lt;Caso&gt;/</code> (comando o consulta + handler), <code>DTOs/</code>, <code>Services/</code>, <code>Jobs/</code> (solo notificaciones), <code>Mappings/</code>, <code>Middleware/</code>, <code>CertificateTemplates/</code>.</td><td>Un caso de uso por carpeta: se encuentra por nombre y no hay servicios gigantes.</td></tr>
+    <tr><td>MediatR</td><td>Registra los handlers del ensamblado y el comportamiento <code>ErrorHandlingBehavior</code> (SharedKernel.Server).</td><td>El controlador no conoce la base ni la lógica; las excepciones no se escapan como 500 crudos, se guardan en <code>ErrorLog</code> y vuelven como <code>Result.Failure("INTERNAL_ERROR")</code>.</td></tr>
+    <tr><td>Controlador</td><td><code>RanksController</code> manda el comando y envuelve en <code>ApiResponse&lt;T&gt;</code>. <code>[Authorize]</code> en la clase; <code>Admin,SuperAdmin</code> en evaluar y certificados de admin; la barra de progreso exige <code>CanActOnMember</code> (su cuenta o personal).</td><td>Respuesta uniforme para todos los portales; autorización declarada donde se ve.</td></tr>
+    <tr><td>Validación</td><td>No usa FluentValidation: los handlers devuelven códigos (<code>MEMBER_NOT_FOUND</code>…); <code>DomainExceptionMiddleware</code> responde 422 a excepciones de dominio.</td><td>Las entradas son un id; no hay formularios que validar.</td></tr>
+    <tr><td>Seguridad</td><td>JWT RSA con clave pública; un token de reto 2FA se rechaza en <code>OnTokenValidated</code>. Límite por IP: 60/min y 10/min en <code>POST evaluate</code> (<code>IpRateLimiting</code> en appsettings).</td><td>Evaluar es caro; el límite evita que un botón repetido tumbe el servicio.</td></tr>
+    <tr><td>Caché</td><td>Redis por <code>ICacheService</code>: <code>rank:definitions</code> 24 h; invalida <code>member:{id}:rank</code> al ascender.</td><td>Las definiciones casi no cambian; el dashboard se ve al instante tras un ascenso.</td></tr>
+    <tr><td>Hangfire</td><td>Servidor con <code>Queues = { "rank" }</code> y 5 workers (<code>Hangfire:WorkerCount</code>). Registra <code>process-rank-queue</code> y <code>rank-evaluation-sweep</code> con cola <code>"rank"</code> explícita y <code>TimeZone = HoraNuevaYork.Zona</code>.</td><td>Cada servicio solo ejecuta trabajos cuyos tipos conoce; la cola explícita evita que un recurrente caiga en <code>default</code>, donde nadie lo atiende.</td></tr>
+    <tr><td>Arranque</td><td><code>MigrateAsync()</code>, <code>CompanyInfoSeeder</code> y <code>RankGateSeeder</code> (siembra la puerta si falta).</td><td>Una base nueva queda lista sin pasos manuales.</td></tr>
+    <tr><td>Hora</td><td><code>IDateTimeProvider.Now</code> = <code>HoraNuevaYork.Ahora</code>; los jobs usan <code>HoraNuevaYork.Ahora</code> directamente.</td><td>Todo el sistema guarda y programa en hora de Nueva York; <code>UtcNow</code> solo para protocolos (JWT).</td></tr>
+    <tr><td>Certificados</td><td><code>CertificateStorageSelection.Choose</code> al arrancar: S3 fuera de desarrollo, disco en desarrollo o con <code>AllowLocalOutsideDevelopment</code>; configuración inválida impide arrancar.</td><td>Fallar al arrancar es mejor que perder PDFs en un disco efímero de un pod.</td></tr>
+  </tbody>
+</table>
+
+<h3>3.2. Repository: la regla única y los jobs</h3>
+<p><code>Services/Ranks/</code> se registra con <code>AddRankServices()</code> en cada servicio que califica. <code>RankQualificationService</code> tiene <b>tres cargas</b> de la foto (una por miembro, en bloque por lista y completa a partir de 20.000 miembros) y <b>una sola</b> función <code>Evaluate</code>, estática y pura. <code>RankCaps</code> y <code>RangoActual</code> son estáticas: sin base, fáciles de probar.</p>
+<div class="caja porque"><span class="etiqueta">Por qué los jobs de rango viven en Repository</span><p>El planificador de recurrentes de Hangfire corre en <b>todos</b> los servicios que comparten el almacenamiento y necesita cargar el tipo del job para programarlo. Cuando <code>ProcessRankQueueJob</code> estaba en el ensamblado de RankEngine, los demás servicios fallaban con <code>JobLoadException</code>; a los 5 intentos el recurrente quedaba envenenado y la cola dejaba de avanzar. Ahora el tipo está en Repository (que todos referencian), la evaluación llega por la interfaz <code>IEvaluadorDeRango</code> (implementada en RankEngine) y solo RankEngine lo ejecuta porque es el único que escucha <code>rank</code>. Mismo patrón con <code>IDailyResidualJob</code> → <code>DailyResidualJob</code> en CommissionEngine.</p></div>
+
+<h3>3.3. Los demás servicios</h3>
+<table>
+  <thead><tr><th>Servicio</th><th>Qué hace con rangos</th><th>Estándar a respetar</th></tr></thead>
+  <tbody>
+    <tr><td><span class="proy api">CommissionEngine</span></td><td><code>DailyResidualJob</code> (cola <code>commissions</code>, 00:30) manda <code>EvaluateRankAchievementsCommand(dia)</code> después del residual y el Matching. Consume rango calificado (residual) y de por vida (Boost, Presidential).</td><td>Marca de periodo en <code>CommissionPeriodRuns</code>; on/off del bono por <code>CommissionTypes.IsActive</code>, nunca por appsettings.</td></tr>
+    <tr><td><span class="proy api">BizCenter</span></td><td>API del Rank Dashboard (<code>api/v1/bizcenter/ranks</code>), caché 1 h; ejecuta <code>apply-dual-leg-deltas</code> cada minuto (cola <code>bizcenter</code>); pide certificados a RankEngine reenviando el JWT.</td><td>El miembro sale del token, nunca de la ruta.</td></tr>
+    <tr><td><span class="proy api">AdminAPI</span></td><td>CRUD de rangos y requisitos (invalida <code>rank:definitions</code>), panel global, override del rango de por vida con auditoría, reportes.</td><td>Todo con <code>[Authorize(Roles = "SuperAdmin,Admin")]</code>.</td></tr>
+    <tr><td><span class="proy api">SignupAPI</span></td><td>Encola por alta pagada (<code>SignupActivationService</code>) y colocación; ejecuta <code>apply-member-statistic-deltas</code> cada minuto (cola <code>signups</code>).</td><td>Encolar dentro de la misma transacción que el cambio que lo provoca.</td></tr>
+    <tr><td><span class="proy api">Billing</span></td><td><code>DownstreamTriggers</code> encola <code>MembershipChange</code> hasta 10 niveles de inscripción.</td><td>Por lotes; nunca llama a RankEngine por HTTP.</td></tr>
+  </tbody>
+</table>
+
+<!-- ═══════════════════════════════════════════════════════════════ 4 -->
+<h2 class="salto">4. Cómo funciona, paso a paso, y por qué</h2>
+
+<h3>4.1. Los tres rangos de un miembro</h3>
+<table>
+  <thead><tr><th>Rango</th><th>Qué es</th><th>Dónde se calcula / guarda</th><th>¿Baja?</th><th>Quién lo usa</th></tr></thead>
+  <tbody>
+    <tr><td><b>Calificado</b> (actual)</td><td>El más alto (<code>SortOrder &gt; 0</code>, activo) cuyo requisito cumple HOY la foto del miembro.</td><td>En vivo: <code>RangoActual.Evaluar</code>; solo se guarda en la foto diaria <code>DailyPointsSnapshots</code>.</td><td>Sí, cada día</td><td>Residual diario, Rank Achievement (racha), Rank Dashboard</td></tr>
+    <tr><td><b>De por vida</b> (lifetime)</td><td>La fila viva (<code>IsDeleted = 0</code>) de mayor <code>SortOrder</code> en <code>MemberRankHistories</code>.</td><td><code>EvaluateRankHandler</code> inserta; <code>MemberRankQueries</code> lee.</td><td>No (solo por override del admin)</td><td>Boost, Presidential, reportes, certificados</td></tr>
+    <tr><td><b>El que persigue</b></td><td>El siguiente por encima del calificado; Silver si no califica ninguno; el mismo si ya está en el tope.</td><td><code>RangoActual.Persigue</code></td><td>Sigue al calificado</td><td>Foto diaria (aportes al upline), barra de progreso</td></tr>
+  </tbody>
+</table>
+<p>Hay dos nociones más que derivan de estas: el <b>rango vigente del historial</b> (la fila viva con <code>AchievedAt</code> más reciente; coincide con el de por vida) y el <b>rango logrado para el bono</b> (<code>MemberRankAchievementStates.HighestAwardedSortOrder</code>, el más alto ya pagado o sembrado).</p>
+<div class="caja ojo"><span class="etiqueta">Ojo</span><p>«La pantalla dice Jade y la comisión paga como Titanium» casi siempre es esto: el dashboard enseña el de por vida y el residual paga con el calificado de ese día. Antes de abrir un bug, pregunta cuál de los tres rangos está mirando cada uno.</p></div>
+
+<h3>4.2. Cómo se califica un rango</h3>
+<p>Cada rango puede tener varias filas en <code>RankRequirements</code>; <b>solo cuenta la de menor <code>LevelNo</code></b>. La evaluación es una función pura sobre una foto (<code>RankQualificationInputs</code>):</p>
+<pre>califica = Puerta
+         ∧ (TeamPoints      ≤ 0  ∨  DT_elegible ≥ TeamPoints)
+         ∧ (EnrollmentTeam  ≤ 0  ∨  ET_elegible ≥ EnrollmentTeam)
+         ∧ (ExternalMembers ≤ 0  ∨  externos    ≥ ExternalMembers)
+         ∧ (PersonalPoints  ≤ 0  ∨  MemberStatistics.PersonalPoints ≥ PersonalPoints)
+         ∧ (SalesVolume     ≤ 0  ∨  ventas      ≥ SalesVolume)</pre>
+<p>Un umbral en 0 apaga ese eje. Hoy solo trabajan la puerta, DT, ET y PersonalPoints (=1); externos y ventas están en 0 en todos los rangos.</p>
+<table>
+  <thead><tr><th>Eje</th><th>De dónde sale el dato</th></tr></thead>
+  <tbody>
+    <tr><td><b>Puerta universal</b></td><td><code>(patrocinados ≥ 3 ∧ PCP ≥ 9) ∨ PCP ≥ 12</code> (valores de <code>GlobalParameters</code> <code>RankGate.*</code>). Patrocinados = todos los <code>MemberProfiles</code> con <code>SponsorMemberId</code> = el miembro, de cualquier tipo y estado.</td></tr>
+    <tr><td><b>PCP</b> (Personal Customer Points)</td><td>Suma de <code>Products.QualificationPoins</code> de las líneas del <code>LastOrderId</code> de cada suscripción <code>Active</code> del miembro y de sus patrocinados directos.</td></tr>
+    <tr><td><b>Dual Team (DT)</b></td><td><code>DualTeamTree.LeftLegPoints</code> / <code>RightLegPoints</code>, truncados a entero.</td></tr>
+    <tr><td><b>Enrollment Team (ET)</b></td><td>Cada hijo directo en <code>GenealogyTree</code> es una rama; su valor es <code>MemberStatistics.EnrollmentPoints</code> del hijo.</td></tr>
+    <tr><td><b>PersonalPoints</b></td><td><code>MemberStatistics.PersonalPoints</code>.</td></tr>
+  </tbody>
+</table>
+<div class="caja ojo"><span class="etiqueta">Columnas que no se evalúan</span><p><code>SponsoredMembers</code>, <code>PlacementQualifiedTeamMembers</code>, <code>EnrollmentQualifiedTeamMembers</code>, <code>DailyBonus</code> y <code>MonthlyBonus</code> existen y se editan en el admin, pero el motor no las mira. La pantalla de requisitos las marca <b>(info)</b>. <code>RankBonus</code> y <code>LifetimeHoldingDuration</code> solo los usa el Rank Achievement.</p></div>
+
+<h3>4.3. Topes por pierna (DT) y por rama (ET)</h3>
+<p>El plan de compensación no deja que una sola pierna o rama haga todo el trabajo. Única copia de las cuentas: <code>Repository/Services/Ranks/RankCaps.cs</code>.</p>
+<table>
+  <thead><tr><th>Cálculo</th><th>Fórmula</th></tr></thead>
+  <tbody>
+    <tr><td>Tope de pierna DT</td><td><code>round(MaxTeamPointsPerBranch × TeamPoints)</code>; 0 = sin tope</td></tr>
+    <tr><td>DT elegible</td><td><code>min( min(izq, tope) + min(der, tope), TeamPoints )</code></td></tr>
+    <tr><td>Tope de rama ET</td><td><code>round(MaxEnrollmentTeamPointsPerBranch × EnrollmentTeam)</code>; 0 = sin tope</td></tr>
+    <tr><td>ET elegible</td><td><code>min( Σ min(rama, tope), EnrollmentTeam )</code></td></tr>
+  </tbody>
+</table>
+<p class="pequeno"><code>Math.Round</code> de .NET redondea al par en los ,5: 0,5 × 175 = 87,5 → 88.</p>
+
+<div class="ejemplo-topes">
+  <div class="panel">
+    <h4>Titanium, eje Dual Team (umbral 350, tope 0,5 → 175 por pierna)</h4>
+    <svg viewBox="0 0 300 170" role="img" aria-label="Piernas 300 y 100 con tope 175">
+      <!-- eje -->
+      <line x1="40" y1="140" x2="290" y2="140" stroke="#9ca3af" stroke-width="1"/>
+      <!-- pierna izquierda 300: escala 0.4 px por punto -->
+      <rect x="60" y="20" width="60" height="120" fill="#e5e7eb" stroke="#9ca3af"/>
+      <rect x="60" y="70" width="60" height="70" fill="#1d4ed8"/>
+      <text x="90" y="15" font-size="10" text-anchor="middle" fill="#111827">izq. 300</text>
+      <text x="90" y="108" font-size="10" text-anchor="middle" fill="#ffffff">cuenta 175</text>
+      <text x="90" y="48" font-size="9" text-anchor="middle" fill="#b91c1c">125 se pierden</text>
+      <!-- pierna derecha 100 -->
+      <rect x="160" y="100" width="60" height="40" fill="#1d4ed8"/>
+      <text x="190" y="95" font-size="10" text-anchor="middle" fill="#111827">der. 100</text>
+      <text x="190" y="124" font-size="10" text-anchor="middle" fill="#ffffff">cuenta 100</text>
+      <!-- linea de tope 175 => y = 140 - 70 = 70 -->
+      <line x1="45" y1="70" x2="235" y2="70" stroke="#b91c1c" stroke-dasharray="4 3"/>
+      <text x="240" y="73" font-size="9" fill="#b91c1c">tope 175</text>
+      <text x="150" y="158" font-size="10" text-anchor="middle" fill="#4b5563">bruto 400 · elegible 275</text>
+    </svg>
+    <div class="cuenta">min(300,175) + min(100,175) = 275<br/>min(275, 350) = 275 &lt; 350</div>
+    <div class="veredicto no">No califica DT, aunque el total bruto (400) pase el umbral.</div>
+  </div>
+  <div class="panel">
+    <h4>Silver, eje Enrollment Team (umbral 18, tope 0,66 → 12 por rama)</h4>
+    <svg viewBox="0 0 300 170" role="img" aria-label="Dos casos de ramas para Silver">
+      <line x1="20" y1="140" x2="290" y2="140" stroke="#9ca3af" stroke-width="1"/>
+      <!-- caso A: ramas 10 y 10 ; escala 3 px por punto -->
+      <text x="75" y="12" font-size="10" text-anchor="middle" fill="#111827">Caso A</text>
+      <rect x="35" y="110" width="30" height="30" fill="#047857"/>
+      <rect x="85" y="110" width="30" height="30" fill="#047857"/>
+      <text x="50" y="105" font-size="9" text-anchor="middle">10</text>
+      <text x="100" y="105" font-size="9" text-anchor="middle">10</text>
+      <!-- caso B: una rama de 30 -->
+      <text x="225" y="12" font-size="10" text-anchor="middle" fill="#111827">Caso B</text>
+      <rect x="210" y="50" width="30" height="90" fill="#e5e7eb" stroke="#9ca3af"/>
+      <rect x="210" y="104" width="30" height="36" fill="#1d4ed8"/>
+      <text x="225" y="45" font-size="9" text-anchor="middle">30</text>
+      <text x="225" y="126" font-size="9" text-anchor="middle" fill="#ffffff">12</text>
+      <!-- tope 12 => y = 140 - 36 = 104 -->
+      <line x1="25" y1="104" x2="285" y2="104" stroke="#b91c1c" stroke-dasharray="4 3"/>
+      <text x="150" y="100" font-size="9" fill="#b91c1c" text-anchor="middle">tope 12</text>
+      <text x="75" y="158" font-size="10" text-anchor="middle" fill="#047857">20 → recorta a 18</text>
+      <text x="225" y="158" font-size="10" text-anchor="middle" fill="#b91c1c">12 &lt; 18</text>
+    </svg>
+    <div class="cuenta">A: min(10,12)+min(10,12) = 20 → min(20,18) = 18<br/>B: min(30,12) = 12 &lt; 18</div>
+    <div class="veredicto si">A califica ET; B no, aunque tenga más puntos en total.</div>
+  </div>
+</div>
+<div class="caja porque"><span class="etiqueta">Por qué hay topes</span><p>Sin topes, un ambassador con un solo patrocinado muy productivo subiría de rango sin construir equipo. El tope obliga a equilibrar: Titanium pide 350 puntos con al menos 175 en cada pierna. El tope se aplica <b>antes</b> de sumar y el umbral <b>después</b>; por eso el elegible nunca pasa del umbral y el sobrante no se acumula para otro rango.</p></div>
+<p>Los mismos topes deciden cuánto aporta una pierna o rama al upline en la foto diaria (<code>RangoActual.AporteDePierna</code> / <code>AporteDeRama</code>, contra el rango que persigue el upline) y a quién encola el vaciado de piernas (<code>RankCaps.CrossesDualTeamThreshold</code>, repetido en SQL en el paso 7 de <code>LegPointMaintenance</code>).</p>
+
+<h3 class="salto">4.4. La evaluación y el ascenso (<code>EvaluateRankHandler</code>)</h3>
+<ol>
+  <li>Lee el rango de por vida: la fila viva de mayor <code>SortOrder</code> en <code>MemberRankHistories</code>.</li>
+  <li>Candidatos: rangos activos con <code>SortOrder</code> mayor. Si no hay, termina («ya está en el tope»).</li>
+  <li>Carga la foto <b>una vez</b> (<code>QualifiesForAllRanksAsync</code>) y evalúa el primer requisito de cada candidato.</li>
+  <li>Toma el candidato calificado de <b>mayor</b> <code>SortOrder</code>, sin cortar en el primero que falla.</li>
+  <li><b>Salto de rangos</b>: inserta una fila por cada rango intermedio que también califica, encadenando <code>PreviousRankId</code> y sumando 1 s a cada <code>AchievedAt</code>.</li>
+  <li>Guarda, invalida <code>member:{id}:rank</code> y encola en Hangfire (cola <code>rank</code>) push al miembro, correo y push a la línea de inscripción (10 niveles) más el padre binario, solo por el rango más alto.</li>
+  <li>No genera certificados: se generan bajo demanda.</li>
+</ol>
+<div class="caja porque"><span class="etiqueta">Por qué funciona así</span><p><b>No corta en el primero que falla</b> porque la calificación no es necesariamente monótona: un rango alto puede apagar un eje (umbral 0) que uno bajo exige. <b>Una fila por rango intermedio</b> deja el historial completo para reportes de primeros logros y certificados. <b>+1 s por fila</b> evita el absurdo de «logró dos rangos en el mismo segundo» y ordena el historial. <b>Las notificaciones van por Hangfire</b> para que un fallo de correo o push nunca deshaga un ascenso.</p></div>
+
+<h3>4.5. La cola y el barrido: por qué hay dos caminos</h3>
+<p>Nadie llama al motor directamente. Quien cambia algo que puede afectar un rango inserta una fila en <code>RankEvaluationQueue</code> con el motivo (<code>RankEvaluationTrigger</code>):</p>
+<table>
+  <thead><tr><th>Disparador</th><th>Quién encola</th><th>A quién</th><th>Motivo</th></tr></thead>
+  <tbody>
+    <tr><td>Alta (miembro o ambassador) ya pagada</td><td><span class="proy api">SignupAPI</span> <code>SignupActivationService</code></td><td>Línea de patrocinio, hasta 10 niveles</td><td>1 Enrollment</td></tr>
+    <tr><td>Colocación en el binario</td><td><span class="proy api">SignupAPI</span> <code>PlaceMemberHandler</code>; <span class="proy datos">Repository</span> <code>PlacementService</code></td><td>El padre directo</td><td>2 Placement</td></tr>
+    <tr><td>Activación o cancelación de membresía</td><td><span class="proy api">Billing</span> <code>DownstreamTriggers</code></td><td>Hasta 10 niveles de inscripción</td><td>3 MembershipChange</td></tr>
+    <tr><td>Deltas de estadísticas aplicados</td><td><span class="proy datos">Repository</span> <code>ApplyMemberStatisticDeltasJob</code> (corre en SignupAPI)</td><td>El propio + hasta 10 ascendientes; sin duplicar pendientes</td><td>1 Enrollment</td></tr>
+    <tr><td>Piernas que cruzan un umbral DT</td><td><span class="proy datos">Repository</span> <code>LegPointMaintenance</code> (<code>CreatedBy = leg-drain</code>)</td><td>Solo quien cruzó; sin duplicar pendientes</td><td>4 LegPoints</td></tr>
+  </tbody>
+</table>
+
+<figure><pre class="mermaid">
+stateDiagram-v2
+  [*] --> Pendiente: INSERT
+  Pendiente --> Procesada: la cola evalúa
+  Pendiente --> Fallo: excepción
+  Fallo --> Pendiente: RetryCount menor que 3
+  Fallo --> Agotada: RetryCount = 3
+  Pendiente --> Procesada: barrido fase 1
+  Agotada --> Procesada: barrido fase 1, dentro de 48 h
+  Agotada --> Expirada: barrido, más de 48 h
+  Procesada --> [*]
+  Expirada --> [*]
+</pre><figcaption>Figura 2. Estados de un elemento de la cola. «Procesada» es <code>IsProcessed = 1</code> con <code>ProcessedBy</code> = el job que la cerró; «Expirada» también es <code>IsProcessed = 1</code>, pero con <code>ProcessedBy = Expirada (RankEvaluationSweepJob)</code> y el último error con el prefijo <code>EXPIRADA:</code>. «Fallo» no es un valor guardado: es el paso en que se suma <code>RetryCount</code> y se guarda <code>ErrorMessage</code>. Ninguna fila se borra: la tabla es también la bitácora. Ver el riesgo 4 en §12 sobre cuándo se llega de verdad a «Fallo».</figcaption></figure>
+
+<table>
+  <thead><tr><th></th><th>Cola (ProcessRankQueueJob)</th><th>Barrido (RankEvaluationSweepJob)</th></tr></thead>
+  <tbody>
+    <tr><td>Cuándo</td><td>Cada 5 min</td><td>03:30 cada día</td></tr>
+    <tr><td>A quién</td><td>Hasta 200 entradas pendientes con <code>RetryCount &lt; 3</code>, de la más vieja a la más nueva; cada miembro una vez por pasada</td><td>Fase 1: miembros con entradas sin procesar de las últimas 48 h (incluidas las agotadas). Luego expira las agotadas de más de 48 h. Fase 2: <b>todos</b> los ambassadors <code>Active</code></td></tr>
+    <tr><td>Piernas antes de evaluar</td><td>Vacía hasta 5 tandas de <code>DualLegDeltas</code>; si el árbol está ocupado o se agota el tiempo, evalúa con lo aplicado</td><td>Vacía <b>todas</b> las piernas, con espera de candado de 120 s; si no puede, falla y Hangfire reintenta</td></tr>
+    <tr><td>Qué garantiza</td><td>Inmediatez: un ascenso por alta se ve en minutos</td><td>Completitud: nadie se queda sin evaluar aunque se pierda un evento</td></tr>
+  </tbody>
+</table>
+<div class="caja porque"><span class="etiqueta">Por qué hay dos caminos</span><p>La cola es barata porque solo evalúa a quien algo le cambió, pero depende de que cada cambio se encole. Hay cambios que no encolan a todos: un punto nuevo en lo profundo del binario sube las piernas de miles de ascendientes, y encolarlos a todos serían miles de filas por minuto. Por eso el vaciado solo encola a quien <b>cruza un umbral</b> de Dual Team, y los ejes ET y puerta llegan por sus propios disparadores. El barrido de las 03:30 cubre lo que se escape: evalúa a todos los ambassadors activos con las piernas al día. Como evaluar dos veces no duplica (solo inserta rangos por encima del de por vida), los dos caminos pueden coincidir sin riesgo. El barrido exige piernas al día (falla si no puede vaciarlas) porque evaluar a todos con piernas atrasadas podría negar un ascenso ya ganado; la cola tolera piernas atrasadas porque el barrido lo corrige.</p></div>
+<div class="caja ojo"><span class="etiqueta">Ojo</span><p>El handler no filtra por tipo ni estado: la cola evalúa a cualquiera que aparezca en ella. El barrido (fase 2) solo evalúa ambassadors <code>Active</code>.</p></div>
+
+<h3 class="salto">4.6. Rank Achievement Bonus por días seguidos</h3>
+<p>Es un bono único por lograr un rango, pero no basta con calificarlo un día: hay que calificarlo <code>LifetimeHoldingDuration</code> días <b>seguidos</b> (0 se trata como 1). Vive en <code>CommissionEngine/Features/EvaluateRankAchievements/EvaluateRankAchievementsHandler.cs</code> y corre cada noche dentro de <code>DailyResidualJob</code> (00:30), después del residual y del Matching, con el día que cerró (ayer).</p>
+<ol>
+  <li><b>Orden de días</b>: si ya hay marca de un día posterior en <code>CommissionPeriodRuns</code> (<code>Bonus = 'RankAchievement'</code>), falla con <code>DAY_ALREADY_SUPERSEDED</code>.</li>
+  <li><b>Días sin evaluar</b>: desde la última marca hasta ayer, cada día que falte se recupera en orden. Con foto diaria (<code>DailyPointsSnapshots</code>) se evalúa como si hubiera corrido; sin foto el día es <b>neutro</b>: no corta ni cuenta, las rachas vivas se corren un día.</li>
+  <li><b>El día</b>: ambassadors activos con <code>DualTeamPoints &gt; 0 ∨ EnrollmentPoints &gt; 0</code> que aún tienen rangos por lograr, con la misma carga en bloque que el residual.</li>
+  <li><b>Racha</b> por cada rango por encima de <code>HighestAwardedSortOrder</code> (ver Figura 3).</li>
+  <li><b>Logro en orden</b>: recorre los rangos abiertos de abajo arriba y se detiene en el primero sin racha de hoy o con menos días de los pedidos. Cada rango logrado borra su racha y genera las cuotas si <code>RankBonus &gt; 0</code> y existe un tipo de comisión activo de categoría 10 con <code>LifeTimeRank = SortOrder</code>.</li>
+  <li>Actualiza <code>MemberRankAchievementStates</code>, borra toda racha con <code>LastQualifiedDate &lt; día</code> y deja la marca del día, todo en el mismo <code>SaveChanges</code>.</li>
+  <li><b>Cuotas</b>: <code>SortOrder</code> 1-9 → 1 pago en día + 1 mes; Diamond (10-14) → 2 cuotas; Royal (15-19) → 4 cuotas, el día 10 de cada mes siguiente.</li>
+</ol>
+
+<figure><pre class="mermaid">
+stateDiagram-v2
+  direction LR
+  [*] --> SinRacha
+  SinRacha --> EnRacha: califica hoy
+  EnRacha --> EnRacha: califica y ayer también
+  EnRacha --> EnRacha: califica tras un hueco (reinicia)
+  EnRacha --> EnRacha: día neutro (sin corrida ni foto)
+  EnRacha --> SinRacha: no califica o no se evaluó
+  EnRacha --> Logrado: días ≥ max(1, LHD) y rango anterior logrado
+  Logrado --> [*]: cuotas en CommissionEarnings
+</pre><figcaption>Figura 3. Ciclo de una racha (<code>MemberRankStreaks</code>) para un rango y un miembro. LHD = <code>LifetimeHoldingDuration</code>. Mirar que «no se evaluó» también corta (inactivo o sin puntos de equipo), y que un día neutro no corta ni suma. Al lograr, la racha se borra y sube <code>HighestAwardedSortOrder</code>.</figcaption></figure>
+
+<div class="caja porque"><span class="etiqueta">Por qué funciona así</span><p><b>Marca por día y orden estricto</b>: rehacer un día anterior a uno ya evaluado reiniciaba rachas y podía dejar a alguien sin bono; ahora se rechaza. <b>Recuperar días con la foto diaria</b>: antes, una noche sin job cortaba todas las rachas; ahora se evalúa con lo que el residual dejó guardado ese día. <b>Día neutro</b>: si tampoco hay foto, no hay datos para cortar a nadie con justicia, así que no se corta ni se cuenta. <b>Logro en orden</b>: no se paga Pearl a quien no ha logrado Jade. <b>Línea base</b>: la migración <code>20261128140448_RecompraYLogroDeRango</code> sembró <code>MemberRankAchievementStates</code> con el rango de por vida de cada uno (<code>IsBaseline = 1</code>) para no pagar de golpe lo logrado antes del bono.</p></div>
+
+<div class="caja decision"><span class="etiqueta">Decisión del negocio (Nick, 29-nov-2026)</span><p><b>El rango de por vida es solo lograr el rango</b>: basta una evaluación en la que califique para que quede en el historial para siempre. <b>El bono de ese rango exige los días seguidos</b>. Que alguien se vea «Jade de por vida» sin haber cobrado aún el bono de Jade es correcto.</p></div>
+
+<h3>4.7. De punta a punta: evento → cola → evaluación → historial → bono</h3>
+<p>Dos tiempos: el ascenso de por vida ocurre minutos después del evento; el bono, la noche siguiente a completar los días seguidos.</p>
+<figure><pre class="mermaid">
+%%{init: {'sequence': {'actorMargin': 18, 'messageFontSize': 15, 'actorFontSize': 14, 'noteFontSize': 14, 'messageMargin': 30}}}%%
+sequenceDiagram
+  autonumber
+  participant EV as Evento
+  participant Q as RankEvaluationQueue
+  participant PJ as ProcessRankQueueJob
+  participant EH as EvaluateRankHandler
+  participant H as MemberRankHistories
+  participant HF as Hangfire rank
+  EV->>Q: INSERT motivo + EvaluateMemberId
+  Note over PJ: cada 5 min
+  PJ->>Q: lee 200 pendientes
+  PJ->>PJ: vacía hasta 5 tandas de piernas
+  PJ->>EH: EvaluateRankCommand (por IEvaluadorDeRango)
+  EH->>H: lee rango de por vida
+  EH->>EH: foto única + Evaluate por rango
+  alt califica uno o más rangos
+    EH->>H: INSERT una fila por rango
+    EH->>HF: push, correo, aviso a la línea de arriba
+  end
+  EH-->>PJ: subió sí / no
+  PJ->>Q: IsProcessed = 1
+</pre><figcaption>Figura 4a. Del evento al historial. «Evento» es SignupAPI, Billing o un job de deltas/piernas. Mirar que entre el evento y la evaluación siempre hay una tabla, nunca una llamada directa, y que la foto se carga una sola vez para todos los rangos candidatos.</figcaption></figure>
+
+<figure><pre class="mermaid">
+%%{init: {'sequence': {'actorMargin': 18, 'messageFontSize': 15, 'actorFontSize': 14, 'noteFontSize': 14, 'messageMargin': 30}}}%%
+sequenceDiagram
+  autonumber
+  participant DJ as DailyResidualJob 00:30
+  participant RA as EvaluateRankAchievements
+  participant RQ as RankQualificationService
+  participant S as Rachas y estado
+  participant CE as CommissionEarnings
+  DJ->>RA: día que cerró (ayer)
+  RA->>RA: recupera días sin marca (foto o neutro)
+  RA->>RQ: foto en bloque de ambassadors activos
+  RQ-->>RA: calificación por rango
+  RA->>S: crea, sigue, reinicia o borra rachas
+  alt días seguidos cumplidos y rango anterior logrado
+    RA->>CE: cuotas del bono
+    RA->>S: sube HighestAwardedSortOrder
+  end
+  RA->>RA: marca del día en CommissionPeriodRuns
+</pre><figcaption>Figura 4b. Del historial al bono. Mirar que el Rank Achievement no lee <code>MemberRankHistories</code>: califica con la foto del día, así que no depende ni del barrido ni de la cola. Rachas, estado, cuotas y marca se guardan en el mismo <code>SaveChanges</code>.</figcaption></figure>
+
+<!-- ═══════════════════════════════════════════════════════════════ 5 -->
+<h2 class="salto">5. Modelo de datos</h2>
+<figure><pre class="mermaid">
+erDiagram
+  RankDefinitions ||--o{ RankRequirements : "tiene"
+  RankDefinitions ||--o{ MemberRankHistories : "logrado en"
+  MemberProfiles ||--o{ MemberRankHistories : "historial"
+  MemberProfiles ||--o{ RankEvaluationQueue : "a evaluar"
+  RankDefinitions {
+    int Id PK
+    string Name
+    int SortOrder
+    int Status
+  }
+  RankRequirements {
+    int RankDefinitionId FK
+    int LevelNo
+    int TeamPoints
+    double MaxTeamPointsPerBranch
+    int EnrollmentTeam
+    double MaxEnrollmentTeamPointsPerBranch
+    decimal RankBonus
+    int LifetimeHoldingDuration
+  }
+  MemberRankHistories {
+    string MemberId FK
+    int RankDefinitionId FK
+    int PreviousRankId
+    datetime AchievedAt
+    string GeneratedCertificateUrl
+    bool IsDeleted
+  }
+  RankEvaluationQueue {
+    string TriggerMemberId
+    string EvaluateMemberId
+    int TriggerEvent
+    datetime TriggerDate
+    bool IsProcessed
+    int RetryCount
+    string ProcessedBy
+  }
+</pre><figcaption>Figura 5a. Escalera, historial y cola. Solo columnas clave. Mirar que la cola no tiene restricción única: la deduplicación se hace al insertar (<code>NOT EXISTS</code> sobre pendientes), y que el historial nunca se borra físicamente (<code>IsDeleted</code>).</figcaption></figure>
+
+<figure><pre class="mermaid">
+erDiagram
+  MemberProfiles ||--o{ MemberRankStreaks : "rachas"
+  RankDefinitions ||--o{ MemberRankStreaks : "por rango"
+  MemberProfiles ||--o| MemberRankAchievementStates : "estado del bono"
+  CommissionTypes ||--o{ CommissionEarnings : "genera"
+  MemberRankStreaks {
+    string MemberId
+    int RankDefinitionId
+    date StreakStart
+    date LastQualifiedDate
+  }
+  MemberRankAchievementStates {
+    string MemberId UK
+    int HighestAwardedSortOrder
+    bool IsBaseline
+  }
+  CommissionTypes {
+    int Id PK
+    int CommissionCategoryId
+    int LifeTimeRank
+    bool IsActive
+  }
+  CommissionEarnings {
+    string BeneficiaryMemberId
+    int CommissionTypeId FK
+    decimal Amount
+  }
+</pre><figcaption>Figura 5b. Tablas del Rank Achievement Bonus. Mirar que el bono se une a la escalera por <code>CommissionTypes.LifeTimeRank = RankDefinitions.SortOrder</code> (categoría 10, tipos 105-123), no por clave foránea; por eso un rango nuevo necesita su tipo de comisión.</figcaption></figure>
+
+<table>
+  <thead><tr><th>Tabla</th><th>Qué guarda</th><th>Quién escribe</th></tr></thead>
+  <tbody>
+    <tr><td><code>RankDefinitions</code></td><td>La escalera: nombre, <code>SortOrder</code> (0 = Lifestyle Consultant, 1 Silver … 19 Black Royal), <code>Status</code> (1 Active, 2 Inactive).</td><td>AdminAPI (DELETE solo desactiva)</td></tr>
+    <tr><td><code>RankRequirements</code></td><td>Umbrales, topes, monto y días seguidos del bono. Cuenta la fila de menor <code>LevelNo</code>.</td><td>AdminAPI y migraciones</td></tr>
+    <tr><td><code>MemberRankHistories</code></td><td>Una fila por rango logrado; siempre se lee con <code>IsDeleted = 0</code>. La primera fila de un rango lleva la URL del certificado.</td><td><code>EvaluateRankHandler</code>; override del admin (también borra lógicamente)</td></tr>
+    <tr><td><code>RankEvaluationQueue</code></td><td>A quién evaluar y por qué; también bitácora (procesada, por quién, error).</td><td>SignupAPI, Billing, jobs de deltas y piernas; la consume RankEngine</td></tr>
+    <tr><td><code>MemberRankStreaks</code></td><td>Racha viva por miembro y rango. Único <code>(MemberId, RankDefinitionId)</code>.</td><td>Rank Achievement</td></tr>
+    <tr><td><code>MemberRankAchievementStates</code></td><td>El rango más alto pagado o sembrado (<code>IsBaseline</code>). Único por miembro.</td><td>Rank Achievement y override del admin</td></tr>
+    <tr><td><code>CommissionPeriodRuns</code></td><td>Marca de cada día evaluado (<code>Bonus = 'RankAchievement'</code>, <code>PeriodStart</code>); único <code>(Bonus, PeriodStart)</code>.</td><td>Rank Achievement</td></tr>
+    <tr><td><code>DailyPointsSnapshots</code></td><td>Foto diaria de puntos; el Rank Achievement la lee para recuperar días.</td><td>Residual (ver parte del Daily Residual)</td></tr>
+    <tr><td><code>MemberStatistics</code>, <code>DualTeamTree</code>, <code>GenealogyTree</code></td><td>Entradas de la foto: PersonalPoints, EnrollmentPoints, piernas, ramas.</td><td>Jobs de deltas y vaciado de piernas</td></tr>
+    <tr><td><code>GlobalParameters</code> (<code>RankGate.*</code>)</td><td>Los tres números de la puerta universal.</td><td><code>RankGateSeeder</code>; sin pantalla</td></tr>
+    <tr><td><code>AuditTracking</code></td><td>Antes y después de cada override (<code>MemberLifetimeRank</code> / <code>LifetimeRankOverride</code>).</td><td>AdminAPI</td></tr>
+  </tbody>
+</table>
+
+<!-- ═══════════════════════════════════════════════════════════════ 6 -->
+<h2>6. API y pantallas</h2>
+<h3>6.1. Endpoints principales</h3>
+<table>
+  <thead><tr><th>Servicio</th><th>Método y ruta</th><th>Quién</th><th>Qué hace</th></tr></thead>
+  <tbody>
+    <tr><td><span class="proy api">RankEngine</span></td><td><code>GET /api/v1/ranks/definitions</code></td><td>Autenticado</td><td>Rangos activos con requisitos (caché 24 h).</td></tr>
+    <tr><td><span class="proy api">RankEngine</span></td><td><code>GET /api/v1/ranks/progress/{memberId}</code></td><td>Su cuenta o personal</td><td>Barra de progreso: calificado, el que persigue, de por vida, métricas y porcentajes con la misma regla que el motor.</td></tr>
+    <tr><td><span class="proy api">RankEngine</span></td><td><code>POST /api/v1/ranks/evaluate/{memberId}</code></td><td>Admin, SuperAdmin</td><td>Evalúa y asciende ya (10/min por IP).</td></tr>
+    <tr><td><span class="proy api">RankEngine</span></td><td><code>POST /api/v1/ranks/certificate/…</code>, <code>DELETE</code>, <code>GET certificates/{memberId}</code></td><td>Admin; <code>member-generate</code> para el propio miembro</td><td>Certificados.</td></tr>
+    <tr><td><span class="proy api">BizCenter</span></td><td><code>GET /api/v1/bizcenter/ranks/dashboard</code></td><td>Miembro del token</td><td>Resumen del Rank Dashboard (caché 1 h).</td></tr>
+    <tr><td><span class="proy api">BizCenter</span></td><td><code>GET /history</code>, <code>GET|POST /{rankHistoryId}/certificate</code></td><td>Miembro del token</td><td>Historial y certificado (lo pide a RankEngine si no existe).</td></tr>
+    <tr><td><span class="proy api">AdminAPI</span></td><td><code>/api/v1/admin/rank-definitions[/{id}]</code> y <code>/{rankId}/requirements</code></td><td>SuperAdmin, Admin</td><td>CRUD de rangos y requisitos (no re-evalúa).</td></tr>
+    <tr><td><span class="proy api">AdminAPI</span></td><td><code>GET /api/v1/admin/rank-definitions/dashboard</code></td><td>SuperAdmin, Admin</td><td>Panel global con conteos por rango vigente en SQL.</td></tr>
+    <tr><td><span class="proy api">AdminAPI</span></td><td><code>GET /api/v1/admin/members/{id}/ranks/dashboard</code></td><td>SuperAdmin, Admin</td><td>Mismo resumen que el BizCenter, sin caché.</td></tr>
+    <tr><td><span class="proy api">AdminAPI</span></td><td><code>PUT /api/v1/admin/members/{id}/ranks/lifetime</code></td><td>SuperAdmin, Admin</td><td>Override coherente del rango de por vida (ver §8).</td></tr>
+    <tr><td><span class="proy api">AdminAPI</span></td><td><code>/api/v1/admin/reports/ranks/*</code>, <code>/api/v1/admin/ranks/reports/*</code></td><td>SuperAdmin, Admin</td><td>Reportes de rango vigente y de por vida, primeros logros, antigüedad.</td></tr>
+  </tbody>
+</table>
+<p class="pequeno">Lista completa, con autorizaciones y errores: docs/tecnico/rank-engine.md §3.</p>
+
+<h3>6.2. Dónde se ve el rango en cada portal</h3>
+<table>
+  <thead><tr><th>Portal (proyecto)</th><th>Pantalla</th><th>Qué rango enseña</th><th>Fuente</th></tr></thead>
+  <tbody>
+    <tr><td><span class="proy web">BizCenterWeb</span> y <span class="proy web">BizCenterApp</span></td><td><code>/ranks</code> → componente <code>RankDashboard</code></td><td>Calificado hoy, siguiente, de por vida; historial y certificados</td><td><code>api/v1/bizcenter/ranks/dashboard</code> (caché 1 h)</td></tr>
+    <tr><td><span class="proy comun">SharedComponents</span> en el BizCenter</td><td><code>DualTeamResiduals</code> (tarjeta «Actual Rank»)</td><td>Calificado</td><td>El mismo resumen</td></tr>
+    <tr><td><span class="proy web">AdminApp</span></td><td><code>/admin/members/{id}/view</code> → el mismo <code>RankDashboard</code></td><td>Igual que el BizCenter</td><td><code>api/v1/admin/members/{id}/ranks/dashboard</code> (sin caché)</td></tr>
+    <tr><td><span class="proy web">AdminWeb</span></td><td><code>/admin/members/{id}</code>: insignia «Lifetime Rank», «Set Lifetime Rank» y certificados</td><td>De por vida</td><td><code>PUT …/ranks/lifetime</code>, endpoints de certificados</td></tr>
+    <tr><td><span class="proy web">AdminWeb</span></td><td><code>/admin/config/ranks</code>, <code>/admin/config/ranks/{id}/requirements</code></td><td>— (configuración)</td><td><code>api/v1/admin/rank-definitions</code></td></tr>
+    <tr><td><span class="proy web">AdminWeb</span></td><td><code>/admin/config/ranks/dashboard</code></td><td>Vigente del historial (conteo por rango)</td><td><code>…/rank-definitions/dashboard</code></td></tr>
+    <tr><td><span class="proy web">AdminWeb</span></td><td><code>/admin/reports/lifetime-rank</code>, <code>/admin/reports/current-rank</code>, <code>/admin/ranks/first-achievements</code>, <code>/admin/ranks/seniority</code></td><td>De por vida / vigente / primeros logros</td><td><code>api/v1/admin/reports/ranks/grid</code>, <code>AdminRankReportsController</code></td></tr>
+  </tbody>
+</table>
+<div class="caja idea"><span class="etiqueta">Para el que llega nuevo</span><p>El Rank Dashboard es un componente unificado: una sola implementación en <code>SharedComponents</code> que sirve al BizCenter y al admin; lo único que cambia es <code>ApiBaseUrl</code>. Si cambias lo que enseña, cambia en los dos portales. La caché de 1 h del BizCenter se invalida al ascender y con el override, pero el rango <b>calificado</b> cambia sin ascenso: la pantalla puede ir hasta 1 h atrasada.</p></div>
+
+<!-- ═══════════════════════════════════════════════════════════════ 7 -->
+<h2 class="salto">7. Procesos recurrentes</h2>
+<table>
+  <thead><tr><th>Job</th><th>Servicio / cola</th><th>Cron (hora NY)</th><th>Qué hace</th><th>Si falla</th></tr></thead>
+  <tbody>
+    <tr><td><code>process-rank-queue</code> (<code>ProcessRankQueueJob</code>)</td><td>RankEngine / <code>rank</code></td><td><code>*/5 * * * *</code></td><td>200 pendientes; vacía hasta 5 tandas de piernas; evalúa cada miembro una vez; marca procesadas.</td><td>La siguiente pasada retoma; lo que se quede lo recoge el barrido.</td></tr>
+    <tr><td><code>rank-evaluation-sweep</code> (<code>RankEvaluationSweepJob</code>)</td><td>RankEngine / <code>rank</code></td><td><code>30 3 * * *</code> (03:30)</td><td>Vacía todas las piernas; fase 1 (48 h); expira agotadas; fase 2 (todos los ambassadors activos).</td><td>Si no puede vaciar piernas en 120 s, falla y Hangfire reintenta. Errores por miembro solo se registran.</td></tr>
+    <tr><td><code>RankNotificationJobs.*</code></td><td>RankEngine / <code>rank</code></td><td>Encolados por ascenso</td><td>Push y correo.</td><td>Reintentos estándar de Hangfire (puede duplicar un aviso).</td></tr>
+    <tr><td><code>daily-residual</code> → <code>EvaluateRankAchievementsCommand</code></td><td>CommissionEngine / <code>commissions</code></td><td><code>30 0 * * *</code> (00:30)</td><td>Rank Achievement del día que cerró, tras residual y Matching; recupera antes los días sin evaluar.</td><td>La noche siguiente recupera el día con su foto o lo deja neutro.</td></tr>
+    <tr><td><code>apply-member-statistic-deltas</code></td><td>SignupAPI / <code>signups</code></td><td><code>* * * * *</code></td><td>MERGE de deltas en <code>MemberStatistics</code> y encolado de rango.</td><td>Tanda en transacción; se reintenta el minuto siguiente.</td></tr>
+    <tr><td><code>apply-dual-leg-deltas</code></td><td>BizCenter / <code>bizcenter</code></td><td><code>* * * * *</code></td><td>Vacía <code>DualLegDeltas</code>; encola <code>LegPoints</code> a quien cruza un umbral DT.</td><td>Aparta deltas con error de datos tras 3 intentos (<code>DualLegDeltaDeadLetters</code>).</td></tr>
+  </tbody>
+</table>
+
+<figure><pre class="mermaid">
+flowchart LR
+  M1["Cada minuto<br/>piernas · estadísticas"] -->|encolan| M5["Cada 5 min<br/>cola de rango"]
+  A["00:30<br/>residual"] --> B["Matching"] --> C["Rank Achievement<br/>del día anterior"] --> D["03:30<br/>barrido de rangos"]
+</pre><figcaption>Figura 6. Orden de la noche (hora de Nueva York). Mirar que el Rank Achievement corre antes del barrido y no lo necesita: usa la calificación del momento, no el historial. Los jobs de cada minuto alimentan la cola: el de piernas encola a quien cruza un umbral DT y el de estadísticas, a la línea de patrocinio.</figcaption></figure>
+
+<!-- ═══════════════════════════════════════════════════════════════ 8 -->
+<h2>8. Reglas, parámetros y decisiones del negocio</h2>
+<h3>8.1. La escalera (base local, 29-nov-2026; resumen)</h3>
+<table>
+  <thead><tr><th>Rango</th><th>SortOrder</th><th>DT</th><th>Tope/pierna</th><th>ET</th><th>Tope/rama</th><th>RankBonus</th><th>Días seguidos</th><th>Cuotas</th></tr></thead>
+  <tbody>
+    <tr><td>Silver</td><td>1</td><td>—</td><td>—</td><td>18</td><td>12</td><td>100</td><td>1</td><td>1</td></tr>
+    <tr><td>Gold</td><td>2</td><td>—</td><td>—</td><td>72</td><td>36</td><td>300</td><td>1</td><td>1</td></tr>
+    <tr><td>Platinum</td><td>3</td><td>—</td><td>—</td><td>175</td><td>88</td><td>500</td><td>1</td><td>1</td></tr>
+    <tr><td>Titanium</td><td>4</td><td>350</td><td>175</td><td>175</td><td>88</td><td>1.000</td><td>1</td><td>1</td></tr>
+    <tr><td>Jade</td><td>5</td><td>700</td><td>350</td><td>350</td><td>175</td><td>2.500</td><td>7</td><td>1</td></tr>
+    <tr><td>Pearl … Sapphire</td><td>6-9</td><td>1.500-10.000</td><td>50 %</td><td>750-5.000</td><td>50 %</td><td>5.000-50.000</td><td>14</td><td>1</td></tr>
+    <tr><td>Diamond … Black Diamond</td><td>10-14</td><td>15.000-120.000</td><td>50 %</td><td>7.500-60.000</td><td>50 %</td><td>100.000-500.000</td><td>21-42</td><td>2</td></tr>
+    <tr><td>Royal … Black Royal</td><td>15-19</td><td>200.000-700.000</td><td>50 %</td><td>100.000-350.000</td><td>50 %</td><td>750.000-3.000.000</td><td>56-84</td><td>4</td></tr>
+  </tbody>
+</table>
+<p class="pequeno">Tabla completa fila por fila y el SELECT para releerla: docs/tecnico/rank-engine.md §6.1. Todos los rangos tienen <code>PersonalPoints = 1</code> y externos y ventas en 0.</p>
+
+<h3>8.2. Parámetros</h3>
+<table>
+  <thead><tr><th>Parámetro</th><th>Valor</th><th>Dónde</th></tr></thead>
+  <tbody>
+    <tr><td>Puerta: patrocinados / PCP con patrocinados / PCP sin patrocinados</td><td>3 / 9 / 12</td><td><code>GlobalParameters RankGate.*</code>; defectos en <code>RankGateParameters.cs</code>; sin pantalla</td></tr>
+    <tr><td>Niveles de upline encolados y notificados</td><td>10</td><td><code>GenealogyUpline.EnrollmentLevels</code></td></tr>
+    <tr><td>Reintentos por entrada / entradas por pasada</td><td>3 / 200</td><td><code>ProcessRankQueueJob.MaxRetries</code> / <code>BatchSize</code></td></tr>
+    <tr><td>Ventana de recuperación y edad para expirar</td><td>48 h</td><td><code>RankEvaluationSweepJob.VentanaDeRecuperacionHoras</code></td></tr>
+    <tr><td>Caché Rank Dashboard / definiciones</td><td>1 h / 24 h</td><td><code>CacheKeys.MemberRankTtl</code> / <code>RankDefinitionsTtl</code></td></tr>
+    <tr><td>Rank Achievement: categoría, primer tipo, Diamond, Royal</td><td>10, 105, 10, 15</td><td><code>Domain/Constants/RankAchievementBonus.cs</code></td></tr>
+  </tbody>
+</table>
+
+<h3>8.3. Decisiones ya tomadas</h3>
+<div class="caja decision"><span class="etiqueta">Decisión del negocio (Nick, 29-nov-2026)</span><p><b>Rango de por vida = solo lograr el rango.</b> El ascenso de por vida no exige días seguidos: basta calificar en una evaluación.</p></div>
+<div class="caja decision"><span class="etiqueta">Decisión del negocio (Nick, 29-nov-2026)</span><p><b>El bono del rango exige días seguidos.</b> El Rank Achievement Bonus se paga cuando el ambassador califica el rango <code>LifetimeHoldingDuration</code> días seguidos (0 = un día).</p></div>
+<div class="caja decision"><span class="etiqueta">Decisión del negocio (Nick, 29-nov-2026)</span><p><b>La puerta de rango cuenta los puntos sin filtrar origen, tipo ni estado.</b> Los patrocinados de cualquier tipo y estado cuentan para <code>MinSponsoredMembers</code>, y la PCP suma los puntos vengan de donde vengan, incluso de un cliente externo debajo de un ambassador cancelado.</p></div>
+<div class="caja ojo"><span class="etiqueta">Cuidados al cambiar la escalera</span><p>Cambiar requisitos <b>no re-evalúa</b>: el efecto llega en la siguiente cola, el barrido o el residual. Bajar un umbral asciende de por vida a muchos en el barrido de las 03:30; subirlo <b>no</b> quita rangos de por vida. Agregar un requisito con <code>LevelNo</code> menor reemplaza al que se evalúa. El override del admin no paga lo fijado a mano y bajar no reabre un bono ya pagado.</p></div>
+
+<!-- ═══════════════════════════════════════════════════════════════ 9 -->
+<h2 class="salto">9. Dónde revisar un error</h2>
+<table>
+  <thead><tr><th>Síntoma</th><th>Dónde mirar</th><th>Causa típica</th></tr></thead>
+  <tbody>
+    <tr><td>Un miembro no sube de rango</td><td><code>GET /api/v1/admin/members/{id}/ranks/dashboard</code> (¿califica?); <code>RankEvaluationQueue</code> por <code>EvaluateMemberId</code>; forzar <code>POST /api/v1/ranks/evaluate/{id}</code></td><td>No pasa la puerta (PCP o patrocinados); piernas o ramas por debajo del tope; aún no lo evaluó nadie.</td></tr>
+    <tr><td>Califica en pantalla pero no hay ascenso</td><td><code>HangFire.Hash</code> de <code>recurring-job:%rank%</code> (<code>Error</code>, <code>NextExecution</code>, <code>Queue = rank</code>)</td><td>Cambio de ET o puerta sin disparador: espera al barrido de 03:30; recurrente envenenado.</td></tr>
+    <tr><td>La cola no avanza</td><td><code>SELECT IsProcessed, RetryCount, COUNT(*) … GROUP BY</code>; panel <code>/hangfire</code> de RankEngine</td><td>Registro viejo envenenado (limpiar, rank-engine.md §5.1); RankEngine caído; entradas agotadas.</td></tr>
+    <tr><td>Entradas «Expiradas»</td><td><code>ProcessedBy LIKE 'Expirada%'</code> y su <code>ErrorMessage</code>; aviso en el log del barrido</td><td>Fallaron 3 veces y pasaron 48 h; la fase 2 las vuelve a evaluar igual.</td></tr>
+    <tr><td>Entrada procesada pero el miembro no se evaluó</td><td><code>ErrorLog</code> con <code>CodeSection = EvaluateRankCommand</code></td><td>Excepción dentro del handler convertida en <code>INTERNAL_ERROR</code> (riesgo 4, §12).</td></tr>
+    <tr><td>Piernas desfasadas</td><td><code>DualLegDeltas</code>, <code>DualLegDeltaDeadLetters</code>, <code>/api/v1/admin/system/health</code> → <code>dualLegDeadLetters</code></td><td>Job de BizCenter parado; árbol ocupado (<code>DualTeamBusyException</code>).</td></tr>
+    <tr><td>ET o EnrollmentPoints desfasados</td><td><code>MemberStatisticDeltas WHERE IsApplied = 0</code>; log de <code>ApplyMemberStatisticDeltasJob</code></td><td>Job de SignupAPI parado; filas «sin nodo».</td></tr>
+    <tr><td>Dashboard del BizCenter atrasado</td><td>Redis <code>member:{id}:rank</code></td><td>Caché de 1 h; el calificado cambió sin ascenso.</td></tr>
+    <tr><td>Rank Achievement no paga</td><td><code>MemberRankStreaks</code>, <code>MemberRankAchievementStates</code>, <code>SkippedReasons</code>, <code>AuditTracking</code></td><td>Racha cortada; rango anterior no logrado; baseline o override; tipo 105-123 inactivo; <code>DAY_ALREADY_SUPERSEDED</code>.</td></tr>
+    <tr><td>Rachas que no avanzan tras noches sin job</td><td><code>CommissionPeriodRuns WHERE Bonus = 'RankAchievement'</code>; fechas de <code>DailyPointsSnapshots</code></td><td>Días sin foto: quedan neutros (ni cortan ni cuentan).</td></tr>
+    <tr><td>Certificado no se genera / 502 en BizCenter</td><td>Logs de RankEngine y BizCenter («No se pudo leer el certificado»)</td><td>Falta plantilla <code>{SortOrder}.pdf</code>; S3 mal configurado; la fila no es del miembro.</td></tr>
+  </tbody>
+</table>
+<p class="pequeno">Consultas SQL listas para copiar: docs/tecnico/rank-engine.md §7.</p>
+
+<!-- ═══════════════════════════════════════════════════════════════ 10 -->
+<h2>10. Dónde modificar</h2>
+<table>
+  <thead><tr><th>Quiero cambiar…</th><th>Dónde</th><th>Prueba que lo cubre</th></tr></thead>
+  <tbody>
+    <tr><td>Umbral DT / ET o tope de un rango</td><td>Admin <code>/admin/config/ranks/{id}/requirements</code>; para bases nuevas también el seed <code>RankRequirementConfiguration.cs</code> + migración</td><td><code>RankQualificationServiceTests</code>, <code>RankReachabilityTests</code>, <code>RankValidationSuiteTests</code></td></tr>
+    <tr><td>Puerta universal</td><td><code>UPDATE GlobalParameters … RankGate.*</code> (sin pantalla); defectos en <code>RankGateParameters.cs</code></td><td><code>RankQualificationServiceTests</code>, <code>RankGateSeederTests</code></td></tr>
+    <tr><td>Monto o días seguidos del bono</td><td><code>RankRequirements.RankBonus</code> / <code>LifetimeHoldingDuration</code></td><td><code>EvaluateRankAchievementsHandlerTests</code></td></tr>
+    <tr><td>Cuotas o día de pago</td><td><code>RankAchievementBonus.cs</code> e <code>Installments</code> en <code>EvaluateRankAchievementsHandler.cs</code></td><td><code>EvaluateRankAchievementsHandlerTests</code></td></tr>
+    <tr><td>Encender / apagar el bono de un rango</td><td><code>CommissionTypes.IsActive</code> de los Ids 105-123</td><td>—</td></tr>
+    <tr><td>Fórmula de los topes</td><td>Solo <code>RankCaps.cs</code></td><td><code>RankQualificationServiceTests</code>, <code>CargaDeCalificacionEnBloqueTests</code></td></tr>
+    <tr><td>Agregar un eje de calificación</td><td><code>RankQualificationInputs</code>, las <b>tres</b> cargas y <code>Evaluate</code> de <code>RankQualificationService.cs</code></td><td><code>CargaDeCalificacionEnBloqueTests</code> (compara caminos), <code>PropiedadDelProgresoDeRangoTests</code></td></tr>
+    <tr><td>Qué cuenta como calificado o perseguido</td><td><code>RangoActual.cs</code></td><td>CommissionEngine <code>CalculateDailyResidualHandlerTests</code>; BizCenter <code>FotoDiariaDePuntosTests</code></td></tr>
+    <tr><td>Lógica u horario de la cola o el barrido</td><td><code>Repository/Jobs/ProcessRankQueueJob.cs</code>, <code>RankEvaluationSweepJob.cs</code>; horario en <code>RankEngine/Program.cs</code> (mantener cola <code>"rank"</code> y <code>HoraNuevaYork.Zona</code>)</td><td><code>Jobs/ColaDeRangoTests</code>, <code>SqlServerColaDeRangoVaciaPiernasTests</code></td></tr>
+    <tr><td>A quién encola el vaciado de piernas</td><td><code>RankCaps.CrossesDualTeamThreshold</code> <b>y</b> el paso 7 del SQL de <code>LegPointMaintenance.cs</code></td><td><code>Services/VaciadoDePiernasEncolaRangoTests</code></td></tr>
+    <tr><td>Recuperación de días del bono</td><td><code>FotosDelDiaAsync</code> y <code>DiaNeutro</code></td><td><code>RankAchievementDiasSinEvaluarTests</code></td></tr>
+    <tr><td>Override del rango de por vida</td><td><code>AdminAPI/Features/Ranks/SetLifetimeRank/SetLifetimeRankHandler.cs</code></td><td>AdminAPI.Tests <code>Features/Ranks/AdminMemberRanksControllerTests</code></td></tr>
+    <tr><td>Agregar un rango</td><td>Fila en <code>RankDefinitions</code> + requisito + plantilla <code>CertificateTemplates/{SortOrder}.pdf</code> + tipo de comisión categoría 10 si paga bono; revisar constantes Diamond/Royal</td><td>Toda la batería</td></tr>
+  </tbody>
+</table>
+<div class="caja ojo"><span class="etiqueta">Ojo</span><p>No devuelvas <code>ProcessRankQueueJob</code> ni <code>RankEvaluationSweepJob</code> al ensamblado de RankEngine: el recurrente se envenena en los demás servicios.</p></div>
+
+<!-- ═══════════════════════════════════════════════════════════════ 11 -->
+<h2 class="salto">11. Pruebas</h2>
+<p><span class="proy prueba">RankEngine.Tests</span> tiene <b>124 métodos de prueba</b> (107 <code>[Fact]</code>, 7 <code>[Theory]</code>, 6 <code>[SqlServerFact]</code>, 4 <code>[EscalaFact]</code>; contados con grep, sin ejecutar).</p>
+<table>
+  <thead><tr><th>Proyecto</th><th>Clases clave</th><th>Qué cubren</th></tr></thead>
+  <tbody>
+    <tr><td><span class="proy prueba">RankEngine.Tests</span></td><td><code>Services/RankQualificationServiceTests</code>, <code>CargaDeCalificacionEnBloqueTests</code>, <code>EnrollmentTeamPointsServiceTests</code>, <code>PersonalCustomerPointsServiceTests</code>, <code>RankGateSeederTests</code></td><td>Puerta, ejes, topes; la carga en bloque da lo mismo que la individual.</td></tr>
+    <tr><td></td><td><code>Features/EvaluateRankHandlerTests</code> (11), <code>RankReachabilityTests</code>, <code>GetRankProgressHandlerTests</code>, <code>ComputeProgressTests</code></td><td>Ascenso, salto de rangos, que cada rango sea alcanzable, barra de progreso.</td></tr>
+    <tr><td></td><td><code>Jobs/ColaDeRangoTests</code>, <code>Services/VaciadoDePiernasEncolaRangoTests</code>, <code>HistorialBorradoTests</code></td><td>Cola y barrido (expiradas), cruces de umbral DT, filtros <code>IsDeleted</code>.</td></tr>
+    <tr><td></td><td>Certificados: <code>GenerateCertificateHandlerTests</code> (10), <code>AlmacenDeCertificadosTests</code>, <code>LocalCertificateStorageTests</code>…</td><td>PDF, nombres, S3 o disco.</td></tr>
+    <tr><td></td><td><code>Validation/RankValidationSuiteTests</code>, <code>PropiedadDelProgresoDeRangoTests</code></td><td>Escenarios por rango y propiedades.</td></tr>
+    <tr><td></td><td><code>Jobs/SqlServerColaDeRangoVaciaPiernasTests</code>, <code>Features/SqlServerProgresoDeRangoTests</code></td><td><b>Contra SQL Server</b>: la cola vacía piernas antes de evaluar y el progreso cuadra con la base real.</td></tr>
+    <tr><td><span class="proy prueba">CommissionEngine.Tests</span></td><td><code>EvaluateRankAchievementsHandlerTests</code>, <code>RankAchievementDiasSinEvaluarTests</code>, <code>DailyResidualJobTests</code></td><td>Rachas, orden, idempotencia, baseline, cuotas Diamond, días recuperados / neutros / <code>DAY_ALREADY_SUPERSEDED</code>.</td></tr>
+    <tr><td><span class="proy prueba">Otros</span></td><td>Domain.Tests <code>GenealogyUplineTests</code>; Signups.Tests <code>ApplyMemberStatisticDeltasJobTests</code>; BizCenter.Tests <code>GetRankDashboardHandlerTests</code>, <code>LectorDeCertificadosTests</code>; AdminAPI.Tests <code>AdminMemberRanksControllerTests</code>, <code>RankDashboardRutaUnicaTests</code></td><td>Cota de 10 niveles, encolado, dashboard, override, ruta única del panel.</td></tr>
+  </tbody>
+</table>
+<p>Cómo correrlas (desde la raíz):</p>
+<pre>dotnet test MLMConquerorGlobalEdition.RankEngine.Tests --filter "Categoria!=Medicion"
+dotnet test MLMConquerorGlobalEdition.CommissionEngine.Tests --filter "FullyQualifiedName~EvaluateRankAchievements|FullyQualifiedName~RankAchievementDiasSinEvaluar"
+dotnet test MLMConquerorGlobalEdition.AdminAPI.Tests --filter "FullyQualifiedName~Features.Ranks"</pre>
+<ul>
+  <li><code>[SqlServerFact]</code>: usan <code>MLM_TEST_SQLSERVER</code> o la base local; se saltan sin conexión y trabajan dentro de una transacción que se deshace.</li>
+  <li><code>[EscalaFact]</code> (<code>Categoria=Medicion</code>): solo corren si <code>MLM_ESCALA_SQLSERVER</code> apunta a la base de escala; miden tiempos con el millón de miembros.</li>
+</ul>
+
+<!-- ═══════════════════════════════════════════════════════════════ 12 -->
+<h2>12. Riesgos y pendientes abiertos</h2>
+<div class="caja riesgo"><span class="etiqueta">Riesgo abierto 1 · Otros jobs con JobLoadException</span><p>No son de rangos, pero tienen el mismo fallo que tuvieron los jobs de rango: Billing (<code>annual-fee-stale-pending</code>, <code>deferred-payout-accounts</code>, <code>exchange-rate-refresh</code>, <code>payout-reconciliation</code>), SignupAPI (<code>builder-bonus-sweep</code>, <code>contest-points-sweep</code>, <code>entrax-signup-sweep</code>, <code>fsb-sweep</code>), Tickets (<code>auto-close</code>, <code>metrics-aggregator</code>) y CommissionEngine (<code>boost-bonus-sweep</code>). Se arreglan con el mismo patrón: tipo o interfaz en Repository + implementación en el servicio dueño + cola explícita.</p></div>
+<div class="caja riesgo"><span class="etiqueta">Riesgo abierto 2 · Limpieza de recurrentes envenenados (operativo)</span><p>El código ya no envenena, pero los registros viejos de <code>process-rank-queue</code>, <code>rank-evaluation-sweep</code> y <code>daily-residual</code> siguen en <code>HangFire.Hash</code> de cada entorno donde fallaron. Hay que borrarlos una vez tras desplegar y reiniciar RankEngine y CommissionEngine. SQL y pasos en rank-engine.md §5.1.</p></div>
+<div class="caja riesgo"><span class="etiqueta">Riesgo abierto 3 · Índices</span><p><code>IX_MemberRankHistories_MemberId_AchievedAt</code> no incluye <code>IsDeleted</code>, aunque todas las consultas lo filtran; también se recomienda <code>Orders(MemberId, OrderDate)</code>. Requiere migración.</p></div>
+<div class="caja riesgo"><span class="etiqueta">Riesgo abierto 4 · Los reintentos de la cola casi nunca ocurren (encontrado al escribir este documento)</span><p><code>ProcessRankQueueJob</code> solo suma <code>RetryCount</code> si <code>IEvaluadorDeRango.EvaluarAsync</code> lanza una excepción. Pero <code>EvaluadorDeRango</code> pasa por MediatR, y el <code>ErrorHandlingBehavior</code> convierte cualquier excepción del handler (salvo las de dominio) en <code>Result.Failure("INTERNAL_ERROR")</code>; el evaluador devuelve <code>false</code> y la entrada se marca <b>procesada</b>, sin error ni reintento. El fallo queda solo en <code>ErrorLog</code>. Los estados «Fallo / Agotada / Expirada» de la Figura 2 en la práctica solo se alcanzan con fallos fuera del pipeline. La fase 2 del barrido vuelve a evaluar a los ambassadors activos, así que el daño se limita a horas de atraso (y a no-ambassadors). <code>ColaDeRangoTests</code> lo prueba con un evaluador simulado que sí lanza. Pendiente de decisión.</p></div>
+<div class="caja riesgo"><span class="etiqueta">Pendiente · Caché del dashboard</span><p>El Rank Dashboard del BizCenter puede ir hasta 1 h atrasado respecto al rango calificado, porque la caché solo se invalida con ascenso u override. Es un compromiso de rendimiento conocido, no un bug.</p></div>
+<p class="pequeno">Corregidos el 29-nov-2026 (commit 34d64ee) y documentados en rank-engine.md §10: jobs envenenados, ruta duplicada del panel, barra de progreso sin la regla única, rachas cortadas por días sin job, ascenso tardío por piernas profundas, filtros de borrado, entradas agotadas eternas, override incoherente, columnas engañosas y certificados solo en disco.</p>
+
+<!-- ═══════════════════════════════════════════════════════════════ 13 -->
+<h2>13. Glosario</h2>
+<table>
+  <thead><tr><th>Término</th><th>Significado</th></tr></thead>
+  <tbody>
+    <tr><td>Rango calificado (<code>RangoActual.Evaluar</code>)</td><td>El rango más alto cuyo requisito cumple hoy la foto del miembro. Sube y baja.</td></tr>
+    <tr><td>Rango de por vida (lifetime, <code>MemberRankHistories</code>)</td><td>El más alto logrado alguna vez. No baja salvo override del admin.</td></tr>
+    <tr><td>Rango que persigue (<code>RangoActual.Persigue</code>)</td><td>El siguiente por encima del calificado.</td></tr>
+    <tr><td>Escalera (<code>RankDefinitions</code> + <code>RankRequirements</code>)</td><td>Los 20 rangos con su orden (<code>SortOrder</code>) y requisitos.</td></tr>
+    <tr><td>Foto de calificación (<code>RankQualificationInputs</code>)</td><td>Todos los datos que necesita la evaluación de un miembro, cargados de una vez.</td></tr>
+    <tr><td>Puerta universal (<code>RankGate</code>)</td><td>Condición mínima para cualquier rango: patrocinados y PCP.</td></tr>
+    <tr><td>PCP (Personal Customer Points)</td><td>Puntos de las membresías activas del miembro y sus patrocinados directos.</td></tr>
+    <tr><td>Dual Team, DT (<code>DualTeamTree</code>)</td><td>Árbol binario; puntos de pierna izquierda y derecha.</td></tr>
+    <tr><td>Enrollment Team, ET (<code>GenealogyTree</code>)</td><td>Árbol de patrocinio; cada hijo directo es una rama.</td></tr>
+    <tr><td>Tope y elegible (<code>RankCaps</code>)</td><td>Máximo que cuenta una pierna o rama para un rango; elegible es lo que cuenta tras topes y umbral.</td></tr>
+    <tr><td>Cola de rango (<code>RankEvaluationQueue</code>)</td><td>Tabla donde los servicios piden evaluar a alguien; también bitácora.</td></tr>
+    <tr><td>Motivo (<code>RankEvaluationTrigger</code>)</td><td>1 Enrollment, 2 Placement, 3 MembershipChange, 4 LegPoints.</td></tr>
+    <tr><td>Barrido (<code>RankEvaluationSweepJob</code>)</td><td>Evaluación nocturna de todos los ambassadors activos.</td></tr>
+    <tr><td>Entrada agotada / expirada</td><td>Falló 3 veces / además tiene más de 48 h y el barrido la cerró.</td></tr>
+    <tr><td>Vaciado de piernas (<code>LegPointMaintenance</code>, <code>DualLegDeltas</code>)</td><td>Aplicar a las piernas los puntos pendientes del binario.</td></tr>
+    <tr><td>Salto de rangos</td><td>Ascender varios rangos en una evaluación; se guarda una fila por rango.</td></tr>
+    <tr><td>Rank Achievement Bonus (categoría 10, tipos 105-123)</td><td>Pago único al lograr un rango calificándolo días seguidos.</td></tr>
+    <tr><td>Racha (<code>MemberRankStreaks</code>)</td><td>Días seguidos que un miembro lleva calificando un rango.</td></tr>
+    <tr><td>Días seguidos (<code>LifetimeHoldingDuration</code>)</td><td>Días que hay que mantener el rango para cobrar el bono (0 = un día).</td></tr>
+    <tr><td>Día neutro (<code>DiaNeutro</code>)</td><td>Día sin corrida ni foto: no corta ni cuenta en la racha.</td></tr>
+    <tr><td>Línea base (<code>IsBaseline</code>)</td><td>Rango marcado como «ya pagado» sin haberlo pagado: siembra inicial u override.</td></tr>
+    <tr><td>Marca del día (<code>CommissionPeriodRuns</code>)</td><td>Registro de que un día ya se evaluó; impide repetir o retroceder.</td></tr>
+    <tr><td>Override (<code>SetLifetimeRank</code>)</td><td>Fijar a mano el rango de por vida desde el admin, auditado.</td></tr>
+    <tr><td>Upline / línea de patrocinio (<code>GenealogyUpline</code>)</td><td>Los ascendientes de inscripción; se encolan y avisan hasta 10 niveles.</td></tr>
+  </tbody>
+</table>
+
+<script>
+mermaid.initialize({ startOnLoad: true, theme: 'neutral', securityLevel: 'strict',
+  fontFamily: 'Segoe UI', flowchart: { htmlLabels: false, curve: 'basis' }, sequence: { mirrorActors: false } });
+</script>
+</body>
+</html>

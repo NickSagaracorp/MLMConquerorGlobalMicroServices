@@ -1,0 +1,73 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<title>NOMBRE DE LA PARTE</title>
+<link rel="stylesheet" href="../estilo.css">
+<!-- Nombre de la parte en la cabecera de cada pagina -->
+<style>@page { @top-left { content: "NOMBRE DE LA PARTE"; font: 8pt "Segoe UI", sans-serif; color: #6b7280; } }</style>
+<script src="https://cdn.jsdelivr.net/npm/mermaid@11.4.1/dist/mermaid.min.js"></script>
+</head>
+<body>
+
+<section class="portada">
+  <div>
+    <div class="serie">Documentación técnica interna · Parte NN</div>
+    <div class="titulo">NOMBRE DE LA PARTE</div>
+    <div class="bajada">Una frase: qué resuelve esta parte y para quién.</div>
+  </div>
+  <div class="datos">
+    <p><span class="sello">INTERNO — NO VIAJA AL CLIENTE</span></p>
+    <p>Código de referencia: <b>master b93fbb4</b> · 30-nov-2026 (hora de Nueva York)</p>
+    <p>Servicios: <b>…</b> · Lectura estimada: <b>NN min</b></p>
+  </div>
+</section>
+
+<section class="indice">
+  <h1>Contenido</h1>
+  <ol>
+    <li>En una página</li>
+    <li>Dónde vive cada cosa (proyectos y relaciones)</li>
+    <li>Arquitectura y estándares de los servicios involucrados</li>
+    <li>Cómo funciona, paso a paso, y por qué</li>
+    <li>Modelo de datos</li>
+    <li>API y pantallas</li>
+    <li>Procesos recurrentes</li>
+    <li>Reglas, parámetros y decisiones del negocio</li>
+    <li>Dónde revisar un error</li>
+    <li>Dónde modificar</li>
+    <li>Pruebas</li>
+    <li>Riesgos y pendientes abiertos</li>
+    <li>Glosario</li>
+  </ol>
+</section>
+
+<h2>1. En una página</h2>
+<div class="tarjetas">
+  <div class="tarjeta"><b>Qué hace</b><span>…</span></div>
+  <div class="tarjeta"><b>Quién lo usa</b><span>…</span></div>
+  <div class="tarjeta"><b>Cuándo corre</b><span>…</span></div>
+</div>
+
+<h2>2. Dónde vive cada cosa</h2>
+<figure><pre class="mermaid">
+flowchart LR
+  A[Signups<br/>Blazor] -->|HTTP| B(SignupAPI)
+</pre><figcaption>Figura 1. …</figcaption></figure>
+<table>
+  <thead><tr><th>Pieza</th><th>Proyecto</th><th>Capa</th><th>Para qué</th></tr></thead>
+  <tbody><tr><td><code>GetProductsHandler</code></td><td><span class="proy api">SignupAPI</span></td><td>Aplicación (MediatR)</td><td>…</td></tr></tbody>
+</table>
+
+<div class="caja porque"><span class="etiqueta">Por qué funciona así</span><p>…</p></div>
+<div class="caja decision"><span class="etiqueta">Decisión del negocio (Nick, fecha)</span><p>…</p></div>
+<div class="caja ojo"><span class="etiqueta">Ojo</span><p>…</p></div>
+<div class="caja riesgo"><span class="etiqueta">Riesgo abierto</span><p>…</p></div>
+<div class="caja idea"><span class="etiqueta">Para el que llega nuevo</span><p>…</p></div>
+
+<script>
+mermaid.initialize({ startOnLoad: true, theme: 'neutral', securityLevel: 'strict',
+  fontFamily: 'Segoe UI', flowchart: { htmlLabels: false, curve: 'basis' }, sequence: { mirrorActors: false } });
+</script>
+</body>
+</html>

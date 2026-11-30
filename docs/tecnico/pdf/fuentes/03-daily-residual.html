@@ -1,0 +1,667 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<title>Daily Residual y foto diaria de puntos</title>
+<link rel="stylesheet" href="../estilo.css">
+<style>@page { @top-left { content: "Daily Residual y foto diaria de puntos"; font: 8pt "Segoe UI", sans-serif; color: #6b7280; } }</style>
+<style>
+  .num td:nth-child(n+2) { text-align: right; }
+  table.compacta { font-size: 8.3pt; }
+  .ejemplo { border: 1px solid var(--linea); border-radius: 5px; padding: 3mm 4mm; margin: 3mm 0 4mm; break-inside: avoid; }
+  .ejemplo h4 { margin-top: 0; color: var(--verde); }
+  figure svg { max-height: 225mm; }
+  figure.alto svg { max-height: 175mm; }
+  figure.bajo svg { max-height: 105mm; }
+  figure.medio svg { max-height: 140mm; }
+  .formula { font: 9pt Consolas, monospace; background: #f3f4f6; padding: 1.5mm 3mm; border-radius: 3px; display: block; margin: 1mm 0 2mm; }
+</style>
+<script src="https://cdn.jsdelivr.net/npm/mermaid@11.4.1/dist/mermaid.min.js"></script>
+</head>
+<body>
+
+<section class="portada">
+  <div>
+    <div class="serie">Documentación técnica interna · Parte 03</div>
+    <div class="titulo">Daily Residual y foto diaria de puntos</div>
+    <div class="bajada">Cómo se paga cada noche el residual diario por rango, cómo se guarda la foto de puntos de un millón de miembros sin frenar las pantallas, y cómo se consolida y se consulta después. Para quien llega a mantener el motor de comisiones.</div>
+  </div>
+  <div class="datos">
+    <p><span class="sello">INTERNO — NO VIAJA AL CLIENTE</span></p>
+    <p>Código de referencia: <b>master b93fbb4</b> · 30-nov-2026 (hora de Nueva York)</p>
+    <p>Servicios: <b>CommissionEngine · Repository · Domain · SharedKernel · BizCenter · AdminAPI · SharedComponents · Billing</b> · Lectura estimada: <b>30 min</b></p>
+    <p>Referencia exhaustiva: <code style="background:none;color:#fff">docs/tecnico/daily-residual.md</code></p>
+  </div>
+</section>
+
+<section class="indice">
+  <h1>Contenido</h1>
+  <ol>
+    <li>En una página</li>
+    <li>Dónde vive cada cosa (proyectos y relaciones)</li>
+    <li>Arquitectura y estándares de los servicios involucrados</li>
+    <li>Cómo funciona, paso a paso, y por qué
+      <ol type="a">
+        <li>La corrida de las 00:30</li>
+        <li>Quién cobra y cuánto: ejemplo numérico</li>
+        <li>La foto diaria y la escritura con SWITCH</li>
+        <li>Qué encadena después: Matching y Rank Achievement</li>
+        <li>Si un día falla: qué se recupera y qué no</li>
+        <li>Consolidación semanal</li>
+        <li>Las pantallas del pasado</li>
+      </ol>
+    </li>
+    <li>Modelo de datos</li>
+    <li>API y pantallas</li>
+    <li>Procesos recurrentes y la noche</li>
+    <li>Reglas, parámetros y decisiones del negocio</li>
+    <li>Dónde revisar un error</li>
+    <li>Dónde modificar</li>
+    <li>Pruebas</li>
+    <li>Riesgos y pendientes abiertos</li>
+    <li>Glosario</li>
+  </ol>
+</section>
+
+<!-- ═════════════════════════════ 1 ═════════════════════════════ -->
+<h2>1. En una página</h2>
+<div class="tarjetas">
+  <div class="tarjeta"><b>Qué hace</b><span>Cada noche paga a cada ambassador activo un monto fijo por el rango más alto que califica ese día (Silver 4 USD … Black Royal 15 000 USD) y toma una foto de los puntos de todos los miembros.</span></div>
+  <div class="tarjeta"><b>Quién lo usa</b><span>Lo lanza Hangfire. El ambassador ve sus 45 días en el BizCenter; el admin ve lo mismo desde el perfil del miembro. Finanzas recibe el residual consolidado los lunes.</span></div>
+  <div class="tarjeta"><b>Cuándo corre</b><span>Todos los días a las 00:30 hora de Nueva York, sobre el día que acaba de cerrar (ayer). La consolidación, los lunes a las 03:00.</span></div>
+  <div class="tarjeta"><b>Dónde vive</b><span>Cálculo y jobs en <span class="proy api">CommissionEngine</span>; escritor de la foto, candado y reglas de rango en <span class="proy datos">Repository</span>; pantallas en <span class="proy web">SharedComponents</span>.</span></div>
+  <div class="tarjeta"><b>Qué dispara</b><span>En el mismo job, después del residual: el Matching Bonus y el Rank Achievement del mismo día. Los lunes, la consolidación crea el crédito en <code>CommissionEarnings</code>.</span></div>
+  <div class="tarjeta"><b>Qué decide el negocio</b><span>Monto por rango y encendido/apagado (<code>CommissionTypes</code>), requisitos de rango (<code>RankRequirements</code>), puerta universal y mínimo de consolidación (<code>GlobalParameters</code>). Nada en appsettings.</span></div>
+</div>
+
+<h3>Ideas clave</h3>
+<ol>
+  <li><b>Se paga el rango actual, no el de por vida.</b> El más alto que el ambassador califica con los números de ese día. Si un día baja, ese día cobra menos.</li>
+  <li><b>Solo se calcula el día que acaba de cerrar.</b> El cálculo lee el estado de <i>ahora</i> (estadísticas, piernas, membresías). Un día anterior se pagaría con datos de hoy; por eso se rechaza. La contracara: un día que no se calcula a tiempo se pierde.</li>
+  <li><b>Primero la foto, después los pagos y la marca.</b> La foto guarda, miembro por miembro, los mismos números con que se decidió el pago. Es la prueba de por qué alguien cobró o no.</li>
+  <li><b>La foto entra con <code>SWITCH</code> de partición.</b> Se carga en una tabla aparte y entra cambiando metadatos. Las pantallas esperan milisegundos, no los 22 s que tarda cargar un millón de filas.</li>
+  <li><b>Los pagos no van a la billetera directamente.</b> Quedan <code>Pending</code> en <code>DailyResidualEarnings</code>; el lunes se suman y, si llegan a 100 USD, se convierten en un solo crédito.</li>
+  <li><b>Una vez por día y una corrida a la vez.</b> Marca en <code>CommissionPeriodRuns</code> (también sin pagos) y candado <code>sp_getapplock</code>.</li>
+</ol>
+
+<div class="caja idea"><span class="etiqueta">Para el que llega nuevo</span>
+<p>Si solo vas a leer una cosa del código, lee <code>CalculateDailyResidualHandler.cs</code> de arriba abajo: son 300 líneas y el orden de las líneas es el orden de las reglas. Después <code>DailyPointsSnapshotWriter.cs</code> para entender la parte de rendimiento.</p></div>
+
+<!-- ═════════════════════════════ 2 ═════════════════════════════ -->
+<h2>2. Dónde vive cada cosa</h2>
+<p>El cálculo corre en CommissionEngine, pero casi todo lo que usa vive en Repository, porque lo comparten otros servicios: el motor de rangos (calificación), el BizCenter y el AdminAPI (lectura de la foto) y Billing (consolidación al vuelo).</p>
+
+<figure><pre class="mermaid">
+flowchart LR
+  HF["Hangfire 00:30 NY<br/>cola commissions"] --> JOB["DailyResidualJob"]
+  ADM["POST calculate/<br/>daily-residual"] --> CMD
+  JOB --> CMD["CalculateDailyResidual<br/>Command + Handler"]
+  CMD --> RQ["Calificación<br/>RangoActual · RankCaps"]
+  CMD --> LK["CandadoDeCalculo<br/>TiposDelResidual"]
+  CMD --> W["DailyPointsSnapshotWriter"]
+  W --> SNAP[("DailyPointsSnapshots")]
+  CMD --> DRE[("DailyResidualEarnings")]
+  CMD --> CPR[("CommissionPeriodRuns")]
+</pre><figcaption>Figura 1a. La escritura. Todo entra por el mismo comando de MediatR, lo lance Hangfire o un admin. El manejador vive en CommissionEngine; la calificación, el candado y el escritor viven en Repository. Los cilindros son las tres tablas que escribe.</figcaption></figure>
+
+<figure><pre class="mermaid">
+flowchart LR
+  JOB["DailyResidualJob"] --> MB["Matching Bonus"]
+  JOB --> RA["Rank Achievement"]
+  MB -. lee .-> DRE[("DailyResidualEarnings")]
+  RA -. lee .-> SNAP[("DailyPointsSnapshots")]
+  CONS["Consolidación<br/>lunes 03:00"] --> DRE
+  BILL["Billing<br/>CommissionBalanceService"] --> DRE
+  CONS --> CE[("CommissionEarnings")]
+  BILL --> CE
+  HIST["DailyPointsHistoryService"] -. lee .-> SNAP
+  BIZ["BizCenter API"] --> HIST
+  ADMAPI["AdminAPI"] --> HIST
+  UI["SharedComponents<br/>en los tres portales"] --> BIZ
+  UI --> ADMAPI
+</pre><figcaption>Figura 1b. Quién usa lo escrito. El Matching lee los pagos y el Rank Achievement lee la foto: por eso los dos corren después del residual, en el mismo job. La consolidación (semanal o al vuelo en Billing) convierte pagos en créditos. Las pantallas leen la foto a través de un único servicio de Repository.</figcaption></figure>
+
+<table class="compacta">
+  <thead><tr><th>Pieza</th><th>Proyecto</th><th>Capa</th><th>Para qué</th></tr></thead>
+  <tbody>
+    <tr><td><code>CalculateDailyResidualCommand</code> / <code>Handler</code></td><td><span class="proy api">CommissionEngine</span></td><td>Aplicación (MediatR, <code>Features/CalculateDailyResidual</code>)</td><td>El cálculo completo: reglas, foto, pagos y marca</td></tr>
+    <tr><td><code>ReglasDePeriodo</code></td><td><span class="proy api">CommissionEngine</span></td><td>Aplicación (<code>Features/Comun</code>)</td><td>Qué día se puede calcular, códigos de error, <code>FinDelDia</code>; común a residual, Matching, Presidential y Car</td></tr>
+    <tr><td><code>DailyResidualJob</code></td><td><span class="proy api">CommissionEngine</span></td><td>Jobs</td><td>Job nocturno: residual, Matching y Rank Achievement del día que cerró</td></tr>
+    <tr><td><code>DailyResidualConsolidationJob</code></td><td><span class="proy api">CommissionEngine</span></td><td>Jobs</td><td>Consolidación semanal en <code>CommissionEarnings</code></td></tr>
+    <tr><td><code>ResultadoDelJob</code>, <code>CalculoFallidoException</code></td><td><span class="proy api">CommissionEngine</span></td><td>Jobs</td><td>Qué resultado hace fallar un job (y que Hangfire lo reintente)</td></tr>
+    <tr><td><code>CommissionsController.CalculateDailyResidual</code></td><td><span class="proy api">CommissionEngine</span></td><td>API</td><td>Corrida manual (solo el día que cerró)</td></tr>
+    <tr><td><code>IDailyResidualJob</code></td><td><span class="proy datos">Repository</span></td><td>Jobs (interfaz)</td><td>Con ella se registra el recurrente, para que todos los servidores de Hangfire carguen el tipo</td></tr>
+    <tr><td><code>DailyPointsSnapshotWriter</code></td><td><span class="proy datos">Repository</span></td><td>Servicios / Commissions</td><td>Particiones, carga masiva, <code>SWITCH</code> y retención de 45 días</td></tr>
+    <tr><td><code>DailyPointsHistoryService</code></td><td><span class="proy datos">Repository</span></td><td>Servicios / Commissions</td><td>Lectura de la foto para pantallas (historial, días, árboles, piernas)</td></tr>
+    <tr><td><code>CandadoDeCalculo</code>, <code>TiposDelResidual</code></td><td><span class="proy datos">Repository</span></td><td>Servicios / Commissions</td><td>Una corrida a la vez; qué tipos son DTR y cuál paga cada rango</td></tr>
+    <tr><td><code>RangoActual</code>, <code>RankQualificationService</code>, <code>RankCaps</code></td><td><span class="proy datos">Repository</span></td><td>Servicios / Ranks</td><td>Calificación en bloque, rango actual y que persigue, topes por pierna y por rama</td></tr>
+    <tr><td><code>LegPointMaintenance</code></td><td><span class="proy datos">Repository</span></td><td>Servicios / Teams</td><td>Vacía la cola de piernas del binario antes de leer</td></tr>
+    <tr><td><code>DailyPointsSnapshot</code>, <code>DailyResidualEarning</code>, <code>CommissionPeriodRun</code></td><td><span class="proy dominio">Domain</span></td><td>Entidades / Commission</td><td>Foto, pago y marca del día</td></tr>
+    <tr><td><code>HoraNuevaYork</code></td><td><span class="proy comun">SharedKernel</span></td><td>Común</td><td>Única fuente de la hora del negocio y zona de los crons</td></tr>
+    <tr><td><code>CommissionsController</code>, <code>TeamController</code></td><td><span class="proy api">BizCenter</span></td><td>API</td><td>Endpoints del miembro del token, con <code>?day=</code></td></tr>
+    <tr><td><code>AdminMemberCommissionsController</code> y afines</td><td><span class="proy api">AdminAPI</span></td><td>API</td><td>Los mismos datos por miembro, para el admin</td></tr>
+    <tr><td><code>DualTeamResiduals</code>, <code>DailyPointsHistory</code>, <code>DailyResidualHistory</code>, <code>PointsDaySelector</code></td><td><span class="proy web">SharedComponents</span></td><td>Blazor</td><td>Un solo componente para BizCenter y admin</td></tr>
+    <tr><td><code>CommissionBalanceService</code></td><td><span class="proy api">Billing</span></td><td>Servicios / Recurring</td><td>Consolidación al vuelo al pagar una renovación con saldo</td></tr>
+    <tr><td><code>CalculateDailyResidualHandlerTests</code> y otras</td><td><span class="proy prueba">CommissionEngine.Tests</span> <span class="proy prueba">BizCenter.Tests</span></td><td>Pruebas</td><td>Ver §11</td></tr>
+  </tbody>
+</table>
+
+<!-- ═════════════════════════════ 3 ═════════════════════════════ -->
+<h2>3. Arquitectura y estándares de los servicios involucrados</h2>
+<p>El esquema general (Domain → Repository → servicios API, MediatR, <code>ApiResponse&lt;T&gt;</code>, migraciones al arrancar) está en la parte <b>00 · Arquitectura general</b>. Aquí solo lo que importa para esta parte, verificado en el código.</p>
+
+<h3>CommissionEngine</h3>
+<ul>
+  <li><b>Features con MediatR.</b> Cada cálculo es una carpeta en <code>Features/</code> con su <code>Command</code> (record que implementa <code>IRequest&lt;Result&lt;CalculationResultResponse&gt;&gt;</code>) y su <code>Handler</code>. <code>Program.cs</code> registra los manejadores del ensamblado y un único comportamiento de tubería, <code>ErrorHandlingBehavior</code> (de <code>SharedKernel.Server</code>), que convierte cualquier excepción en <code>INTERNAL_ERROR</code>.</li>
+  <li><b>Errores como resultado, no como excepción.</b> El manejador devuelve <code>Result.Failure(código, mensaje)</code>. El controlador lo traduce a <code>400</code> con <code>ApiResponse.Fail</code>; el job lo traduce a excepción con <code>ResultadoDelJob</code> para que Hangfire lo marque fallido.</li>
+  <li><b>Controlador delgado.</b> <code>CommissionsController</code> solo manda el comando. Los endpoints de cálculo piden rol <code>SuperAdmin,Admin</code>.</li>
+  <li><b>Hangfire.</b> Almacenamiento en SQL Server, un servidor que solo atiende la cola <code>commissions</code> (<code>Hangfire:WorkerCount</code>, 5 por defecto). Los recurrentes se registran al arrancar, con cola explícita y <code>TimeZone = HoraNuevaYork.Zona</code>. El panel lleva <code>HangfireAdminAuthorizationFilter</code> (Admin o SuperAdmin).</li>
+  <li><b>Interfaz del job en Repository.</b> El planificador de recurrentes corre en el servidor de <i>cada</i> servicio y necesita cargar el tipo. Por eso <code>daily-residual</code> se registra con <code>IDailyResidualJob</code> (Repository), y solo CommissionEngine, el único que escucha <code>commissions</code>, resuelve la clase.</li>
+  <li><b>Hora.</b> <code>IDateTimeProvider.Now</code> devuelve <code>HoraNuevaYork.Ahora</code>; nunca la hora del servidor.</li>
+  <li><b>Migraciones automáticas</b> al arrancar (<code>db.Database.MigrateAsync()</code>).</li>
+</ul>
+
+<h3>Repository</h3>
+<ul>
+  <li>Guarda el <code>AppDbContext</code>, las configuraciones EF, las migraciones y los servicios compartidos. Las clases que tocan SQL Server directamente (escritor de la foto, candado) comprueban <code>IsSqlServer()</code> y tienen un camino en memoria para las pruebas.</li>
+  <li>Las reglas que deben dar el mismo número en varios sitios viven aquí una sola vez: <code>RangoActual</code> (el residual y la fila "de ahora" de la pantalla), <code>RankCaps</code> (calificación y asistente), <code>TiposDelResidual</code> (cálculo, consolidación semanal y Billing).</li>
+</ul>
+
+<h3>BizCenter y AdminAPI</h3>
+<ul>
+  <li>Registran el mismo <code>IDailyPointsHistoryService</code> (<code>BizCenter/Program.cs</code> y <code>AdminAPI/Program.cs</code>). La diferencia es de quién son los datos: el BizCenter usa el miembro del token; el admin, el de la ruta.</li>
+  <li>Las respuestas van en <code>ApiResponse&lt;T&gt;</code>. Los árboles reciben <code>?day=yyyy-MM-dd</code> para pintar un día pasado.</li>
+</ul>
+
+<h3>SharedComponents</h3>
+<p>Un solo componente Blazor (<code>DualTeamResiduals.razor</code>) sirve al BizCenter web, a la app MAUI y al admin. Lo específico de cada portal (a qué API llama) se inyecta. Los textos están en <code>SharedResources*.resx</code> (claves <code>Points.*</code>, 9 idiomas).</p>
+
+<div class="caja porque"><span class="etiqueta">Por qué este estándar</span>
+<p>El residual mueve dinero todas las noches sin nadie mirando. Por eso: errores como <code>Result</code> con código (el job decide si es falla o es esperado), reglas en un solo sitio (lo que ve el ambassador es lo que se pagó) e interfaz del job en Repository (un recurrente envenenado deja sin residual, sin Matching y sin Rank Achievement a todo el mundo, y ya pasó).</p></div>
+
+<!-- ═════════════════════════════ 4 ═════════════════════════════ -->
+<h2 class="salto">4. Cómo funciona, paso a paso, y por qué</h2>
+
+<h3>4a. La corrida de las 00:30</h3>
+<p>A las 00:30 de Nueva York, Hangfire lanza <code>DailyResidualJob</code>. El job calcula <code>dia = ayer</code> (<code>ReglasDePeriodo.DiaCerrado</code>) y se lo pasa explícito a los tres cálculos.</p>
+
+<figure><pre class="mermaid">
+sequenceDiagram
+  autonumber
+  participant HF as Hangfire
+  participant J as DailyResidualJob
+  participant H as ResidualHandler
+  participant SQL as SQL Server
+  participant W as SnapshotWriter
+  HF->>J: 00:30 NY, cola commissions
+  J->>J: dia = ayer NY
+  J->>H: CalculateDailyResidualCommand(dia)
+  H->>SQL: Vaciar DualLegDeltas, espera hasta 120 s
+  H->>H: ¿dia es ayer? si no, error de periodo
+  H->>SQL: sp_getapplock comisiones:DailyResidual
+  H->>SQL: ¿marca del dia o pagos ese dia?
+  H->>SQL: Tipos DTR activos, ¿dos con el mismo rango?
+  H->>SQL: Lecturas planas de perfiles, stats, arboles, membresias
+  H->>SQL: Calificacion en bloque de todos
+  H->>H: Por miembro, fila de foto, rango y pago
+  H->>H: Aportes a upline y sponsor
+  H->>W: WriteAsync(dia, foto)
+  W->>SQL: Carga, clave, TRUNCATE y SWITCH, dias viejos
+  H->>SQL: Un SaveChanges con pagos Pending y marca
+  H-->>J: Result con registros y total
+  J->>J: Matching Bonus(dia)
+  J->>J: Rank Achievement(dia)
+  J-->>HF: termina, o lanza si hubo error real
+</pre><figcaption>Figura 2. Secuencia de la corrida nocturna. Los pasos 4 a 8 son las barreras: si alguna falla, no se escribe nada. El paso 14 (la foto) va antes del 15 (dinero y marca): si la foto falla, el día queda limpio para reintentar.</figcaption></figure>
+
+<h4>Las barreras, en el orden del código</h4>
+<table class="compacta">
+  <thead><tr><th>#</th><th>Comprobación</th><th>Si falla</th><th>Por qué existe</th></tr></thead>
+  <tbody>
+    <tr><td>1</td><td>Vaciar la cola de piernas (<code>LegPointMaintenance.DrainAsync</code>, 120 s)</td><td>Excepción → <code>INTERNAL_ERROR</code></td><td>Las piernas del binario se actualizan en diferido; sin vaciar, se pagaría con piernas viejas</td></tr>
+    <tr><td>2</td><td>El día es ayer (<code>ValidarDiaDelResidual</code>)</td><td><code>FUTURE_PERIOD</code>, <code>PERIOD_NOT_CLOSED</code>, <code>PERIOD_NOT_RECOMPUTABLE</code></td><td>El cálculo lee el estado de ahora. Un día futuro además borraría fotos reales con la limpieza de 45 días</td></tr>
+    <tr><td>3</td><td>Candado libre (<code>CandadoDeCalculo</code>, sin espera)</td><td><code>CALCULATION_IN_PROGRESS</code></td><td>El job y el endpoint, o dos instancias, podrían pagar dos veces y pisarse la tabla de carga</td></tr>
+    <tr><td>4</td><td>El día no está calculado (marca o pagos con <code>EarnedDate</code> ese día)</td><td><code>ALREADY_CALCULATED</code></td><td>Idempotencia. La segunda condición cubre los días anteriores a que existiera la marca</td></tr>
+    <tr><td>5</td><td>No hay dos DTR activos con el mismo <code>CurrentRank</code></td><td><code>AMBIGUOUS_RESIDUAL_TYPES</code> con los Ids</td><td>No hay forma correcta de elegir cuál paga: se frena en vez de adivinar</td></tr>
+  </tbody>
+</table>
+
+<div class="caja porque"><span class="etiqueta">Por qué funciona así: lecturas planas</span>
+<p>El manejador no carga entidades con <code>Include</code>. Lee cada tabla una vez, solo con las columnas que necesita, y arma diccionarios en memoria (<code>MemberId → datos</code>). Traer la entidad entera con el join tardaba 12 s con el millón. La calificación en bloque hace lo mismo: con 20 000 miembros o más (<code>FullScanThreshold</code>) recorre cada tabla de corrido en lugar de consultas <code>IN</code> por trozos.</p></div>
+
+<h3>4b. Quién cobra y cuánto</h3>
+<p>Para cada miembro se arma una fila de foto. Si es ambassador, se evalúa su rango; si además está activo y tiene puntos de equipo, cobra.</p>
+
+<figure class="alto"><pre class="mermaid">
+flowchart TB
+  A["Miembro"] --> F["Fila de foto, siempre"]
+  F --> T{"¿Ambassador?"}
+  T -- no --> X1["Sin rango ni pago"]
+  T -- sí --> R{"¿Califica rango?"}
+  R -- no --> X2["Sin rango ni pago"]
+  R -- sí --> S{"¿Activo y con puntos?"}
+  S -- no --> X3["Rango en foto, sin pago"]
+  S -- sí --> K{"¿DTR activo del rango?"}
+  K -- no --> X4["Rango en foto, sin pago"]
+  K -- sí --> M{"¿Amount mayor que 0?"}
+  M -- no --> X5["Sin pago"]
+  M -- sí --> P["Pago Pending = Amount"]
+</pre><figcaption>Figura 3. Decisión por miembro, en el orden del código. "Califica rango" se prueba de mayor a menor y se queda con el primero. "Activo y con puntos" es <code>Status = Active</code> y <code>DualTeamPoints</code> o <code>EnrollmentPoints</code> mayor que 0. El pago se fecha a las 23:59:59 del día. Calificar un rango exige la puerta universal y los ejes del requisito (Dual Team con tope por pierna, Enrollment Team con tope por rama, puntos personales). El monto es fijo por rango: no hay porcentajes ni prorrateo.</figcaption></figure>
+
+<div class="ejemplo">
+<h4>Ejemplo numérico: Ana, un día cualquiera</h4>
+<p>Datos de Ana al corte (inventados para el ejemplo; los requisitos y montos son los del seed y la base local):</p>
+<table class="compacta">
+  <thead><tr><th>Dato</th><th>Valor</th></tr></thead>
+  <tbody>
+    <tr><td>Tipo y estado</td><td>Ambassador, <code>Active</code></td></tr>
+    <tr><td>Patrocinados directos / PCP (puntos de clientes personales)</td><td>3 / 9</td></tr>
+    <tr><td>Puntos personales</td><td>4</td></tr>
+    <tr><td>Piernas del Dual Team (izquierda / derecha)</td><td>260 / 140</td></tr>
+    <tr><td>Ramas del Enrollment Team (EnrollmentPoints de cada patrocinado directo)</td><td>90 · 60 · 30 (total 180)</td></tr>
+  </tbody>
+</table>
+<p><b>Paso 1. Puerta universal.</b> <span class="formula">(patrocinados ≥ 3 Y PCP ≥ 9) O PCP ≥ 12  →  (3 ≥ 3 Y 9 ≥ 9) = sí</span></p>
+<p><b>Paso 2. Se prueban los rangos de mayor a menor.</b> Mostramos los dos que deciden:</p>
+<table class="compacta">
+  <thead><tr><th>Rango</th><th>Requisito</th><th>Tope</th><th>Cuenta</th><th>¿Califica?</th></tr></thead>
+  <tbody>
+    <tr><td>Titanium</td><td>DT 350 y ET 175</td><td>pierna: 0,5 × 350 = 175</td><td>DT = mín(260,175) + mín(140,175) = 175 + 140 = <b>315</b> &lt; 350</td><td>No</td></tr>
+    <tr><td>Platinum</td><td>ET 175</td><td>rama: 0,5 × 175 = 87,5 → 88</td><td>ET = mín(90,88) + 60 + 30 = 178 → hasta el umbral = <b>175</b> ≥ 175</td><td><b>Sí</b></td></tr>
+  </tbody>
+</table>
+<p><b>Paso 3. Pago.</b> Ana está <code>Active</code> y tiene puntos de equipo. El tipo DTR activo con <code>CurrentRank = 3</code> es "DTR - Platinum", <code>Amount = 15</code>. Se crea un <code>DailyResidualEarning</code> de <b>15 USD</b>, <code>Pending</code>, con <code>EarnedDate</code> = día a las 23:59:59, <code>CurrentRankId</code> = Platinum, <code>EligibleEnrollmentTeamPoints = 175</code>.</p>
+<p><b>Paso 4. Rango que persigue.</b> El siguiente por encima: Titanium. Queda en <code>PursuedRankId</code>. A Ana le faltan 35 puntos elegibles de Dual Team: su pierna izquierda sobra (260 &gt; 175) y la derecha no llega.</p>
+<p><b>Paso 5. Lo que Ana aporta a su sponsor.</b> Si su sponsor califica Gold y persigue Platinum, la rama de Ana cuenta hasta el tope de Platinum: <span class="formula">AporteDeRama = mín(mín(180, 88), 175) = 88  →  EnrollmentPointsToUpline = 88</span> Es informativo: no cambia ningún pago.</p>
+<p><b>Variantes del mismo día:</b> si Ana estuviera <code>Inactive</code>, la foto guardaría Platinum y <code>ResidualAmount = 0</code>, sin pago. Si "DTR - Platinum" estuviera apagado, igual: rango en la foto, sin pago. Si tuviera PCP 8, no pasaría la puerta y no calificaría ningún rango.</p>
+</div>
+
+<div class="caja ojo"><span class="etiqueta">Ojo</span>
+<p>El seed de Platinum dice <code>SponsoredMembers = 2</code>, pero ese campo no se evalúa por rango: los patrocinados solo cuentan en la puerta universal (<code>RankQualificationService.Evaluate</code>). El redondeo del tope usa <code>Math.Round</code> de .NET (al par en el ,5): 87,5 da 88.</p></div>
+
+<h3>4c. La foto diaria y la escritura con SWITCH</h3>
+<p>La foto lleva una fila por miembro (activos, cancelados, sin membresía y clientes externos) con 35 columnas: estado, membresía, puerta, puntos, piernas, rango calificado, puntos que contaron, lo ganado, posición en los dos árboles y una copia de sus <code>MemberStatistics</code>. Con el millón son un millón de filas por noche.</p>
+
+<h4>El problema de rendimiento</h4>
+<p>Insertar un millón de filas directo en la tabla que leen las pantallas tardaba 53 s, y durante ese tiempo las lecturas de la foto esperaban. La solución es no tocar la tabla de las pantallas hasta el final:</p>
+
+<figure><pre class="mermaid">
+sequenceDiagram
+  autonumber
+  participant W as SnapshotWriter
+  participant C as Tabla de carga
+  participant T as DailyPointsSnapshots
+  W->>T: SPLIT RANGE, una frontera por dia de hoy a hoy mas 7
+  W->>C: DROP IF EXISTS y SELECT TOP 0 INTO, monton
+  W->>C: CHECK SnapshotDate = el dia
+  W->>C: SqlBulkCopy con TABLOCK, lotes de 50 000
+  W->>C: PRIMARY KEY CLUSTERED, PAGE, SORT_IN_TEMPDB
+  rect rgb(239, 246, 255)
+  Note over W,T: Una transaccion. Las pantallas solo esperan esto
+  W->>T: TRUNCATE de la particion del dia
+  W->>T: ALTER TABLE carga SWITCH TO particion del dia
+  end
+  W->>C: DROP TABLE IF EXISTS, en finally
+  W->>T: Dias anteriores a dia menos 44, TRUNCATE y MERGE RANGE
+</pre><figcaption>Figura 4. Escritura de la foto (<code>DailyPointsSnapshotWriter.WriteAsync</code>). Todo lo pesado (carga y ordenamiento) ocurre en una tabla que nadie lee. Lo único que toca la tabla de las pantallas es el recuadro azul: vaciar una partición y cambiarla por la carga, dos operaciones de metadatos.</figcaption></figure>
+
+<div class="caja porque"><span class="etiqueta">Por qué cada paso</span>
+<ul>
+  <li><b>Particiones adelantadas 7 días:</b> partir la última partición cuando ya tiene filas obliga a moverlas. Teniendo siempre fronteras vacías por delante, el <code>SPLIT</code> nunca mueve datos.</li>
+  <li><b>Montón + clave después:</b> cargar sin índice con <code>TABLOCK</code> es lo más rápido (registro mínimo en modelo <code>SIMPLE</code> o <code>BULK_LOGGED</code>). Después se ordena y comprime una sola vez, en paralelo.</li>
+  <li><b><code>CHECK</code> del día:</b> <code>SWITCH</code> solo acepta la tabla si SQL Server puede probar que todas sus filas caben en la partición destino.</li>
+  <li><b>Misma clave y compresión</b> que la tabla principal: también lo exige <code>SWITCH</code>. Si alguien agrega un índice a <code>DailyPointsSnapshots</code>, debe crearlo también en la carga (<code>IndexarCargaAsync</code>) o el <code>SWITCH</code> falla.</li>
+  <li><b>Retención por <code>MERGE</code>:</b> sacar un día viejo es vaciar su partición y fundir la frontera. No se borran filas una a una, no crece el log.</li>
+</ul></div>
+
+<table class="num compacta">
+  <thead><tr><th>Medición con 1 000 003 miembros (emulador, --medir-foto --foto-desglose)</th><th>Tiempo</th></tr></thead>
+  <tbody>
+    <tr><td>Foto completa (armar y escribir), modo <code>SoloFoto</code></td><td><b>67 s</b> (antes 126 s)</td></tr>
+    <tr><td>Calificación de todos</td><td>~22 s</td></tr>
+    <tr><td>Escritura sola (carga, clave, SWITCH, limpieza)</td><td>~22 s (antes 53 s)</td></tr>
+    <tr><td>Lecturas planas (diferencia aproximada)</td><td>~23 s</td></tr>
+    <tr><td>Pantallas de un día pasado, raíz y miembro mediano</td><td>0,00 a 0,12 s</td></tr>
+  </tbody>
+</table>
+
+<h4>Los 45 días</h4>
+<p><code>DiasQueSeGuardan = 45</code>. Cuando se escribe el día <i>D</i>, se conservan de <i>D − 44</i> a <i>D</i> y todo lo anterior sale. La clave agrupada es <code>(MemberId, SnapshotDate)</code>: los días de un miembro están juntos y salen con una sola búsqueda por rango, sin índices secundarios.</p>
+<div class="caja ojo"><span class="etiqueta">Ojo: 45 en la tabla, 44 en pantalla</span>
+<p>Las pantallas filtran desde <code>PrimerDiaConservado(hoy)</code> = hoy − 44, no desde ayer − 44. Después de la corrida, la tabla tiene 45 días (de hoy − 45 a ayer) y el historial muestra 44 días de foto más la fila "de ahora" calculada en vivo. El día más viejo se guarda pero no se ve.</p></div>
+
+<h4>Modo SoloFoto</h4>
+<p><code>CalculateDailyResidualCommand(dia, SoloFoto: true)</code> escribe la foto con lo que cada uno <i>habría</i> ganado y no crea pagos ni marca el día. Pasa por las mismas barreras. Solo lo usa el emulador (<code>EmulacionRecompra --medir-foto</code>), dentro de una transacción que se deshace; ni el job ni el endpoint lo exponen.</p>
+
+<h3>4d. Qué encadena después</h3>
+<p>Si el residual termina bien (o con <code>ALREADY_CALCULATED</code>), el mismo job corre, con el mismo <code>dia</code>:</p>
+<ol>
+  <li><b>Matching Bonus</b> (<code>CalculateMatchingBonusCommand(dia)</code>): paga sobre el residual de los downlines. Lee <code>DailyResidualEarnings</code> por <code>EarnedDate</code> dentro de ese día; por eso el pago se fecha a las 23:59:59 del día que cerró y no a la hora de la corrida. Hoy no hay tipos de Matching configurados (ver parte de Matching).</li>
+  <li><b>Rank Achievement</b> (<code>EvaluateRankAchievementsCommand(dia)</code>): cuenta días seguidos calificando cada rango con la foto de <code>DailyPointsSnapshots</code> de ese día.</li>
+</ol>
+<p>Un error real del residual (incluidos <code>CALCULATION_IN_PROGRESS</code>, <code>AMBIGUOUS_RESIDUAL_TYPES</code> e <code>INTERNAL_ERROR</code>) lanza <code>CalculoFallidoException</code> y <b>no</b> corre los otros dos: calcularían con datos que faltan. Un error del Matching o del Rank Achievement también hace fallar el job, pero después de correr los dos.</p>
+
+<h3>4e. Si un día falla: qué se recupera y qué no</h3>
+
+<figure class="bajo"><pre class="mermaid">
+stateDiagram-v2
+  [*] --> Abierto: empieza el día D
+  Abierto --> Calculable: medianoche de D+1
+  Calculable --> Calculado: corrida OK, foto y pagos y marca
+  Calculable --> Calculable: falla, Hangfire reintenta
+  Calculable --> SinMarca: foto escrita, falla el guardado
+  SinMarca --> Calculado: reintento reescribe la foto y guarda
+  Calculable --> Perdido: medianoche de D+2 sin éxito
+  SinMarca --> Perdido: medianoche de D+2 sin éxito
+  Calculado --> [*]
+  Perdido --> [*]
+  note right of Perdido
+    PERIOD_NOT_RECOMPUTABLE
+    sin foto, sin pagos, sin marca
+  end note
+</pre><figcaption>Figura 5. Vida de un día del residual. La ventana para calcular el día D va de la medianoche de D+1 a la medianoche de D+2 (hora de Nueva York). Dentro de esa ventana todo se puede repetir; fuera, el día ya no se puede calcular.</figcaption></figure>
+
+<table class="compacta">
+  <thead><tr><th>Dónde falla</th><th>Qué queda</th><th>Cómo se recupera</th></tr></thead>
+  <tbody>
+    <tr><td>Barreras (periodo, candado, tipos ambiguos)</td><td>Nada escrito</td><td>Corregir la causa y relanzar el job desde el panel de Hangfire o con el endpoint, antes de la medianoche</td></tr>
+    <tr><td>Escritura de la foto</td><td>Nada en la tabla principal; quizá una tabla <code>_Carga_</code> suelta</td><td>Reintento: la carga se recrea con <code>DROP IF EXISTS</code></td></tr>
+    <tr><td>Guardado de pagos y marca</td><td>Foto escrita, sin pagos ni marca (una sola transacción: o todo o nada)</td><td>Reintento: no hay marca, así que recalcula y la foto se reemplaza entera</td></tr>
+    <tr><td>Matching o Rank Achievement</td><td>Residual completo y marcado</td><td>Reintento: el residual responde <code>ALREADY_CALCULATED</code> y el job sigue con los otros dos</td></tr>
+    <tr><td>Todo el día sin éxito</td><td>Día perdido</td><td>No se puede con el código actual (ver riesgo abierto en §12)</td></tr>
+  </tbody>
+</table>
+
+<div class="caja riesgo"><span class="etiqueta">Ojo con los reintentos tardíos</span>
+<p>El job no guarda el día que intentaba: lo recalcula con <code>DiaCerrado(ahora)</code> en cada intento. Si Hangfire reintenta (política por defecto: la clase no declara <code>AutomaticRetry</code>) o alguien relanza después de la medianoche siguiente, ese intento calcula el <i>nuevo</i> ayer, no el día que falló. El día fallado no se reintenta solo: queda perdido sin aviso adicional. Vigilar el job fallido en el panel antes de que acabe el día.</p></div>
+
+<h3>4f. Consolidación semanal</h3>
+<figure class="bajo"><pre class="mermaid">
+stateDiagram-v2
+  [*] --> Pending: residual nocturno
+  Pending --> Pending: lunes, suma del miembro menor a 100
+  Pending --> Paid: lunes 3 a.m., suma mayor o igual a 100
+  Pending --> Paid: Billing paga una renovación con saldo
+  Paid --> [*]
+  note right of Paid
+    ConsolidatedIntoCommissionEarningId
+    PaymentDate, CommentedBy
+    1 CommissionEarning por miembro
+  end note
+</pre><figcaption>Figura 6. Estados de una fila de <code>DailyResidualEarnings</code>. El enum también tiene <code>Cancelled</code>, pero ningún código de esta parte lo asigna. El crédito que se crea en <code>CommissionEarnings</code> nace <code>Pending</code> y sigue el ciclo general de comisiones.</figcaption></figure>
+<ul>
+  <li><b>Corte:</b> solo las filas <code>Pending</code> con <code>Id ≤ MAX(Id)</code> al empezar. Lo que se escriba mientras corre queda para el lunes siguiente.</li>
+  <li><b>Por tandas de 5 000 miembros:</b> una inserción masiva de créditos y un solo <code>UPDATE</code> de sus filas, cada tanda en su transacción. Una tanda que falla se deshace y sus filas siguen <code>Pending</code>; al final el job lanza para que Hangfire lo reintente.</li>
+  <li><b>Tipo del crédito:</b> el DTR del rango más bajo (hoy el 7, "DTR - Silver"), activo o no: lo consolidado ya se ganó. Sin ningún DTR en la base, falla con un mensaje claro.</li>
+  <li><b>Al vuelo (Billing):</b> <code>CommissionBalanceService.ConsolidateDailyResidualAsync</code> hace lo mismo para un solo miembro cuando paga una renovación con saldo, con el mismo mínimo.</li>
+</ul>
+
+<h3>4g. Las pantallas del pasado</h3>
+<p>Con la foto, el ambassador puede ver un día pasado como era ese día:</p>
+<ul>
+  <li><b>Puntos por día</b> (<code>DailyPointsHistory.razor</code>): una fila por día de la foto con estado, membresía, puerta, puntos, piernas, rango y lo ganado, más la fila "de ahora", que calcula en vivo la calificación del miembro con la misma regla (<code>RangoActual</code>). La fila de ahora es la parte lenta de la pantalla; un día pasado es una lectura por clave.</li>
+  <li><b>Árbol binario y visualizador de inscripción con <code>?day=</code></b>: el selector (<code>PointsDaySelector.razor</code>) ofrece los días con foto. Con <code>day</code>, el servicio reemplaza puntos y estado de cada nodo por los de la foto; quien no tiene foto ese día sale con 0 y <code>unqualified</code>.</li>
+  <li><b>Piernas con tope de un día pasado</b>: el tope es el del rango que se perseguía <i>ese día</i> (<code>PursuedRankId</code>), con el mismo método en BizCenter y admin (<code>GetLegsWithCapAsync</code>).</li>
+</ul>
+
+<!-- ═════════════════════════════ 5 ═════════════════════════════ -->
+<h2>5. Modelo de datos</h2>
+<figure class="medio"><pre class="mermaid">
+erDiagram
+  MemberProfiles ||--o{ DailyPointsSnapshots : "una por día"
+  MemberProfiles ||--o{ DailyResidualEarnings : "cobra"
+  RankDefinitions ||--o{ DailyPointsSnapshots : "QualifiedRankId, PursuedRankId"
+  RankDefinitions ||--o{ DailyResidualEarnings : "CurrentRankId"
+  CommissionTypes ||--o{ CommissionEarnings : "tipo"
+  CommissionEarnings ||--o{ DailyResidualEarnings : "ConsolidatedInto"
+  CommissionPeriodRuns ||--o{ DailyResidualEarnings : "marca del día"
+  DailyPointsSnapshots {
+    date SnapshotDate PK
+    nvarchar MemberId PK
+    int AccountStatus
+    bit MeetsGate
+    int LeftLegPoints
+    int RightLegPoints
+    int EnrollmentPoints
+    int QualifiedRankId
+    int PursuedRankId
+    decimal ResidualAmount
+    nvarchar DualUplineId
+    tinyint DualSide
+    nvarchar EnrollmentSponsorId
+  }
+  DailyResidualEarnings {
+    bigint Id PK
+    nvarchar BeneficiaryMemberId
+    decimal Amount
+    datetime EarnedDate
+    int Status
+    int CurrentRankId
+    nvarchar ConsolidatedIntoCommissionEarningId
+  }
+  CommissionPeriodRuns {
+    bigint Id PK
+    nvarchar Bonus "DailyResidual"
+    datetime PeriodStart
+    int RecordsCreated
+    decimal TotalAmount
+  }
+  CommissionTypes {
+    int Id PK
+    bit IsActive
+    bit ResidualBased
+    int ResidualOverCommissionType
+    int CurrentRank
+    decimal Amount
+  }
+  CommissionEarnings {
+    nvarchar Id PK
+    int CommissionTypeId
+    decimal Amount
+    int Status
+  }
+</pre><figcaption>Figura 7. Tablas que importan, con sus columnas clave. Las relaciones son lógicas: ni la foto ni los pagos tienen llaves foráneas en la base (no frenan la carga masiva ni el borrado de particiones). <code>CommissionPeriodRuns</code> se relaciona con los pagos por el día, no por columna.</figcaption></figure>
+
+<table class="compacta">
+  <thead><tr><th>Tabla</th><th>Qué guarda</th><th>Claves e índices</th></tr></thead>
+  <tbody>
+    <tr><td><code>DailyPointsSnapshots</code></td><td>La foto: una fila por miembro y día, 35 columnas (15 de la migración <code>FotoDiariaDePuntos</code> y 20 de <code>FotoDiariaConArbolesYEstadisticas</code>). Valor al corte: lo que pasó durante el día no se ve</td><td>PK agrupada <code>(MemberId, SnapshotDate)</code> con <code>PAGE</code>; partición <code>pf_DailyPointsSnapshots (date) RANGE RIGHT</code> sobre <code>[PRIMARY]</code></td></tr>
+    <tr><td><code>DailyResidualEarnings</code></td><td>Un pago por ambassador y día que cobra; <code>Notes</code> lleva la fecha del periodo y <code>CreationDate</code> la hora de la corrida</td><td><code>(BeneficiaryMemberId, Status)</code>, <code>(EarnedDate)</code>, <code>(BeneficiaryMemberId, EarnedDate) INCLUDE (Amount, Status)</code></td></tr>
+    <tr><td><code>CommissionPeriodRuns</code></td><td>La marca "día calculado", también con cero pagos. La comparten Matching, Boost, Car, Presidential y Rank Achievement</td><td>Único <code>(Bonus, PeriodStart)</code>: segunda barrera contra el doble pago</td></tr>
+    <tr><td><code>CommissionTypes</code></td><td>Tipos DTR (Id 7 a 25): monto por rango y encendido. DTR = <code>ResidualBased</code>, no se paga en el alta, <code>ResidualOverCommissionType = 0</code></td><td>—</td></tr>
+    <tr><td><code>CommissionEarnings</code></td><td>El crédito consolidado del lunes</td><td>—</td></tr>
+    <tr><td>Lee: <code>MemberProfiles</code>, <code>MemberStatistics</code>, <code>DualTeamTree</code>, <code>GenealogyTree</code>, <code>MembershipSubscriptions</code>, <code>RankDefinitions</code>, <code>RankRequirements</code>, <code>GlobalParameters</code>, <code>DualLegDeltas</code>, <code>Orders</code></td><td>Universo, puntos, árboles, membresía activa, requisitos, puerta, cola de piernas, PCP y volumen</td><td>Detalle de columnas en <code>daily-residual.md</code> §4</td></tr>
+  </tbody>
+</table>
+
+<!-- ═════════════════════════════ 6 ═════════════════════════════ -->
+<h2>6. API y pantallas</h2>
+<table class="compacta">
+  <thead><tr><th>Endpoint</th><th>Servicio</th><th>Quién</th><th>Pantalla que lo usa</th></tr></thead>
+  <tbody>
+    <tr><td><code>POST /api/v1/commissions/calculate/daily-residual?periodDate=</code></td><td><span class="proy api">CommissionEngine</span></td><td>SuperAdmin, Admin</td><td>Ninguna; corrida manual (Swagger o herramienta). Solo acepta ayer</td></tr>
+    <tr><td><code>GET /hangfire</code></td><td><span class="proy api">CommissionEngine</span></td><td>Admin, SuperAdmin</td><td>Panel de Hangfire: ver y relanzar <code>daily-residual</code> y la consolidación</td></tr>
+    <tr><td><code>GET /api/v1/bizcenter/commissions/dual-residual/points-history</code></td><td><span class="proy api">BizCenter</span></td><td>Miembro del token</td><td>"Puntos por día" en <code>/team/residuals</code></td></tr>
+    <tr><td><code>GET …/dual-residual/daily?year=&amp;month=</code>, <code>…/chart</code>, <code>…/dual-residual</code></td><td><span class="proy api">BizCenter</span></td><td>Miembro del token</td><td>Historial de pagos, gráfico mensual y consolidaciones</td></tr>
+    <tr><td><code>GET /api/v1/bizcenter/team/points-days</code></td><td><span class="proy api">BizCenter</span></td><td>Miembro del token</td><td>Selector de día de los árboles</td></tr>
+    <tr><td><code>GET …/team/dual-tree/node/{id}?day=</code>, <code>…/stats/{id}?day=</code></td><td><span class="proy api">BizCenter</span></td><td>Token + permiso sobre el nodo</td><td>Árbol binario de un día pasado</td></tr>
+    <tr><td><code>GET …/team/enrollment/visualizer/children/{id}?day=</code></td><td><span class="proy api">BizCenter</span></td><td>Token</td><td>Visualizador de inscripción de un día pasado</td></tr>
+    <tr><td><code>GET /api/v1/admin/members/{memberId}/…</code> (las mismas rutas)</td><td><span class="proy api">AdminAPI</span></td><td>SuperAdmin, Admin</td><td>Perfil del miembro → Dual Team → Residuals</td></tr>
+    <tr><td><code>PUT /api/v1/admin/commission-types/{id}</code></td><td><span class="proy api">AdminAPI</span></td><td>SuperAdmin, Admin</td><td>Admin → Commission Types; rechaza dos DTR activos con el mismo rango</td></tr>
+  </tbody>
+</table>
+<p>Páginas: <code>/team/residuals</code> en <span class="proy web">BizCenterWeb</span> y <span class="proy web">BizCenterApp</span> (<code>DualTeamResidualsPage.razor</code>), y la pestaña Residuals del perfil en <span class="proy web">AdminWeb</span> (<code>AdminMemberProfile.razor</code>). Las tres montan <code>DualTeamResiduals.razor</code> de <span class="proy web">SharedComponents</span>. Lista completa con autorización y controladores: <code>daily-residual.md</code> §3.</p>
+
+<!-- ═════════════════════════════ 7 ═════════════════════════════ -->
+<h2>7. Procesos recurrentes y la noche</h2>
+<table class="compacta">
+  <thead><tr><th>Servicio</th><th>Job</th><th>Cron (NY)</th><th>Qué hace</th><th>Si falla</th></tr></thead>
+  <tbody>
+    <tr><td><span class="proy api">CommissionEngine</span></td><td><code>daily-residual</code></td><td><code>30 0 * * *</code></td><td>Residual, foto, Matching y Rank Achievement del día que cerró</td><td>Error real → job fallido, Hangfire reintenta. <code>ALREADY_CALCULATED</code> no es error. Sin éxito antes de la medianoche, el día se pierde</td></tr>
+    <tr><td><span class="proy api">CommissionEngine</span></td><td><code>daily-residual-consolidation</code></td><td><code>0 3 * * 1</code></td><td>Suma lo <code>Pending</code> por miembro y crea el crédito si llega al mínimo</td><td>La tanda con error queda <code>Pending</code>; el job lanza y se reintenta. Sin pérdida</td></tr>
+    <tr><td><span class="proy api">BizCenter</span></td><td><code>apply-dual-leg-deltas</code></td><td><code>* * * * *</code></td><td>Aplica la cola de piernas del binario</td><td>El residual la vacía igual al empezar (espera 120 s)</td></tr>
+  </tbody>
+</table>
+
+<figure><pre class="mermaid">
+gantt
+  title Noche del domingo 29 al lunes 30-nov, hora de Nueva York
+  dateFormat YYYY-MM-DD HH:mm
+  axisFormat %H:%M
+  section BizCenter
+  member-statistic-snapshot       :a1, 2026-11-29 23:30, 10m
+  member-country-snapshot         :a2, 2026-11-30 00:30, 10m
+  club-recognition                :a3, 2026-11-30 00:45, 10m
+  report-snapshot                 :a4, 2026-11-30 01:15, 10m
+  section CommissionEngine
+  daily-residual con foto         :crit, b1, 2026-11-30 00:30, 5m
+  Matching y Rank Achievement     :b2, after b1, 5m
+  presidential y car, solo día 1  :b3, 2026-11-30 01:00, 40m
+  boost-bonus                     :b4, 2026-11-30 02:00, 10m
+  car-bonus-sweep                 :b5, 2026-11-30 02:30, 10m
+  daily-residual-consolidation    :crit, b6, 2026-11-30 03:00, 10m
+  section RankEngine
+  rank-evaluation-sweep           :c1, 2026-11-30 03:30, 10m
+</pre><figcaption>Figura 8. Línea de tiempo de la noche. Las barras marcan la hora de arranque; su largo es indicativo (la foto mide 67 s con el millón). Lo crítico para esta parte son las dos barras rojas: el residual de las 00:30 cierra el día de ayer y la consolidación del lunes se apoya en el residual del domingo, ya calculado esa misma noche. El 23:30 es del día anterior.</figcaption></figure>
+
+<div class="caja porque"><span class="etiqueta">Por qué a las 00:30 y no a las 00:00</span>
+<p>Media hora de margen tras la medianoche de Nueva York para que terminen los movimientos del día que cerró (colas de estadísticas y de piernas). A las 00:30 "hoy" ya es el día nuevo, por eso el job pasa <code>ayer</code> explícito. La consolidación va el lunes a las 03:00 para tener ya escrito el residual del domingo.</p></div>
+
+<!-- ═════════════════════════════ 8 ═════════════════════════════ -->
+<h2>8. Reglas, parámetros y decisiones del negocio</h2>
+<table class="compacta">
+  <thead><tr><th>Regla / parámetro</th><th>Dónde vive</th><th>Valor actual</th></tr></thead>
+  <tbody>
+    <tr><td>Encender o apagar el residual o un rango</td><td><code>CommissionTypes.IsActive</code> (Id 7 a 25)</td><td>Todos encendidos (base local)</td></tr>
+    <tr><td>Monto por rango</td><td><code>CommissionTypes.Amount</code></td><td>Silver 4, Gold 10, Platinum 15, Titanium 25, Jade 40 … Black Royal 15 000 USD/día (tabla completa en el .md §6.2)</td></tr>
+    <tr><td>Qué tipo paga qué rango</td><td><code>CommissionTypes.CurrentRank</code> = <code>RankDefinitions.SortOrder</code></td><td>1 a 19</td></tr>
+    <tr><td>Requisitos y topes</td><td><code>RankRequirements</code> (primer requisito por <code>LevelNo</code>)</td><td>Silver ET 18 (tope 0,66); Gold ET 72; Platinum ET 175; Titanium DT 350 / ET 175 con tope 0,5</td></tr>
+    <tr><td>Puerta universal</td><td><code>GlobalParameters RankGate.*</code></td><td>3 patrocinados y 9 PCP, o 12 PCP</td></tr>
+    <tr><td>Mínimo de consolidación</td><td><code>GlobalParameters.DailyResidualConsolidationMinimum</code></td><td>100 (100 por defecto si falta)</td></tr>
+    <tr><td>Días de foto / días adelantados</td><td><code>DailyPointsSnapshotWriter</code> (código)</td><td>45 / 7</td></tr>
+    <tr><td>Qué día se puede calcular</td><td><code>ReglasDePeriodo.ValidarDiaDelResidual</code> (código)</td><td>Solo ayer en Nueva York</td></tr>
+  </tbody>
+</table>
+
+<div class="caja decision"><span class="etiqueta">Decisión del negocio (Nick, 28-nov-2026)</span>
+<p>Las comisiones se encienden y apagan <b>solo</b> con <code>CommissionTypes.IsActive</code>, desde la base o el admin; nunca con banderas de appsettings. Para el residual: si se apagan todos los DTR, el día se calcula igual (foto sin pagos, día marcado y aviso en <code>SkippedReasons</code>).</p></div>
+<div class="caja decision"><span class="etiqueta">Decisión del negocio (Nick, 29-nov-2026)</span>
+<p>Todo el sistema va en hora de Nueva York (con horario de verano), sin depender del servidor. El cron del residual pasó de UTC a 00:30 NY y el día que calcula es el que cerró en Nueva York.</p></div>
+<div class="caja decision"><span class="etiqueta">Decisión del negocio (Nick, 24-nov-2026)</span>
+<p>Todo lo lento se optimiza, diseñando para un millón de miembros o más. De ahí la escritura con <code>SWITCH</code>, las lecturas planas y la calificación en bloque: la foto bajó de 126 s a 67 s y las pantallas de un día pasado responden en menos de 0,12 s.</p></div>
+<div class="caja decision"><span class="etiqueta">Consecuencia aceptada (29-nov-2026, commit 063555f)</span>
+<p>Solo se calcula el día que acaba de cerrar, aunque eso implique que un día no calculado a tiempo se pierda. La alternativa (calcular un día pasado con los datos de hoy) pagaría mal.</p></div>
+<p class="pequeno">Columnas de <code>CommissionTypes</code> que el residual <b>no</b> usa: <code>TeamPoints</code>, <code>MaxTeamPointsPerBranch</code>, <code>EnrollmentTeam</code>, <code>PaymentDelayDays</code>, <code>IsEnrollmentBased</code>, <code>AmountPromo</code>. Cambiarlas no altera nada; los umbrales reales están en <code>RankRequirements</code>.</p>
+
+<!-- ═════════════════════════════ 9 ═════════════════════════════ -->
+<h2>9. Dónde revisar un error</h2>
+<table class="compacta">
+  <thead><tr><th>Síntoma</th><th>Dónde mirar</th><th>Causa típica</th></tr></thead>
+  <tbody>
+    <tr><td>Nadie cobró un día</td><td>Panel de Hangfire (<code>daily-residual</code>: ¿falló?, ¿tiene <code>NextExecution</code>?); log <code>DailyResidual failed: [código]</code>; <code>CommissionPeriodRuns</code> con <code>Bonus = 'DailyResidual'</code></td><td>Job fallido sin corregir, recurrente envenenado, o todos los DTR apagados (<code>RecordsCreated = 0</code>)</td></tr>
+    <tr><td><code>AMBIGUOUS_RESIDUAL_TYPES</code></td><td>Consulta de DTR activos agrupados por <code>CurrentRank</code> (en el .md §6.2)</td><td>Alguien activó un DTR por SQL; apagar uno y relanzar antes de la medianoche</td></tr>
+    <tr><td><code>CALCULATION_IN_PROGRESS</code></td><td><code>sys.dm_tran_locks</code> con <code>resource_type = 'APPLICATION'</code></td><td>Job y endpoint a la vez; Hangfire reintenta solo</td></tr>
+    <tr><td><code>PERIOD_NOT_RECOMPUTABLE</code></td><td>—</td><td>Se pidió un día anterior a ayer: ya no se puede</td></tr>
+    <tr><td>A un miembro no le pagaron</td><td>Su fila en <code>DailyPointsSnapshots</code> de ese día, en orden: <code>MemberType</code>, <code>AccountStatus</code>, <code>MeetsGate</code>, <code>QualifiedRankId</code>, puntos, <code>ResidualAmount</code>. En pantalla: admin → perfil → Residuals → Puntos por día</td><td>Inactivo, sin puerta, sin rango, o rango con tipo apagado</td></tr>
+    <tr><td>Paga un rango distinto al del dashboard de rangos</td><td><code>QualifiedRankId</code> de la foto</td><td>Es lo esperado: el residual paga el rango actual, no el de por vida</td></tr>
+    <tr><td>Quedó <code>DailyPointsSnapshots_Carga_yyyyMMdd</code></td><td><code>sys.tables</code> con ese prefijo</td><td>Proceso muerto entre la carga y el <code>finally</code>; se borra si corre el mismo día, si no <code>DROP</code> a mano sin corrida en curso</td></tr>
+    <tr><td>Error en <code>SWITCH</code></td><td>Estructura de <code>DailyPointsSnapshots</code> contra <code>IndexarCargaAsync</code></td><td>Se agregó un índice o columna a la tabla sin tocar el escritor</td></tr>
+    <tr><td>Más de 45 días en la tabla</td><td><code>sys.partition_range_values</code> de <code>pf_DailyPointsSnapshots</code></td><td>Los días viejos solo salen cuando corre el escritor</td></tr>
+    <tr><td>Lock o timeout al empezar</td><td><code>DualLegDeltas</code>, <code>DualLegDeltaDeadLetters</code>, job <code>apply-dual-leg-deltas</code></td><td>La cola de piernas no se vació en 120 s</td></tr>
+    <tr><td>La consolidación no pasa</td><td>Log <code>DailyResidualConsolidationJob: completed — consolidated=…</code></td><td>Suma bajo el mínimo, tanda fallida o ningún DTR en la base</td></tr>
+    <tr><td>"Puntos por día" lenta</td><td>Emulador <code>--medir-foto --sql-lentos</code></td><td>La fila "de ahora" calcula en vivo; los días pasados son lectura por clave</td></tr>
+  </tbody>
+</table>
+
+<!-- ═════════════════════════════ 10 ═════════════════════════════ -->
+<h2>10. Dónde modificar</h2>
+<table class="compacta">
+  <thead><tr><th>Quiero cambiar…</th><th>Archivo / tabla / pantalla</th><th>Prueba que lo cubre</th></tr></thead>
+  <tbody>
+    <tr><td>Monto de un rango</td><td><code>CommissionTypes.Amount</code> (admin → Commission Types); para bases nuevas, seed <code>CommissionTypeSeedConfiguration.cs</code> + migración</td><td><code>CalculateDailyResidualHandlerTests</code></td></tr>
+    <tr><td>Encender o apagar</td><td><code>CommissionTypes.IsActive</code></td><td><code>Con_todos_los_tipos_apagados_escribe_la_foto_sin_pagos_y_marca_el_dia</code></td></tr>
+    <tr><td>Qué es un DTR o qué tipo paga qué rango</td><td><code>TiposDelResidual.cs</code>; <code>CommissionTypes.CurrentRank</code></td><td><code>Dos_tipos_activos_con_el_mismo_rango_…</code>, <code>Un_tipo_de_Matching_no_cuenta_…</code></td></tr>
+    <tr><td>Requisitos o topes</td><td><code>RankRequirements</code>; fórmula en <code>RankCaps.cs</code></td><td><code>Los_puntos_por_encima_del_tope_…</code>, <code>Titanium_pide_tambien_Enrollment_Team</code> + pruebas de rango</td></tr>
+    <tr><td>Condición de pago</td><td><code>CalculateDailyResidualHandler.cs</code> (bloque <code>cobra</code>)</td><td><code>CalculateDailyResidualHandlerTests</code></td></tr>
+    <tr><td>Rango que persigue y aportes</td><td><code>RangoActual.Persigue</code>, <code>AporteDePierna</code>, <code>AporteDeRama</code></td><td><code>La_foto_guarda_sponsor_upline_pierna_…</code></td></tr>
+    <tr><td>Días de retención</td><td><code>DailyPointsSnapshotWriter.DiasQueSeGuardan</code> + textos <code>Points.HistoryTitle</code> en los 9 <code>.resx</code></td><td><code>La_foto_de_un_dia_se_reemplaza_…</code>, <code>FotoDiariaDePuntosTests</code></td></tr>
+    <tr><td>Agregar una columna a la foto</td><td>Entidad, configuración, migración, armado en el manejador <b>y</b> el escritor (<code>Estructura()</code> y la fila de <code>CargarAsync</code>). Si falta en el escritor queda en su valor por defecto sin error</td><td><code>En_SQL_Server_reescribir_un_dia_…</code></td></tr>
+    <tr><td>Agregar un índice a la foto</td><td>Migración <b>y</b> <code>IndexarCargaAsync</code></td><td>Prueba de SQL Server de <code>FotoDiariaDePuntosTests</code></td></tr>
+    <tr><td>Horario o registro del job</td><td><code>CommissionEngine/Program.cs</code> (<code>RecurringJob.AddOrUpdate</code>)</td><td><code>DailyResidualJobTests</code>, <code>RegistroDelResidualTests</code>, <code>RegistroDeLosJobsTests</code></td></tr>
+    <tr><td>Qué día se puede calcular</td><td><code>ReglasDePeriodo.ValidarDiaDelResidual</code></td><td><code>Solo_se_calcula_el_dia_que_acaba_de_cerrar</code></td></tr>
+    <tr><td>Qué hace fallar el job</td><td><code>ResultadoDelJob.Esperados</code>, <code>DailyResidualJob.cs</code></td><td><code>JobsQueFallanTests</code></td></tr>
+    <tr><td>Mínimo o tipo de la consolidación</td><td><code>GlobalParameters</code>; <code>TiposDelResidual.TipoDeConsolidacionAsync</code></td><td><code>DailyResidualConsolidationJobTests</code>, <code>JobsQueFallanTests</code></td></tr>
+    <tr><td>Pantallas del pasado</td><td><code>DailyPointsHistoryService.cs</code>, <code>DailyPointsHistory.razor</code></td><td><code>FotoDiariaDePuntosTests</code></td></tr>
+  </tbody>
+</table>
+
+<!-- ═════════════════════════════ 11 ═════════════════════════════ -->
+<h2>11. Pruebas</h2>
+<table class="compacta">
+  <thead><tr><th>Proyecto / clase</th><th>Pruebas</th><th>Qué cubre</th><th>Base</th></tr></thead>
+  <tbody>
+    <tr><td><span class="proy prueba">CommissionEngine.Tests</span> <code>CalculateDailyResidualHandlerTests</code></td><td>20</td><td>Reglas de pago, topes, rango más alto, puerta, externos, foto completa, aportes, <code>SoloFoto</code>, marca, tipos ambiguos, días permitidos, 45 días</td><td>En memoria</td></tr>
+    <tr><td><code>DailyResidualJobTests</code></td><td>2</td><td>Día cerrado (cambio de mes, año, horario de verano); los tres cálculos reciben el mismo día</td><td>Mocks</td></tr>
+    <tr><td><code>JobsQueFallanTests</code></td><td>9</td><td>Qué falla el job y qué no; tipo de la consolidación (incluye otros jobs)</td><td>Mocks</td></tr>
+    <tr><td><code>RegistroDelResidualTests</code>, <code>RegistroDeLosJobsTests</code></td><td>2 + 3</td><td>Registro por interfaz, cola explícita, filtro del panel</td><td>Sin base</td></tr>
+    <tr><td><code>DailyResidualConsolidationJobTests</code></td><td>7</td><td>Mínimo, campos de pago, idempotencia, varios miembros</td><td>En memoria</td></tr>
+    <tr><td><code>SqlServerCandadoDeCalculoTests</code>, <code>SqlServerVaciarAntesDeLeerTests</code></td><td>1 + 1</td><td>Segunda corrida bloqueada; la cola de piernas se vacía antes de calcular</td><td>SQL Server</td></tr>
+    <tr><td><span class="proy prueba">BizCenter.Tests</span> <code>FotoDiariaDePuntosTests</code></td><td>5</td><td>Historial, árbol, visualizador y piernas de un día pasado; en SQL Server: reemplazo del día, salida de los 45, fronteras y columnas de la carga masiva</td><td>Mixta</td></tr>
+    <tr><td><code>DailyResidualHistoryTests</code>, <code>DailyResidualReportServiceTests</code>, <code>ResidualesDiariosEndpointTests</code>, <code>SqlServerResidualesTests</code></td><td>7 + 8 + 1 + 2</td><td>Historial de pagos por año y mes, totales, endpoint</td><td>Mixta</td></tr>
+    <tr><td><span class="proy prueba">Domain.Tests</span> <code>HoraNuevaYorkTests</code></td><td>11</td><td>UTC−5 / UTC−4, cambios de horario, mes distinto al de UTC</td><td>Sin base</td></tr>
+  </tbody>
+</table>
+<p class="pequeno">Cantidades contadas con grep de <code>[Fact]</code>, <code>[Theory]</code> y <code>[SqlServerFact]</code> en master b93fbb4.</p>
+<pre><code>dotnet test MLMConquerorGlobalEdition.CommissionEngine.Tests --filter "FullyQualifiedName~DailyResidual|FullyQualifiedName~JobsQueFallanTests|FullyQualifiedName~RegistroDe|FullyQualifiedName~SqlServerCandadoDeCalculoTests|FullyQualifiedName~SqlServerVaciarAntesDeLeerTests"
+dotnet test MLMConquerorGlobalEdition.BizCenter.Tests --filter "FullyQualifiedName~FotoDiariaDePuntosTests|FullyQualifiedName~DailyResidual|FullyQualifiedName~Residuales"
+dotnet test MLMConquerorGlobalEdition.Domain.Tests --filter "FullyQualifiedName~HoraNuevaYorkTests"</code></pre>
+<div class="caja ojo"><span class="etiqueta">Ojo con las pruebas de SQL Server</span>
+<p>Se saltan si no hay SQL Server alcanzable o la base no está migrada; la variable <code>MLM_TEST_SQLSERVER</code> cambia la conexión. Cada una abre una transacción y la deshace. La del escritor escribe días de 2031 y, dentro de su transacción, la limpieza de 45 días vacía todas las particiones anteriores. Al deshacerse no queda nada, pero <b>nunca</b> la apuntes a la base de escala ni a una remota.</p></div>
+
+<!-- ═════════════════════════════ 12 ═════════════════════════════ -->
+<h2>12. Riesgos y pendientes abiertos</h2>
+<div class="caja riesgo"><span class="etiqueta">Riesgo abierto: un día que no se calcula a tiempo se pierde</span>
+<p>Consecuencia aceptada de 063555f. Si el job de las 00:30 y sus reintentos fallan hasta la medianoche siguiente (por ejemplo, <code>AMBIGUOUS_RESIDUAL_TYPES</code> sin corregir), ese día queda sin pagos, sin foto y sin marca, y responde <code>PERIOD_NOT_RECOMPUTABLE</code>. Recuperarlo exigiría calcular con datos históricos, que hoy no existe. Además, un reintento después de la medianoche calcula el día nuevo, no el fallado (§4e).</p></div>
+<div class="caja riesgo"><span class="etiqueta">Pendiente operativo: limpiar recurrentes envenenados</span>
+<p>El registro por interfaz (34d64ee) corrige el código, pero en las bases donde <code>daily-residual</code> ya quedó sin <code>NextExecution</code> hay que limpiar los registros de Hangfire después de desplegar (SQL en el commit y en <code>rank-engine.md</code> §5.1). Otros recurrentes siguen con el mismo fallo, entre ellos <code>boost-bonus-sweep</code> de CommissionEngine (<code>README.md</code> §3).</p></div>
+<div class="caja riesgo"><span class="etiqueta">Abierto a propósito: consolidación al vuelo sin ningún DTR</span>
+<p>La semanal falla con un mensaje claro, pero Billing conserva el respaldo al tipo Id 1 para no frenar el cobro de una renovación. Solo ocurre si se borran todos los DTR de la base.</p></div>
+<p>Los demás riesgos de la lista del .md (§7.1, puntos 1 a 8) están <b>corregidos</b> desde el 29-nov: días pasados y futuros, doble corrida, días sin pagos sin marca, zona horaria, foto apagada con los tipos, piernas distintas entre portales y panel de Hangfire sin filtro.</p>
+
+<!-- ═════════════════════════════ 13 ═════════════════════════════ -->
+<h2>13. Glosario</h2>
+<table class="compacta">
+  <thead><tr><th>Término</th><th>Qué significa</th></tr></thead>
+  <tbody>
+    <tr><td>Residual diario (Daily Residual, DTR, Dual Team Residual)</td><td>Pago fijo por día según el rango actual del ambassador</td></tr>
+    <tr><td>Tipo DTR (<code>TiposDelResidual.Dtr</code>)</td><td><code>CommissionType</code> con <code>ResidualBased</code>, no pagado en el alta y <code>ResidualOverCommissionType = 0</code>. Uno por rango</td></tr>
+    <tr><td>Rango actual (<code>RangoActual.Evaluar</code>)</td><td>El más alto que califica con los números de hoy. Distinto del rango de por vida</td></tr>
+    <tr><td>Rango que persigue (<code>RangoActual.Persigue</code>, <code>PursuedRankId</code>)</td><td>El siguiente por encima del actual; el más bajo si no califica ninguno</td></tr>
+    <tr><td>Puerta universal (<code>MeetsGate</code>)</td><td>Condición previa a cualquier rango: patrocinados y PCP mínimos</td></tr>
+    <tr><td>PCP (<code>PersonalCustomerPoints</code>)</td><td>Puntos de la membresía activa propia y la de los patrocinados directos</td></tr>
+    <tr><td>Pierna (<code>LeftLegPoints</code>, <code>RightLegPoints</code>)</td><td>Puntos de cada lado del árbol binario (Dual Team)</td></tr>
+    <tr><td>Rama (<code>EnrollmentBranchPoints</code>)</td><td><code>EnrollmentPoints</code> de cada patrocinado directo en el árbol de inscripción</td></tr>
+    <tr><td>Tope (<code>RankCaps</code>)</td><td>Máximo que cuenta una pierna o rama para un rango: fracción × umbral</td></tr>
+    <tr><td>Puntos elegibles (<code>EligibleDualTeamPoints</code>, <code>EligibleEnrollmentTeamPoints</code>)</td><td>Los que contaron, con topes y hasta el umbral</td></tr>
+    <tr><td>Aporte (<code>DualTeamPointsToUpline</code>, <code>EnrollmentPointsToUpline</code>)</td><td>Lo que la pierna o rama de un miembro le cuenta a su upline o sponsor para el rango que este persigue. Informativo</td></tr>
+    <tr><td>Foto diaria (<code>DailyPointsSnapshots</code>)</td><td>Valor al corte de cada miembro, un día por partición, 45 días</td></tr>
+    <tr><td>Tabla de carga (<code>DailyPointsSnapshots_Carga_yyyyMMdd</code>)</td><td>Tabla temporal donde se arma la foto antes del <code>SWITCH</code></td></tr>
+    <tr><td><code>SWITCH</code>, <code>SPLIT RANGE</code>, <code>MERGE RANGE</code></td><td>Operaciones de metadatos de SQL Server para mover, crear y fundir particiones</td></tr>
+    <tr><td>Marca del día (<code>CommissionPeriodRuns</code>, <code>Bonus = 'DailyResidual'</code>)</td><td>Registro de que el día ya se calculó, también sin pagos</td></tr>
+    <tr><td>Candado (<code>CandadoDeCalculo</code>)</td><td><code>sp_getapplock</code> de sesión por bono, sin espera</td></tr>
+    <tr><td>Día cerrado (<code>ReglasDePeriodo.DiaCerrado</code>)</td><td>Ayer en Nueva York; el único que se puede calcular</td></tr>
+    <tr><td>Fin del día (<code>ReglasDePeriodo.FinDelDia</code>)</td><td>23:59:59 del día calculado; es el <code>EarnedDate</code> del pago</td></tr>
+    <tr><td>Consolidación</td><td>Paso de los pagos <code>Pending</code> a un solo <code>CommissionEarning</code> cuando suman el mínimo</td></tr>
+    <tr><td>Solo la foto (<code>SoloFoto</code>)</td><td>Modo de medición: foto sin pagos ni marca; solo el emulador</td></tr>
+    <tr><td>Cola de piernas (<code>DualLegDeltas</code>, <code>LegPointMaintenance</code>)</td><td>Cambios pendientes de las piernas del binario, aplicados en diferido</td></tr>
+    <tr><td>Recurrente envenenado</td><td>Job recurrente de Hangfire sin próxima ejecución tras fallar al cargar su tipo (<code>JobLoadException</code>)</td></tr>
+  </tbody>
+</table>
+
+<script>
+mermaid.initialize({ startOnLoad: true, theme: 'neutral', securityLevel: 'strict',
+  fontFamily: 'Segoe UI', flowchart: { htmlLabels: false, curve: 'basis' }, sequence: { mirrorActors: false },
+  gantt: { useWidth: 900 } });
+</script>
+</body>
+</html>

@@ -1,0 +1,395 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<title>Car Bonus</title>
+<link rel="stylesheet" href="../estilo.css">
+<style>@page { @top-left { content: "Car Bonus"; font: 8pt "Segoe UI", sans-serif; color: #6b7280; } }
+figure svg { max-height: 215mm; } figure.compacta svg { max-height: 135mm; }
+table.nw td:first-child code { white-space: nowrap; word-break: normal; }</style>
+<script src="https://cdn.jsdelivr.net/npm/mermaid@11.4.1/dist/mermaid.min.js"></script>
+</head>
+<body>
+
+<section class="portada">
+  <div>
+    <div class="serie">Documentación técnica interna · Parte 08</div>
+    <div class="titulo">Car Bonus</div>
+    <div class="bajada">Un monto fijo al mes para cada embajador Elite o Turbo que, al cierre del mes, tiene sus puntos personales y 1 000 puntos de equipo. Cómo se calcula, por qué se mira el mes con los datos de entonces y cómo lo ve el miembro.</div>
+  </div>
+  <div class="datos">
+    <p><span class="sello">INTERNO — NO VIAJA AL CLIENTE</span></p>
+    <p>Código de referencia: <b>master b93fbb4</b> · 30-nov-2026 (hora de Nueva York)</p>
+    <p>Servicios: <b>CommissionEngine, BizCenter, AdminAPI, Repository, Domain, SharedComponents</b> · Lectura estimada: <b>15 min</b></p>
+    <p>Base común: <b>04-comisiones-general</b> · Referencia exhaustiva: <b>docs/tecnico/comisiones-car.md</b></p>
+  </div>
+</section>
+
+<section class="indice">
+  <h1>Contenido</h1>
+  <ol>
+    <li>En una página</li>
+    <li>Dónde vive cada cosa (proyectos y relaciones)</li>
+    <li>Arquitectura y estándares de los servicios involucrados</li>
+    <li>Cómo funciona, paso a paso, y por qué</li>
+    <li>Modelo de datos</li>
+    <li>API y pantallas</li>
+    <li>Procesos recurrentes</li>
+    <li>Reglas, parámetros y decisiones del negocio</li>
+    <li>Dónde revisar un error</li>
+    <li>Dónde modificar</li>
+    <li>Pruebas</li>
+    <li>Riesgos y pendientes abiertos</li>
+    <li>Glosario</li>
+  </ol>
+</section>
+
+<!-- ============================================================ 1 -->
+<h2>1. En una página</h2>
+<div class="tarjetas">
+  <div class="tarjeta"><b>Qué hace</b><span>Paga 500 USD al mes (tipo 85) a cada embajador que al cierre del mes tiene al menos 6 puntos personales y 1 000 puntos de su equipo de inscripción.</span></div>
+  <div class="tarjeta"><b>Quién lo usa</b><span>Hangfire lo calcula; el embajador ve su progreso en <code>/commissions/car-bonus</code> del BizCenter; el admin, en la pestaña Car Bonus del perfil del miembro.</span></div>
+  <div class="tarjeta"><b>Cuándo corre</b><span>Día 1 de cada mes a las 01:30 NY (el mes que cerró) y un barrido diario a las 02:30 NY que recupera el mes anterior si faltó.</span></div>
+  <div class="tarjeta"><b>Dónde vive</b><span>Cálculo en <span class="proy api">CommissionEngine</span>; reglas compartidas en <span class="proy dominio">Domain</span> (<code>Constants/CarBonus.cs</code>); pantallas en <span class="proy web">SharedComponents</span> vía <span class="proy datos">Repository</span>.</span></div>
+  <div class="tarjeta"><b>Qué dispara</b><span>Una ganancia <code>Pending</code> por embajador calificado y una marca <code>Car</code> en <code>CommissionPeriodRuns</code> para el mes, aunque nadie califique.</span></div>
+  <div class="tarjeta"><b>Qué decide el negocio</b><span>Encendido (<code>IsActive</code> del tipo 85), monto, puntos personales y de equipo, y días hasta el pago, todo desde la pantalla de tipos del admin.</span></div>
+</div>
+
+<h3>Ideas clave</h3>
+<ul>
+  <li><b>Un mes se califica con los datos de ese mes.</b> Cuenta quien estaba activo el día 1 del mes siguiente a las 00:00 NY, reconstruido con <code>MembershipStatusHistories</code>, aunque hoy esté cancelado.</li>
+  <li><b>Solo meses cerrados.</b> El mes en curso o uno futuro se rechazan; sin fecha, el cálculo toma el mes que acaba de cerrar.</li>
+  <li><b>El equipo es todo el árbol de inscripción</b> por debajo del embajador, a cualquier profundidad, sin él mismo y sin tope por rama.</li>
+  <li><b>Una sola regla para cálculo y pantalla.</b> Puntos por nivel y quién es embajador viven en <code>Domain/Constants/CarBonus.cs</code>.</li>
+  <li><b>No hay ruta manual.</b> El Car solo corre por sus dos jobs de Hangfire.</li>
+</ul>
+
+<!-- ============================================================ 2 -->
+<h2 class="salto">2. Dónde vive cada cosa</h2>
+<figure><pre class="mermaid">
+flowchart TB
+  J["Hangfire: car-bonus día 1 01:30<br/>y car-bonus-sweep diario 02:30"]
+  H["CommissionEngine<br/>CalculateCarBonusHandler"]
+  UI["CarBonusReport (SharedComponents)<br/>BizCenterWeb, BizCenterApp, AdminWeb"]
+  API["BizCenter API y AdminAPI<br/>rutas car-bonus"]
+  R["Reglas y consultas únicas<br/>Domain CarBonus, SuscripcionesAlCorte,<br/>CurrentUnder, CandadoDeCalculo"]
+  CS["Repository CommissionsService"]
+  IN[("CommissionTypes 85, MembershipSubscriptions,<br/>MembershipStatusHistories, GenealogyTree")]
+  OUT[("CommissionEarnings y<br/>CommissionPeriodRuns Car")]
+  J --> H
+  UI --> API
+  API --> CS
+  H --> R
+  CS --> R
+  R -.-> IN
+  H -->|"escribe"| OUT
+  CS -.->|"lee"| OUT
+</pre><figcaption>Figura 1. El motor escribe; BizCenter y AdminAPI solo leen a través de CommissionsService. Mira que cálculo y pantallas pasan por la misma regla (Domain CarBonus) y la misma consulta de activas al corte: por eso la pantalla dice lo mismo que el pago.</figcaption></figure>
+
+<table>
+  <thead><tr><th>Pieza</th><th>Proyecto</th><th>Capa</th><th>Para qué</th></tr></thead>
+  <tbody>
+    <tr><td><code>CalculateCarBonusCommand</code> / <code>Handler</code></td><td><span class="proy api">CommissionEngine</span></td><td>Aplicación (MediatR)</td><td>El cálculo del mes</td></tr>
+    <tr><td><code>Jobs/CarBonusJob</code>, <code>Jobs/CarBonusSweepJob</code></td><td><span class="proy api">CommissionEngine</span></td><td>Hangfire</td><td>Mensual y barrido diario</td></tr>
+    <tr><td><code>Features/Comun/ReglasDePeriodo</code></td><td><span class="proy api">CommissionEngine</span></td><td>Aplicación</td><td>Mes cerrado; fecha de pago mensual (compartida con el Presidential)</td></tr>
+    <tr><td><code>Constants/CarBonus</code></td><td><span class="proy dominio">Domain</span></td><td>Constantes</td><td><code>TypeId = 85</code>, <code>CategoryId = 4</code>, <code>DefaultAmount = 500</code>, <code>PuntosDelNivel</code>, <code>EsEmbajador</code></td></tr>
+    <tr><td><code>Queries/SuscripcionesAlCorte</code></td><td><span class="proy datos">Repository</span></td><td>Consulta</td><td>Suscripciones activas en un momento del pasado</td></tr>
+    <tr><td><code>Queries/GenealogySubtree</code> (<code>CurrentUnder</code>, <code>NodeOfAsync</code>)</td><td><span class="proy datos">Repository</span></td><td>Consulta</td><td>Subárbol de inscripción por <code>hierarchyid</code></td></tr>
+    <tr><td><code>Interceptors/StatusHistoryInterceptor</code></td><td><span class="proy datos">Repository</span></td><td>Infraestructura EF</td><td>Escribe el historial de estados en cada <code>SaveChanges</code></td></tr>
+    <tr><td><code>Services/Commissions/CommissionsService</code> (métodos <code>GetCarBonus*</code>)</td><td><span class="proy datos">Repository</span></td><td>Servicio compartido</td><td>Progreso, embajadores, rama e historial para las pantallas</td></tr>
+    <tr><td><code>CommissionsController</code>, <code>Features/Commissions/GetCarBonus*</code></td><td><span class="proy api">BizCenter</span></td><td>API (MediatR)</td><td>Rutas del miembro</td></tr>
+    <tr><td><code>AdminMemberCommissionsController</code></td><td><span class="proy api">AdminAPI</span></td><td>API</td><td>Las mismas vistas para cualquier miembro</td></tr>
+    <tr><td><code>Components/Commissions/CarBonusReport.razor</code></td><td><span class="proy web">SharedComponents</span></td><td>UI Blazor</td><td>Un solo componente para los tres portales</td></tr>
+    <tr><td><code>Pages/CarBonus.razor</code></td><td><span class="proy web">BizCenterWeb</span> <span class="proy web">BizCenterApp</span></td><td>UI</td><td>Página <code>/commissions/car-bonus</code> (rol Ambassador)</td></tr>
+    <tr><td><code>AdminMemberProfile.razor</code></td><td><span class="proy web">AdminWeb</span></td><td>UI</td><td>Pestaña Car Bonus del perfil, con <code>ApiBaseUrl</code> del admin</td></tr>
+  </tbody>
+</table>
+
+<!-- ============================================================ 3 -->
+<h2>3. Arquitectura y estándares de los servicios involucrados</h2>
+<p>El CommissionEngine (arranque, carpetas <code>Features/</code>, MediatR, <code>Result</code> y <code>ApiResponse</code>, Hangfire en la cola <code>commissions</code>, migraciones al arrancar, <code>IDateTimeProvider</code> en hora de Nueva York, candado y marca de periodo, cuándo falla un job) está explicado en <b>04-comisiones-general §3</b>. El Car sigue la plantilla de cálculo por periodo de esa parte (figura 2) sin excepciones. Lo propio del Car:</p>
+<ul>
+  <li><b>Reglas en Domain, no en el motor.</b> Antes los puntos por nivel estaban copiados en el motor y en las pantallas; si se cambiaba uno solo, la pantalla y el pago dejaban de coincidir. Ahora <code>CarBonus.PuntosDelNivel</code> y <code>CarBonus.EsEmbajador</code> son la única fuente.</li>
+  <li><b>Consultas reutilizables en Repository.</b> <code>SuscripcionesAlCorte.ActivasAl</code> la usan también el Boost y las pantallas; <code>CurrentUnder</code> es la consulta de subárbol de toda la solución.</li>
+  <li><b>Lecturas de pantalla en un servicio compartido.</b> BizCenter y AdminAPI tienen handlers delgados que delegan en <code>CommissionsService</code>; la pantalla es un solo componente (<code>CarBonusReport</code>) al que el admin le cambia <code>ApiBaseUrl</code>. Componentes unificados: se programa una vez y sirve a cualquier portal.</li>
+  <li><b>Rendimiento.</b> El cálculo hace una lectura de suscripciones y una consulta que une árbol y activas; luego suma por tramos en memoria (§4.2). Nada de una consulta por embajador.</li>
+</ul>
+
+<!-- ============================================================ 4 -->
+<h2 class="salto">4. Cómo funciona, paso a paso, y por qué</h2>
+<h3>4.1 El cálculo de un mes</h3>
+<figure><pre class="mermaid">
+sequenceDiagram
+  participant H as Hangfire
+  participant J as CarBonusJob
+  participant C as Handler del Car
+  participant D as SQL Server
+  H->>J: día 1, 01:30 NY
+  J->>C: mes = Now menos 1 mes
+  C->>C: ¿mes cerrado?
+  C->>D: tipo 85 activo y categoría 4
+  C->>D: candado comisiones:Car
+  C->>D: ¿pagos del mes o marca Car?
+  C->>D: activas al cierre
+  C->>D: árbol unido con activas
+  C->>C: suma por tramos de Node
+  C->>D: un SaveChanges, pagos y marca
+  C-->>J: RecordsCreated, SkippedReasons
+  J-->>H: lanza solo si es error real
+</pre><figcaption>Figura 2. El job del día 1. Mira el orden: periodo, tipo, candado y marca antes de leer nada pesado; y un único guardado al final.</figcaption></figure>
+
+<table class="nw">
+  <thead><tr><th>Paso</th><th>Qué hace</th></tr></thead>
+  <tbody>
+    <tr><td>1. Periodo</td><td>Día 1 del mes pedido; sin fecha, <code>ReglasDePeriodo.MesCerrado</code>. Mes en curso → <code>PERIOD_NOT_CLOSED</code>; futuro → <code>FUTURE_PERIOD</code></td></tr>
+    <tr><td>2. Tipo</td><td>Tipo 85 con <code>IsActive</code> y <code>CommissionCategoryId = 4</code>; si no, <code>NO_CAR_BONUS_TYPE</code> (bono apagado)</td></tr>
+    <tr><td>3. Candado</td><td><code>CandadoDeCalculo</code> sobre <code>comisiones:Car</code>; ocupado → <code>CALCULATION_IN_PROGRESS</code></td></tr>
+    <tr><td>4. Ya calculado</td><td>Pagos del tipo 85 con <code>PeriodDate</code> en el mes, o marca <code>Car</code> con <code>PeriodStart</code> = día 1 → <code>ALREADY_CALCULATED</code></td></tr>
+    <tr><td>5. Activas</td><td><code>ActivasAl(corte = día 1 del mes siguiente)</code>. Nivel vigente por miembro = su suscripción activa con <code>CreationDate</code> más reciente</td></tr>
+    <tr><td>6. Embajadores</td><td>Miembros con alguna suscripción activa de nivel 3 (Elite) o 4 (Turbo). Si no hay: marca el mes con 0 pagos y termina</td></tr>
+    <tr><td>7. Equipo</td><td>Une <code>GenealogyTree.CurrentUnder(raíz)</code> con las activas, un registro por miembro, ordenado por <code>Node</code>, con suma acumulada de puntos</td></tr>
+    <tr><td>8. Por embajador</td><td>Puntos personales ≥ <code>PersonalPoints</code>; tiene <code>Node</code> (si no, se omite: "falla cerrado"); puntos del tramo sin los propios ≥ <code>TeamPoints</code></td></tr>
+    <tr><td>9. Pago</td><td><code>Amount</code> del tipo (o 500 si es nulo; si es ≤ 0 se omite); <code>Pending</code>; <code>PeriodDate</code> = día 1; <code>EarnedDate</code> = ahora; <code>PaymentDate = FechaDePagoMensual(mes, PaymentDelayDays)</code>; <code>Notes = car-bonus-yyyy-MM</code></td></tr>
+    <tr><td>10. Guardado</td><td>Pagos y marca en un solo <code>SaveChanges</code>. <code>SkippedReasons</code> dice por qué se omitió a cada embajador</td></tr>
+  </tbody>
+</table>
+
+<h3>4.2 Cómo se suma el equipo</h3>
+<p>El árbol de inscripción usa <code>hierarchyid</code>. Si se ordenan todos los miembros por su <code>Node</code>, el equipo de un nodo es un tramo contiguo: desde el propio nodo hasta su hermano siguiente. Con una suma acumulada, los puntos de ese tramo salen con una resta:</p>
+<figure class="compacta"><pre class="mermaid">
+flowchart LR
+  A["Miembros activos<br/>ordenados por Node"] --> B["Suma acumulada<br/>de puntos"]
+  B --> C["Tramo del embajador<br/>desde su Node hasta<br/>el hermano siguiente"]
+  C --> D["Equipo = acumulado hasta<br/>menos acumulado desde<br/>menos los propios"]
+</pre><figcaption>Figura 3. La suma por tramos. Mira que no hay una consulta por embajador: con cientos de miles de embajadores, cada suma es una búsqueda binaria y una resta.</figcaption></figure>
+<div class="caja porque"><span class="etiqueta">Por qué funciona así</span><p>Antes el equipo se armaba con <code>HierarchyPath.Contains</code> en memoria y se leía el nodo de cada embajador con un <code>IN</code> de cientos de miles de ids. Con la base de escala (un millón de miembros) el Car completo quedó en 28 s. Un miembro con dos nodos cuenta una sola vez, por el vigente.</p></div>
+
+<h3>4.3 "Al cierre del mes"</h3>
+<p>Una suscripción estaba activa al corte (día 1 del mes siguiente, 00:00 NY, exclusivo) si no está borrada, empezó antes del corte y su estado de entonces era <code>Active</code>. El estado de entonces es el <code>OldStatus</code> del <b>primer</b> cambio posterior al corte en <code>MembershipStatusHistories</code>; si no cambió después, el estado de hoy. La fila del alta (<code>OldStatus</code> nulo) se ignora para no esconder suscripciones importadas.</p>
+<div class="caja porque"><span class="etiqueta">Por qué funciona así</span><p>El barrido puede calcular un mes días después de cerrarse, y la pantalla deja mirar meses pasados. Si se usara el estado de hoy, alguien que canceló el día 5 dejaría de contar para un mes en el que sí estaba activo, y alguien que se activó después contaría de más. Deshacer los cambios posteriores al corte da la foto exacta sin guardar fotos mensuales.</p></div>
+
+<h3>4.4 El mes visto desde la pantalla</h3>
+<figure class="compacta"><pre class="mermaid">
+stateDiagram-v2
+  [*] --> EnCurso: mes actual
+  EnCurso --> SinCalcular: llega el día 1 siguiente
+  SinCalcular --> Calculado: job del día 1 o barrido
+  Calculado --> [*]
+  note right of SinCalcular: si ni el job ni el barrido<br/>lo cubren, se queda así
+  note right of Calculado: Pagado $X si cobró,<br/>o 0 pagos con marca
+</pre><figcaption>Figura 4. Estados del mes en CarBonusReport ("En curso", "Aún sin calcular", "Pagado $X"). Mira que "Calculado" sale de la marca o de los pagos: un mes sin ganadores también queda calculado.</figcaption></figure>
+
+<!-- ============================================================ 5 -->
+<h2 class="salto">5. Modelo de datos</h2>
+<figure><pre class="mermaid">
+erDiagram
+  CommissionTypes ||--o{ CommissionEarnings : "tipo 85"
+  MembershipSubscriptions ||--o{ MembershipStatusHistories : historial
+  GenealogyTree }o--|| MembershipSubscriptions : "por MemberId"
+  CommissionTypes {
+    int Id PK "85"
+    int CommissionCategoryId "4"
+    bool IsActive
+    decimal Amount "500"
+    int PersonalPoints "6"
+    int TeamPoints "1000"
+    int PaymentDelayDays "15"
+  }
+  MembershipSubscriptions {
+    string Id PK
+    string MemberId
+    int MembershipLevelId
+    int SubscriptionStatus
+    datetime StartDate
+    datetime CreationDate
+  }
+  MembershipStatusHistories {
+    long Id PK
+    string SubscriptionId
+    string MemberId
+    int OldStatus
+    int NewStatus
+    datetime ChangedAt
+  }
+  GenealogyTree {
+    string MemberId
+    hierarchyid Node
+  }
+  CommissionEarnings {
+    string Id PK
+    string BeneficiaryMemberId
+    int CommissionTypeId
+    decimal Amount
+    int Status
+    datetime PeriodDate "día 1"
+    datetime PaymentDate
+  }
+  CommissionPeriodRuns {
+    string Bonus "Car"
+    datetime PeriodStart "día 1"
+    int RecordsCreated
+    decimal TotalAmount
+  }
+</pre><figcaption>Figura 5. Lo que lee y escribe el Car (valores de la base local en comillas). Mira que el estado del pasado sale de MembershipStatusHistories, no de una foto: por eso importa que todo cambio de estado se guarde por EF.</figcaption></figure>
+
+<table class="nw">
+  <thead><tr><th>Tabla</th><th>Lee / escribe</th><th>Para qué</th></tr></thead>
+  <tbody>
+    <tr><td><code>CommissionTypes</code></td><td>Lee</td><td>Encendido, umbrales, monto y demora del tipo 85</td></tr>
+    <tr><td><code>MembershipSubscriptions</code></td><td>Lee</td><td>Quién estaba activo y con qué nivel</td></tr>
+    <tr><td><code>MembershipStatusHistories</code></td><td>Lee</td><td>Reconstruir el estado al corte</td></tr>
+    <tr><td><code>GenealogyTree</code></td><td>Lee</td><td>Equipo de inscripción por rango de <code>Node</code></td></tr>
+    <tr><td><code>CommissionEarnings</code></td><td>Lee y escribe</td><td>Pagos e idempotencia</td></tr>
+    <tr><td><code>CommissionPeriodRuns</code></td><td>Lee y escribe</td><td>Marca <code>Car</code> del mes, aunque no pague a nadie</td></tr>
+    <tr><td><code>MemberProfiles</code></td><td>Lee (pantallas)</td><td><code>EnrollDate</code> para el primer mes navegable</td></tr>
+    <tr><td><code>ErrorLogs</code></td><td>Escribe (indirecto)</td><td><code>CodeSection = CalculateCarBonusCommand</code> si el handler lanza</td></tr>
+  </tbody>
+</table>
+
+<!-- ============================================================ 6 -->
+<h2>6. API y pantallas</h2>
+<p>No hay ruta para lanzar el Car a mano: <code>CommissionEngine/Controllers/CommissionsController.cs</code> no la tiene. Las rutas son de lectura.</p>
+<table>
+  <thead><tr><th>Ruta</th><th>Servicio</th><th>Qué devuelve</th></tr></thead>
+  <tbody>
+    <tr><td><code>GET car-bonus/stats?month=yyyy-MM-01</code></td><td><span class="proy api">BizCenter</span> <span class="proy api">AdminAPI</span></td><td>Puntos de equipo y personales, si califica, si el mes se calculó y lo pagado. Sin <code>month</code>, el mes en curso</td></tr>
+    <tr><td><code>GET car-bonus/ambassadors?month=</code></td><td><span class="proy api">BizCenter</span> <span class="proy api">AdminAPI</span></td><td>El equipo de inscripción activo al cierre, con sus puntos</td></tr>
+    <tr><td><code>GET car-bonus/ambassadors/{id}/branch?month=</code></td><td><span class="proy api">BizCenter</span> <span class="proy api">AdminAPI</span></td><td>Detalle de una rama. En el BizCenter, <code>IDownlineGuard.PuedeVerRamaDePatrocinioAsync</code>: si no es de su red, 403</td></tr>
+    <tr><td><code>GET car-bonus?page&amp;pageSize&amp;from&amp;to</code></td><td><span class="proy api">BizCenter</span> <span class="proy api">AdminAPI</span></td><td>Historial paginado de pagos del Car</td></tr>
+  </tbody>
+</table>
+<p>Bases: BizCenter <code>api/v1/bizcenter/commissions</code> (autenticado; el miembro sale del token). Admin <code>api/v1/admin/members/{memberId}/commissions</code> (SuperAdmin, Admin; la rama no se valida contra el <code>memberId</code>, el rol ya lo permite).</p>
+<table>
+  <thead><tr><th>Portal</th><th>Dónde</th><th>Proyecto</th></tr></thead>
+  <tbody>
+    <tr><td>BizCenter web</td><td><code>/commissions/car-bonus</code> (rol Ambassador)</td><td><span class="proy web">BizCenterWeb</span> → <code>CarBonusReport</code></td></tr>
+    <tr><td>BizCenter app</td><td>Página Car Bonus</td><td><span class="proy web">BizCenterApp</span> → <code>CarBonusReport</code></td></tr>
+    <tr><td>Admin</td><td>Perfil del miembro, pestaña Car Bonus</td><td><span class="proy web">AdminWeb</span> → <code>CarBonusReport</code> con <code>ApiBaseUrl</code> del admin</td></tr>
+  </tbody>
+</table>
+<p><code>CarBonusReport</code> pide stats, embajadores y la primera página del historial en paralelo. El <code>PeriodNavigator</code> va hacia atrás hasta el mes del alta y hacia adelante hasta el mes en curso; textos en los 9 idiomas (claves <code>Car.*</code>).</p>
+
+<!-- ============================================================ 7 -->
+<h2 class="salto">7. Procesos recurrentes</h2>
+<table>
+  <thead><tr><th>Job (id)</th><th>Cron NY</th><th>Qué calcula</th><th>Si falla</th></tr></thead>
+  <tbody>
+    <tr><td><code>car-bonus</code> (<code>CarBonusJob</code>)</td><td><code>30 1 1 * *</code> (día 1, 01:30)</td><td>El mes anterior a <code>Now</code> (NY)</td><td>Error real → <code>CalculoFallidoException</code>, Hangfire reintenta; además lo cubre el barrido</td></tr>
+    <tr><td><code>car-bonus-sweep</code> (<code>CarBonusSweepJob</code>)</td><td><code>30 2 * * *</code> (diario, 02:30)</td><td>Solo el mes anterior (<code>LookbackMonths = 1</code>); <code>[DisableConcurrentExecution(3600)]</code></td><td>Igual; con el mes ya calculado sale por la marca sin hacer nada</td></tr>
+  </tbody>
+</table>
+<ul>
+  <li>Los dos van con <code>TimeZone = HoraNuevaYork.Zona</code> y <code>QueueName = "commissions"</code>. A las 01:30 NY del día 1 ya es el mes nuevo todo el año.</li>
+  <li>No son error: <code>ALREADY_CALCULATED</code>, <code>NO_CAR_BONUS_TYPE</code> (bono apagado) y <code>CALCULATION_IN_PROGRESS</code> (lo añaden los dos jobs del Car).</li>
+  <li>El barrido no recupera meses más viejos que el anterior (prueba <code>El_barrido_del_Car_solo_recupera_el_mes_anterior</code>).</li>
+</ul>
+
+<!-- ============================================================ 8 -->
+<h2>8. Reglas, parámetros y decisiones del negocio</h2>
+<div class="caja decision"><span class="etiqueta">Decisión del negocio (Nick)</span><p>El Car se enciende y se apaga solo con <code>CommissionTypes.IsActive</code> del tipo 85. Apagado, el cálculo devuelve <code>NO_CAR_BONUS_TYPE</code> y los jobs lo tratan como resultado esperado. Monto, puntos y demora se cambian desde <code>/admin/config/commission-types</code>.</p></div>
+<table>
+  <thead><tr><th>Parámetro</th><th>Dónde vive</th><th>Valor (base local, 29-nov)</th></tr></thead>
+  <tbody>
+    <tr><td>Encendido</td><td><code>CommissionTypes.IsActive</code> (Id 85)</td><td>1</td></tr>
+    <tr><td>Monto mensual</td><td><code>CommissionTypes.Amount</code>; si es nulo, <code>CarBonus.DefaultAmount</code></td><td>500</td></tr>
+    <tr><td>Puntos personales mínimos</td><td><code>CommissionTypes.PersonalPoints</code></td><td>6</td></tr>
+    <tr><td>Puntos de equipo mínimos</td><td><code>CommissionTypes.TeamPoints</code></td><td>1 000</td></tr>
+    <tr><td>Días hasta el pago</td><td><code>PaymentDelayDays</code>, desde el último día del mes</td><td>15 → día 15 del mes siguiente</td></tr>
+    <tr><td>Id y categoría</td><td><code>CarBonus.TypeId = 85</code>, <code>CarBonus.CategoryId = 4</code></td><td>85, 4 (Leadership Bonuses)</td></tr>
+    <tr><td>Puntos por nivel</td><td><code>CarBonus.PuntosDelNivel</code></td><td>VIP 1, Elite 6, Turbo 6, otro 0</td></tr>
+    <tr><td>Embajador</td><td><code>CarBonus.EsEmbajador</code></td><td>Nivel 3 (Elite) o 4 (Turbo)</td></tr>
+    <tr><td>Umbrales por defecto de la pantalla</td><td><code>DefaultTeamPoints</code> / <code>DefaultPersonalPoints</code></td><td>1 000 / 6 (si el tipo no existe o está apagado)</td></tr>
+  </tbody>
+</table>
+<ul>
+  <li>Los puntos personales son los de la suscripción activa <b>más reciente</b>: un embajador que bajó a VIP (1 punto) queda omitido aunque conserve una Elite más vieja activa.</li>
+  <li>No se revisa el estado de la cuenta (<code>MemberProfiles.Status</code>): cuenta solo la suscripción.</li>
+  <li>No afectan al Car aunque existan: <code>AmountPromo</code>, los topes por rama, <code>LifeTimeRank</code>, <code>CurrentRank</code>, <code>IsEnrollmentBased</code>.</li>
+  <li>Con el tipo apagado la pantalla sigue mostrando progreso con 1 000 / 6, pero "Calificado" sale falso.</li>
+</ul>
+
+<!-- ============================================================ 9 -->
+<h2 class="salto">9. Dónde revisar un error</h2>
+<table>
+  <thead><tr><th>Síntoma</th><th>Dónde mirar</th><th>Causa típica</th></tr></thead>
+  <tbody>
+    <tr><td>Nadie cobró el Car de un mes</td><td>Hangfire: <code>car-bonus</code>, <code>car-bonus-sweep</code> (<code>CarBonus yyyy-MM failed: [CÓDIGO]</code>); <code>SELECT Id, IsActive, CommissionCategoryId FROM CommissionTypes WHERE Id = 85</code></td><td>Tipo apagado o con otra categoría; mes ya marcado</td></tr>
+    <tr><td><code>INTERNAL_ERROR</code> en el job</td><td><code>ErrorLogs</code> con <code>CodeSection = 'CalculateCarBonusCommand'</code></td><td>Excepción en el handler; Hangfire reintenta</td></tr>
+    <tr><td><code>CALCULATION_IN_PROGRESS</code> en el log</td><td>Otra corrida con <code>comisiones:Car</code></td><td>Barrido y job a la vez; no es error</td></tr>
+    <tr><td>Un mes con 0 pagos no se recalcula</td><td><code>SELECT * FROM CommissionPeriodRuns WHERE Bonus = 'Car'</code></td><td>Marca con <code>RecordsCreated = 0</code>: es lo esperado</td></tr>
+    <tr><td>Un embajador dice que calificaba</td><td><code>car-bonus/stats?month=</code> en el admin (misma regla)</td><td>Le falta <code>GenealogyTree.Node</code>, o el tipo cambió de categoría (la pantalla no exige categoría 4, el cálculo sí)</td></tr>
+    <tr><td>Un cancelado cobró, o un activo no contó, en un mes pasado</td><td><code>MembershipStatusHistories</code> de la suscripción (<code>ChangedAt</code> alrededor del corte)</td><td>Cambio de estado hecho sin EF: falta en el historial</td></tr>
+    <tr><td>"Aún sin calcular" en un mes pasado</td><td>Marca y pagos del mes</td><td>Ni el job ni el barrido lo cubrieron; los meses anteriores al anterior no se recuperan solos</td></tr>
+    <tr><td>La pantalla tarda en la raíz</td><td>Emulador <code>--medir-pantallas</code></td><td><code>CurrentUnder</code> sobre cientos de miles (3 a 9 s medido a escala)</td></tr>
+    <tr><td>Fecha de pago distinta</td><td><code>PaymentDelayDays</code> del tipo 85</td><td>Se cuenta desde el último día del mes</td></tr>
+  </tbody>
+</table>
+
+<!-- ============================================================ 10 -->
+<h2>10. Dónde modificar</h2>
+<table>
+  <thead><tr><th>Quiero cambiar</th><th>Dónde</th><th>Prueba que lo cubre</th></tr></thead>
+  <tbody>
+    <tr><td>Monto, puntos, demora, encendido</td><td>Tipo 85 desde el admin (seed solo para bases nuevas, con migración)</td><td>Ninguna de código; verificar con <code>car-bonus/stats</code></td></tr>
+    <tr><td>Puntos por nivel o quién es embajador</td><td><code>Domain/Constants/CarBonus.cs</code> (motor y pantallas)</td><td><code>CalculateCarBonusHandlerTests.Los_puntos_por_nivel_y_quien_es_embajador_son_una_sola_regla</code>, <code>DatosDelPeriodoTests</code>, <code>PeriodosDelCarYDelBoostTests</code></td></tr>
+    <tr><td>Topar puntos por rama</td><td><code>CalculateCarBonusHandler</code> (suma del tramo) y <code>CommissionsService.GetCarBonusStatsAsync</code></td><td>Las mismas</td></tr>
+    <tr><td>Fecha de pago</td><td><code>ReglasDePeriodo.FechaDePagoMensual</code> (compartida con el Presidential)</td><td><code>La_fecha_de_pago_es_PaymentDelayDays_despues_del_ultimo_dia_del_mes</code></td></tr>
+    <tr><td>Qué meses se pueden calcular</td><td><code>ReglasDePeriodo.ValidarMesCerrado</code></td><td><code>Solo_se_calculan_meses_cerrados</code></td></tr>
+    <tr><td>Meses que recupera el barrido</td><td><code>CarBonusSweepJob.LookbackMonths</code></td><td><code>El_barrido_del_Car_solo_recupera_el_mes_anterior</code> (hay que ajustarla)</td></tr>
+    <tr><td>Qué resultados hacen fallar el job</td><td><code>ResultadoDelJob</code> y el <code>EsError</code> de cada job</td><td><code>JobsQueFallanTests.Car_y_su_barrido_lanzan_solo_con_un_error_real</code></td></tr>
+    <tr><td>Horario o cola</td><td><code>CommissionEngine/Program.cs</code></td><td><code>RegistroDeLosJobsTests</code>, <code>HoraNuevaYorkTests</code></td></tr>
+    <tr><td>Estado al corte</td><td><code>Repository/Queries/SuscripcionesAlCorte.cs</code> (también Boost y pantallas)</td><td><code>DatosDelPeriodoTests</code>, <code>PeriodosDelCarYDelBoostTests</code></td></tr>
+    <tr><td>Textos</td><td><code>SharedComponents/Resources/SharedResources*.resx</code>, claves <code>Car.*</code></td><td>—</td></tr>
+  </tbody>
+</table>
+
+<!-- ============================================================ 11 -->
+<h2 class="salto">11. Pruebas</h2>
+<table>
+  <thead><tr><th>Proyecto</th><th>Clase</th><th>Qué cubre</th></tr></thead>
+  <tbody>
+    <tr><td><span class="proy prueba">CommissionEngine.Tests</span></td><td><code>Features/CalculateCarBonusHandlerTests</code> (6)</td><td>Equipo por <code>Node</code> (dos nodos cuenta el vigente), embajador sin <code>Node</code> omitido, puntos de la suscripción más reciente, solo meses cerrados, fecha de pago, regla única de puntos</td></tr>
+    <tr><td></td><td><code>Features/DatosDelPeriodoTests</code></td><td>Mes pasado con los activos de entonces; fila del alta; barrido solo del mes anterior</td></tr>
+    <tr><td></td><td><code>Features/PeriodoCalculadoTests</code></td><td>Un mes sin ganadores queda marcado y no se recalcula</td></tr>
+    <tr><td></td><td><code>Jobs/JobsQueFallanTests</code>, <code>Jobs/RegistroDeLosJobsTests</code></td><td>Lanzan solo con error real; cola <code>commissions</code> explícita</td></tr>
+    <tr><td></td><td><code>Features/SqlServerCandadoDeCalculoTests</code></td><td><code>[SqlServerFact]</code>: la segunda corrida no entra con el candado tomado</td></tr>
+    <tr><td><span class="proy prueba">BizCenter.Tests</span></td><td><code>Reportes/PeriodosDelCarYDelBoostTests</code> (5)</td><td>Pantalla de un mes pasado, "pagado", y una <code>[SqlServerFact]</code> que comprueba que la consulta se traduce en SQL Server</td></tr>
+    <tr><td></td><td><code>Reportes/CommissionsServiceRelojTests</code>, <code>PropiedadEnElCentroDeNegociosTests</code></td><td>El mes de la pantalla sale del reloj; la rama ajena da 403</td></tr>
+  </tbody>
+</table>
+<pre><code>dotnet test MLMConquerorGlobalEdition.CommissionEngine.Tests --filter "FullyQualifiedName~CalculateCarBonusHandlerTests|FullyQualifiedName~DatosDelPeriodoTests|FullyQualifiedName~PeriodoCalculadoTests|FullyQualifiedName~JobsQueFallanTests"
+dotnet test MLMConquerorGlobalEdition.BizCenter.Tests --filter "FullyQualifiedName~PeriodosDelCarYDelBoostTests"</code></pre>
+<p>Las pruebas del motor usan base en memoria (sin candado real). Las <code>[SqlServerFact]</code> usan la base local en una transacción y se saltan si no hay SQL Server. El emulador <code>EmulacionRecompra</code> mide el Car con <code>--medir</code>, <code>--medir-barridos</code> y <code>--medir-pantallas</code> (detalle en docs/tecnico/comisiones-car.md §9.2).</p>
+
+<!-- ============================================================ 12 -->
+<h2>12. Riesgos y pendientes abiertos</h2>
+<div class="caja riesgo"><span class="etiqueta">Riesgo abierto</span><p><b>Cambio de categoría del tipo desde el admin.</b> El admin permite cambiar <code>CommissionCategoryId</code> del tipo 85; el cálculo sale con <code>NO_CAR_BONUS_TYPE</code>, que el job trata como bono apagado (sin fallar ni avisar), mientras la pantalla de progreso no exige categoría.</p></div>
+<div class="caja riesgo"><span class="etiqueta">Riesgo abierto</span><p><b>Recalcular un mes</b> no tiene camino oficial: borrar los pagos del tipo 85 del mes (solo si siguen <code>Pending</code>) y su fila de <code>CommissionPeriodRuns</code>, y esperar al barrido (solo si es el mes anterior). No hay ruta manual. No hacerlo sin decisión explícita.</p></div>
+<div class="caja riesgo"><span class="etiqueta">Riesgo abierto</span><p><b>Historial de estados incompleto.</b> <code>StatusHistoryInterceptor</code> no ve <code>ExecuteUpdate</code> ni SQL crudo: un cambio de estado hecho así hace que el cálculo de meses pasados lo tome como si siempre hubiera tenido el estado de hoy.</p></div>
+<div class="caja ojo"><span class="etiqueta">Ojo</span><p>El historial de pagos de la pantalla (<code>CommissionsService.GetCarBonusAsync</code>) no filtra por el Id 85 sino por categoría 4 y nombre que contenga "Car". Si se renombra el tipo o cambia de categoría, los pagos dejan de verse en esa lista aunque existan.</p></div>
+<p class="pequeno">Corregidos el 29-nov-2026 (063555f y 2f367af): mes en curso calculable, puntos duplicados en motor y pantallas, fecha de pago fija, choque de job y barrido, job que terminaba bien con error real, sin reactivar en el admin, cron en UTC.</p>
+
+<!-- ============================================================ 13 -->
+<h2>13. Glosario</h2>
+<table>
+  <thead><tr><th>Término</th><th>Qué es</th></tr></thead>
+  <tbody>
+    <tr><td>Embajador (<code>CarBonus.EsEmbajador</code>)</td><td>Miembro con suscripción Elite (3) o Turbo (4) activa al cierre</td></tr>
+    <tr><td>Puntos personales</td><td>Los del nivel de su suscripción activa más reciente</td></tr>
+    <tr><td>Puntos de equipo</td><td>Suma de los puntos de todo su equipo de inscripción activo al cierre, sin él</td></tr>
+    <tr><td>Cierre del mes, corte</td><td>Día 1 del mes siguiente a las 00:00 NY, exclusivo</td></tr>
+    <tr><td>Activas al corte (<code>SuscripcionesAlCorte.ActivasAl</code>)</td><td>Suscripciones activas en ese momento, con su estado de entonces</td></tr>
+    <tr><td>Nodo (<code>GenealogyTree.Node</code>)</td><td>Posición <code>hierarchyid</code> en el árbol de inscripción</td></tr>
+    <tr><td>Tramo</td><td>Los nodos entre un nodo y su hermano siguiente: su equipo</td></tr>
+    <tr><td>Falla cerrado</td><td>Sin <code>Node</code>, el embajador se omite en vez de pagarse a ciegas</td></tr>
+    <tr><td>Marca del mes (<code>CommissionPeriodRun.Car</code>)</td><td>El mes ya se calculó, aunque nadie cobrara</td></tr>
+    <tr><td>Barrido (<code>CarBonusSweepJob</code>)</td><td>Recupera el mes anterior si el job del día 1 no lo calculó</td></tr>
+  </tbody>
+</table>
+
+<script>
+mermaid.initialize({ startOnLoad: true, theme: 'neutral', securityLevel: 'strict',
+  fontFamily: 'Segoe UI', flowchart: { htmlLabels: false, curve: 'basis' }, sequence: { mirrorActors: false } });
+</script>
+</body>
+</html>

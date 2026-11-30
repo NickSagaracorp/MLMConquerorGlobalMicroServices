@@ -1,0 +1,482 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<title>Comisiones: Member / Sponsor Bonus</title>
+<link rel="stylesheet" href="../estilo.css">
+<style>@page { @top-left { content: "Comisiones: Member / Sponsor Bonus"; font: 8pt "Segoe UI", sans-serif; color: #6b7280; } }
+/* Locales: que un diagrama alto no ocupe varias paginas */
+figure svg { max-height: 190mm; }</style>
+<script src="https://cdn.jsdelivr.net/npm/mermaid@11.4.1/dist/mermaid.min.js"></script>
+</head>
+<body>
+
+<section class="portada">
+  <div>
+    <div class="serie">Documentación técnica interna · Parte 05</div>
+    <div class="titulo">Comisiones: Member / Sponsor Bonus</div>
+    <div class="bajada">El bono único que cobra el patrocinador directo cuando su patrocinado paga un alta VIP, Elite o Turbo: dónde se calcula, por qué hay tres vías que dan el mismo resultado y cómo se deshace en los 14 días siguientes al cobro.</div>
+  </div>
+  <div class="datos">
+    <p><span class="sello">INTERNO — NO VIAJA AL CLIENTE</span></p>
+    <p>Código de referencia: <b>master b93fbb4</b> · 30-nov-2026 (hora de Nueva York)</p>
+    <p>Servicios: <b>SignupAPI, Repository, CommissionEngine, Billing, SharedAPICenter, AdminAPI</b> · Lectura estimada: <b>20 min</b></p>
+    <p>Referencia exhaustiva: <b>docs/tecnico/comisiones-sponsor-bonus.md</b> · Lo común: <b>Parte 04 (comisiones-general)</b></p>
+  </div>
+</section>
+
+<section class="indice">
+  <h1>Contenido</h1>
+  <ol>
+    <li>En una página</li>
+    <li>Dónde vive cada cosa (proyectos y relaciones)</li>
+    <li>Arquitectura y estándares de los servicios involucrados</li>
+    <li>Cómo funciona, paso a paso, y por qué</li>
+    <li>Modelo de datos</li>
+    <li>API y pantallas</li>
+    <li>Procesos recurrentes</li>
+    <li>Reglas, parámetros y decisiones del negocio</li>
+    <li>Dónde revisar un error</li>
+    <li>Dónde modificar</li>
+    <li>Pruebas</li>
+    <li>Riesgos y pendientes abiertos</li>
+    <li>Glosario</li>
+  </ol>
+  <div class="caja idea"><span class="etiqueta">Antes de empezar</span>
+    <p>Lo común a todas las comisiones está en la <b>Parte 04 (comisiones-general)</b>: la tabla <code>CommissionTypes</code> con <code>IsActive</code> como único interruptor, los estados de una ganancia (<code>Pending</code>, <code>Paid</code>, <code>Cancelled</code>, <code>OnHold</code>), el pago manual desde el admin, el reverso a 14 días y la arquitectura del CommissionEngine. Aquí solo se resume en un párrafo y se dedica el espacio a lo propio de este bono.</p>
+  </div>
+</section>
+
+<h2>1. En una página</h2>
+<div class="tarjetas">
+  <div class="tarjeta"><b>Qué hace</b><span>Paga un monto fijo al patrocinador directo cuando su patrocinado activa un alta VIP ($20), Elite ($40) o Turbo ($40). Lifestyle Ambassador no paga.</span></div>
+  <div class="tarjeta"><b>Quién lo usa</b><span>Lo cobra el patrocinador (BizCenter, pantalla de comisiones). Lo ve y lo paga el admin. Lo dispara el alta de cualquier nuevo miembro.</span></div>
+  <div class="tarjeta"><b>Cuándo corre</b><span>En línea, en la misma transacción que activa el alta. Red de seguridad: el barrido <code>builder-bonus-sweep</code> cada 10 minutos (hora de Nueva York).</span></div>
+  <div class="tarjeta"><b>Dónde vive</b><span>La regla, en <span class="proy datos">Repository</span> (<code>BonoDePatrocinio</code>). La llaman <span class="proy api">SignupAPI</span> y, a mano, <span class="proy api">CommissionEngine</span>.</span></div>
+  <div class="tarjeta"><b>Qué dispara</b><span>Una fila <code>Pending</code> en <code>CommissionEarnings</code>, pagable a los 4 días. Si el alta se deshace en 14 días, un reverso.</span></div>
+  <div class="tarjeta"><b>Qué decide el negocio</b><span>Monto por nivel, demora de pago, encendido (<code>IsActive</code>), promociones. Todo desde <code>/admin/config/commission-types</code> y el admin de promos.</span></div>
+</div>
+
+<h3>Ideas clave</h3>
+<ol>
+  <li><b>Una sola regla, tres vías.</b> El alta, el barrido y la ruta manual del motor llaman a la misma función (<code>BonoDePatrocinio</code>); da igual cuál escriba primero, el monto es el mismo.</li>
+  <li><b>El nivel del pedido es el más alto</b> de sus productos de membresía. Turbo paga <b>solo</b> su fila ($40), no Elite + Turbo.</li>
+  <li><b>La promo se ancla en la fecha del pedido</b> (<code>Orders.OrderDate</code>), no en la hora del cálculo: un barrido tardío paga lo mismo que el alta.</li>
+  <li><b>Idempotencia en tres capas:</b> se comprueba <code>(pedido, tipo, beneficiario)</code> antes de escribir, el pedido se reclama de forma atómica al activar y el índice único <code>(SourceOrderId, CommissionTypeId)</code> es la última red.</li>
+  <li><b>Reverso único a 14 días del cobro:</b> cancelación, devolución, contracargo, suspensión o terminación deshacen <i>todas</i> las comisiones del alta, no solo este bono.</li>
+</ol>
+
+<h2>2. Dónde vive cada cosa</h2>
+<figure><pre class="mermaid">
+flowchart LR
+  CS[Alta pagada<br/>tarjeta, cripto, Entrax] --> ACT[Activación<br/>SignupAPI]
+  ACT --> REG[BonoDePatrocinio<br/>Repository]
+  SW[builder-bonus-sweep<br/>SignupAPI] --> REG
+  MAN[Ruta manual<br/>CommissionEngine] --> REG
+  REG --> CE[(CommissionEarnings)]
+  REV[Cancelación, devolución,<br/>contracargo, suspensión] --> SCR[SignupCommissionReversal<br/>Repository]
+  SCR --> CE
+  CE --> PAY[Payout manual<br/>Billing y admin]
+</pre><figcaption>Figura 1. Mira el centro: todo pasa por dos clases del Repository (que leen <code>CommissionTypes</code>, las promos, el árbol y los pedidos), una para calcular (<code>BonoDePatrocinio</code>) y otra para revertir (<code>SignupCommissionReversal</code>). Los servicios solo deciden cuándo llamarlas.</figcaption></figure>
+
+<table>
+  <thead><tr><th>Pieza</th><th>Proyecto</th><th>Capa</th><th>Para qué</th></tr></thead>
+  <tbody>
+    <tr><td><code>BonoDePatrocinio</code></td><td><span class="proy datos">Repository</span></td><td>Regla de dominio (estática)</td><td>Regla única del Member Bonus y del Builder: tipos, promo, diferencial, asiento. No guarda.</td></tr>
+    <tr><td><code>PedidosDeAlta</code></td><td><span class="proy datos">Repository</span></td><td>Consulta</td><td>Qué pedido es el de alta: el primero del miembro con productos de membresía.</td></tr>
+    <tr><td><code>OrderMembershipLevelQueries</code></td><td><span class="proy datos">Repository</span></td><td>Consulta</td><td>Nivel del pedido = el más alto de sus productos.</td></tr>
+    <tr><td><code>CaminosVigentes</code></td><td><span class="proy datos">Repository</span></td><td>Consulta</td><td>Camino del nodo vigente del árbol (línea del Builder).</td></tr>
+    <tr><td><code>SignupCommissionReversal</code></td><td><span class="proy datos">Repository</span></td><td>Regla de dominio</td><td>Reverso único de todo lo que generó un alta. No guarda.</td></tr>
+    <tr><td><code>SignupActivationService</code></td><td><span class="proy api">SignupAPI</span></td><td>Servicio de aplicación</td><td>Punto único de activación: pedido <code>Completed</code>, miembro <code>Active</code>, suscripción, Sponsor y Fast Start.</td></tr>
+    <tr><td><code>SponsorBonusService</code></td><td><span class="proy api">SignupAPI</span></td><td>Servicio (scoped)</td><td>Delega en <code>BonoDePatrocinio</code> con <code>comprobarQueEsAlta: false</code>.</td></tr>
+    <tr><td><code>BuilderBonusSweepJob</code></td><td><span class="proy api">SignupAPI</span></td><td>Job Hangfire, cola <code>signups</code></td><td>Recupera cada 10 minutos lo que falte de los pedidos de alta de los últimos 7 días.</td></tr>
+    <tr><td><code>CalculateSponsorBonusHandler</code></td><td><span class="proy api">CommissionEngine</span></td><td>MediatR command</td><td>Recálculo manual desde Swagger, con la misma regla.</td></tr>
+    <tr><td><code>ReverseSponsorBonusHandler</code></td><td><span class="proy api">CommissionEngine</span></td><td>MediatR command</td><td>Reverso manual con la lógica única.</td></tr>
+    <tr><td><code>CancelMembershipHandler</code>, <code>ProcessScheduledCancellationsJob</code></td><td><span class="proy api">SignupAPI</span></td><td>Command / job</td><td>Disparan el reverso al cancelar.</td></tr>
+    <tr><td><code>RefundHandler</code></td><td><span class="proy api">Billing</span></td><td>Command</td><td>Devolución total desde el admin dispara el reverso.</td></tr>
+    <tr><td><code>ProcessRefundWebhookHandler</code></td><td><span class="proy api">SharedAPICenter</span></td><td>Command</td><td>Devolución o contracargo avisado por la pasarela.</td></tr>
+    <tr><td><code>UpdateMemberStatusHandler</code></td><td><span class="proy api">AdminAPI</span></td><td>Command</td><td>Suspensión o terminación desde el admin.</td></tr>
+  </tbody>
+</table>
+
+<div class="caja porque"><span class="etiqueta">Por qué la regla vive en el Repository</span>
+  <p>Hasta el commit 98bd329 había tres copias: el alta, el barrido y la ruta manual. Cada una elegía el tipo y aplicaba las promos a su manera; la ruta manual llegó a pagar un Builder como si fuera Member Bonus. Ahora la regla es una clase estática del Repository, que es el único proyecto que referencian todos los servicios. Así, quien cambie la regla la cambia una vez y las tres vías la heredan. Lo mismo pasó con el reverso en el commit 23ce3cb.</p>
+</div>
+
+<h2>3. Arquitectura y estándares de los servicios involucrados</h2>
+<p>El patrón general de los servicios (controladores delgados, MediatR con <code>ErrorHandlingBehavior</code>, <code>ApiResponse&lt;T&gt;</code>, Hangfire con cola propia, migraciones al arrancar, hora de Nueva York) está explicado en la <b>Parte 00 (arquitectura general)</b>, y la arquitectura del motor de comisiones en la <b>Parte 04</b>. Aquí va lo que toca este bono, verificado en el código.</p>
+
+<h3>3.1 SignupAPI <span class="proy api">SignupAPI</span></h3>
+<ul>
+  <li><b>Carpetas:</b> <code>Features/&lt;Área&gt;/Commands/&lt;Caso&gt;/</code> (command, handler, validator), <code>Services/</code> para servicios de dominio que comparten varios casos (<code>SignupActivationService</code>, <code>SponsorBonusService</code>, <code>FastStartBonusService</code>) y <code>Jobs/</code> para Hangfire.</li>
+  <li><b>MediatR:</b> se registran todos los handlers del ensamblado con <code>ErrorHandlingBehavior</code> (convierte una excepción en un <code>Result</code> con código). <b>FluentValidation</b>: validadores del ensamblado y validación automática en el model binding.</li>
+  <li><b>Inyección:</b> <code>ISponsorBonusService</code> y <code>IFastStartBonusService</code> son <i>scoped</i> (<code>Program.cs:114-115</code>); comparten el <code>AppDbContext</code> de la petición, y por eso pueden escribir en la misma transacción que la activación.</li>
+  <li><b>Hangfire:</b> el servidor del SignupAPI solo escucha la cola <code>signups</code>; cada recurrente se registra con <code>QueueName = "signups"</code> y <code>TimeZone = HoraNuevaYork.Zona</code>. Los jobs llevan <code>[DisableConcurrentExecution(600)]</code> para que dos corridas no se encimen.</li>
+  <li><b>Migraciones:</b> <code>Database.MigrateAsync()</code> al arrancar, antes de sembrar roles.</li>
+  <li><b>Hora:</b> <code>now</code> llega de quien activa y sale de <code>IDateTimeProvider.Now</code> = <code>HoraNuevaYork.Ahora</code>.</li>
+</ul>
+<div class="caja porque"><span class="etiqueta">Por qué el cálculo no guarda</span>
+  <p><code>BonoDePatrocinio.CalcularPedidoAsync</code> agrega las ganancias al contexto y devuelve; guarda quien llama. El alta activa pedido, miembro, suscripción, Member Bonus, Builder y Fast Start en una sola transacción: o queda todo o nada. Si el bono se guardara por su cuenta, un fallo posterior dejaría un bono pagado por un alta que no se activó.</p>
+</div>
+
+<h3>3.2 Repository <span class="proy datos">Repository</span></h3>
+<ul>
+  <li>Reglas de negocio compartidas como <b>clases estáticas puras</b> en <code>Services/Commissions/</code>: <code>Calcular</code> y <code>Monto</code> no tocan la base y se prueban sin infraestructura; <code>CalcularPedidoAsync</code> y <code>PromosAsync</code> leen en lote.</li>
+  <li>Consultas reutilizables en <code>Queries/</code> (<code>PedidosDeAlta</code>, <code>CaminosVigentes</code>, <code>OrderMembershipLevelQueries</code>) como métodos de extensión sobre el contexto.</li>
+  <li>Configuración EF en <code>Configurations/</code>: el índice único filtrado <code>(SourceOrderId, CommissionTypeId) WHERE SourceOrderId IS NOT NULL</code> y el filtro global <code>!IsDeleted</code> de <code>CommissionEarnings</code>.</li>
+</ul>
+
+<h3>3.3 CommissionEngine <span class="proy api">CommissionEngine</span></h3>
+<ul>
+  <li><code>Features/CalculateSponsorBonus/</code> y <code>Features/ReverseSponsorBonus/</code>: un command y un handler por caso. El controlador <code>CommissionsController</code> (<code>api/v1/commissions</code>) solo hace <code>_mediator.Send</code> y envuelve en <code>ApiResponse&lt;CalculationResultResponse&gt;</code>; un fallo sale como 400 con el código.</li>
+  <li>Roles de cálculo: <code>SuperAdmin,Admin</code> (constante <code>CalculoRoles</code>). Nadie de la solución llama estas rutas: son para recálculo o reverso manual.</li>
+</ul>
+
+<h3>3.4 Billing, SharedAPICenter y AdminAPI</h3>
+<p>Solo aparecen como <b>disparadores</b> del reverso: cada uno crea <code>new SignupCommissionReversal(_db).ReverseAsync(...)</code> dentro de su propio handler y guarda junto con la devolución o el cambio de estado. El pago de la ganancia lo hace Billing (manual desde el admin; ver Parte 04).</p>
+
+<h2>4. Cómo funciona, paso a paso, y por qué</h2>
+<h3>4.1 Cálculo en el alta</h3>
+<figure><pre class="mermaid">
+sequenceDiagram
+    autonumber
+    participant P as Pago del alta
+    participant A as Activación
+    participant R as BonoDePatrocinio
+    participant DB as Contexto EF
+    P->>A: ActivateAsync
+    A->>A: activa pedido y suscripción
+    A->>R: CalcularPedidoAsync
+    R->>DB: nivel del pedido
+    alt sin sponsor o nivel 1
+        R-->>A: omitido
+    else nivel que paga
+        R->>DB: tipos activos del nivel
+        R->>DB: promo en OrderDate
+        R->>DB: ganancias ya existentes
+        R->>R: Member Bonus y Builder
+        R->>DB: AddRange Pending
+    end
+    A->>A: Fast Start y cobro
+    P->>DB: SaveChanges y Commit
+</pre><figcaption>Figura 2. "Activación" es <code>SignupActivationService</code>, que llama a la regla a través de <code>SponsorBonusService</code>. Sigue la flecha final: el único guardado es el del que activa. Lo que agrega la regla viaja en la misma transacción que la activación del alta.</figcaption></figure>
+
+<p>Paso a paso de <code>CalcularPedidoAsync</code> (<code>MLMConquerorGlobalEdition.Repository/Services/Commissions/BonoDePatrocinio.cs</code>):</p>
+<ol>
+  <li>Sin patrocinador → nada ("Member has no sponsor").</li>
+  <li>Nivel = el <b>más alto</b> de los productos con <code>MembershipLevelId</code> del pedido. Fuera de 2, 3, 4 (<code>NivelesQuePagan</code>) → nada.</li>
+  <li>Con <code>comprobarQueEsAlta</code> (barrido y ruta manual) un pedido que no es el de alta no paga. El alta no lo comprueba: activa, por definición, el pedido de alta.</li>
+  <li>Tipos <code>IsActive &amp;&amp; IsSponsorBonus &amp;&amp; LevelNo = nivel</code>. Sin tipos → <code>SinTipos</code>.</li>
+  <li>Promo que cubre <code>Orders.OrderDate</code>.</li>
+  <li><b>Member Bonus</b>: el tipo de <b>categoría 1</b> con ese <code>LevelNo</code> (el de menor Id si hubiera dos). Monto ≤ 0 no paga; si ya existe <code>(tipo, sponsor)</code> en el pedido, no repite.</li>
+  <li><b>Builder</b> por la línea del nodo vigente del patrocinador (detalle en la Parte 06).</li>
+  <li>Agrega al contexto; no guarda.</li>
+</ol>
+<p>La ganancia queda así: beneficiario = patrocinador, <code>SourceMemberId</code> = nuevo miembro, <code>SourceOrderId</code> = pedido de alta, <code>Status = Pending</code>, <code>EarnedDate</code> = ahora, <code>PaymentDate</code> = ahora + <code>PaymentDelayDays</code> (4), <code>PeriodDate</code> = el día, <code>Notes</code> = "Order {OrderNo} — {nombre} ({memberId})" más la nota de la promo si la hubo, <code>CreatedBy</code> = el email del nuevo miembro en el alta.</p>
+
+<div class="caja porque"><span class="etiqueta">Por qué la promo se ancla en la fecha del pedido</span>
+  <p>Si se anclara en la hora del cálculo, el mismo pedido pagaría distinto según quién lo escribiera: el alta (al instante) o el barrido (10 minutos o días después, cuando la promo pudo haber terminado). Con <code>Orders.OrderDate</code> las tres vías dan el mismo monto y el orden en que lleguen deja de importar.</p>
+</div>
+
+<h3>4.2 El barrido como red de seguridad</h3>
+<figure><pre class="mermaid">
+flowchart LR
+  A[Cada 10 min:<br/>pedidos Completed<br/>de los últimos 7 días] --> C{¿Pedido de alta,<br/>nivel 2-4 y<br/>con sponsor?}
+  C -- no --> X[Se ignora]
+  C -- sí --> E[Lee en lote línea,<br/>rangos, promos y lo<br/>existente, incluido<br/>lo cancelado]
+  E --> H[Calcula y guarda<br/>por pedido. Un error<br/>se registra y sigue]
+</pre><figcaption>Figura 3. Lo importante es la tercera caja: lo cancelado también cuenta como existente, así el barrido nunca "resucita" un bono que un reverso canceló.</figcaption></figure>
+
+<div class="caja porque"><span class="etiqueta">Por qué existe el barrido si el alta ya paga</span>
+  <p>El alta puede fallar después de activar (un error de red, un reinicio a mitad), o el miembro puede activarse por otro camino. El barrido lee en lote los pedidos de alta de los últimos 7 días y escribe lo que falte. Firma <code>CreatedBy = "builder-bonus-sweep · yyyy-MM-dd HH:mm"</code>: si en la base ves esa firma en un Member Bonus, el alta no lo escribió y hay que buscar por qué en los logs del SignupAPI de ese momento.</p>
+</div>
+
+<h3>4.3 Reverso a 14 días del cobro</h3>
+<figure><pre class="mermaid">
+flowchart TB
+  T[Uno de los 6 disparadores<br/>ver tabla de abajo] --> W{¿Pedido de alta y cobro<br/>hace 14 días o menos?}
+  W -- no --> N[Nada]
+  W -- sí --> E{Estado de cada ganancia<br/>Member, Builder, FSB, Boost}
+  E -- Pending u OnHold --> P[Cancel en sitio]
+  E -- Paid --> R{ReverseId}
+  E -- Cancelled --> Z[Nada]
+  R -- activo --> R1[Negativo del<br/>tipo ReverseId]
+  R -- apagado --> R2[Sin negativo,<br/>en Skipped]
+  R -- 0 --> R3[Negativo del<br/>mismo tipo]
+</pre><figcaption>Figura 4. Seis disparadores, una sola decisión (la ventana) y una sola forma de deshacer cada ganancia según su estado. Lo cancelado o contra-asentado lleva <code>[signup-reversal]</code> en <code>Notes</code>.</figcaption></figure>
+
+<ul>
+  <li><b>Pedido del alta:</b> el primero del miembro por <code>OrderDate</code>, <code>CreationDate</code> e <code>Id</code>; no el <code>LastOrderId</code> de la suscripción, que pisa cada renovación.</li>
+  <li><b>Fecha del cobro</b> (<code>ChargedAtAsync</code>): la activación <code>Pending → Active</code> de la suscripción; si no hay rastro, el primer pago cobrado del pedido que no creó el webhook; si tampoco, <code>OrderDate</code>.</li>
+  <li><b>Ventana:</b> <code>(ahora − cobro) ≤ 14 días</code> (<code>WindowDays = 14</code>).</li>
+  <li><b>Idempotente:</b> lo cancelado no se toca; un contra-asiento que ya cita <code>earning {Id}</code> no se repite.</li>
+</ul>
+<table>
+  <thead><tr><th>Disparador</th><th>Proyecto</th><th>Dónde</th></tr></thead>
+  <tbody>
+    <tr><td>Cancelación inmediata</td><td><span class="proy api">SignupAPI</span></td><td><code>CancelMembershipHandler</code></td></tr>
+    <tr><td>Cancelación programada que vence (01:00)</td><td><span class="proy api">SignupAPI</span></td><td><code>ProcessScheduledCancellationsJob</code></td></tr>
+    <tr><td>Devolución total desde el admin</td><td><span class="proy api">Billing</span></td><td><code>RefundHandler</code></td></tr>
+    <tr><td>Devolución o contracargo de la pasarela</td><td><span class="proy api">SharedAPICenter</span></td><td><code>ProcessRefundWebhookHandler</code></td></tr>
+    <tr><td>Suspensión o terminación desde el admin</td><td><span class="proy api">AdminAPI</span></td><td><code>UpdateMemberStatusHandler</code></td></tr>
+    <tr><td>Ruta manual</td><td><span class="proy api">CommissionEngine</span></td><td><code>ReverseSponsorBonusHandler</code></td></tr>
+  </tbody>
+</table>
+
+<figure><pre class="mermaid">
+gantt
+  dateFormat YYYY-MM-DD
+  todayMarker off
+  axisFormat %d-%b
+  tickInterval 2day
+  section Ganancia
+  Pending hasta su fecha de pago   :a1, 2026-11-02, 4d
+  Pagable                          :milestone, m1, 2026-11-06, 0d
+  section Reverso
+  Ventana de 14 días               :crit, r1, 2026-11-02, 14d
+  Cierra la ventana                :milestone, m2, 2026-11-16, 0d
+</pre><figcaption>Figura 5. Alta Elite cobrada el 2-nov-2026 (hora de Nueva York). La ganancia es pagable al cuarto día, pero el reverso sigue abierto diez días más. Por eso existe el contra-asiento: si el admin ya la pagó, el reverso no puede cancelarla y la descuenta del siguiente pago.</figcaption></figure>
+
+<h3>4.4 Estados de un Member Bonus</h3>
+<figure><pre class="mermaid">
+stateDiagram-v2
+    [*] --> Pending: alta, barrido o ruta manual
+    Pending --> Paid: payout manual desde el admin
+    Pending --> Cancelled: reverso del alta dentro de 14 días
+    Paid --> Paid: reverso dentro de 14 días agrega contra-asiento negativo
+    Cancelled --> [*]
+    Paid --> [*]
+</pre><figcaption>Figura 6. El Member Bonus nunca pasa por <code>OnHold</code>: no tiene mitades retenidas. Un <code>Paid</code> no cambia de estado; el reverso crea otra fila negativa.</figcaption></figure>
+
+<h2>5. Modelo de datos</h2>
+<figure><pre class="mermaid">
+erDiagram
+    MemberProfiles ||--o{ Orders : "hace"
+    MemberProfiles ||--o{ MemberProfiles : "patrocina"
+    Orders ||--|{ OrderDetails : "contiene"
+    Products ||--o{ OrderDetails : "en"
+    Orders ||--o{ CommissionEarnings : "origina"
+    CommissionTypes ||--o{ CommissionEarnings : "tipo"
+    CommissionTypes |o--o| CommissionTypes : "ReverseId"
+    CorporatePromos ||--o{ ProductCommissionPromos : "reglas"
+    MemberProfiles {
+        string MemberId PK
+        string SponsorMemberId FK
+        string FirstName
+        string LastName
+    }
+    Orders {
+        string Id PK
+        string MemberId FK
+        int Status
+        datetime OrderDate
+        decimal TotalAmount
+    }
+    Products {
+        string Id PK
+        int MembershipLevelId
+    }
+    CommissionTypes {
+        int Id PK
+        int CommissionCategoryId
+        bool IsActive
+        bool IsSponsorBonus
+        int LevelNo
+        decimal Amount
+        decimal AmountPromo
+        int PaymentDelayDays
+        int ReverseId
+    }
+    CommissionEarnings {
+        string Id PK
+        string BeneficiaryMemberId
+        string SourceMemberId
+        string SourceOrderId
+        int CommissionTypeId FK
+        decimal Amount
+        int Status
+        datetime PaymentDate
+    }
+    CorporatePromos {
+        string Id PK
+        datetime StartDate
+        datetime EndDate
+        int SponsorBonusMultiplier
+    }
+    ProductCommissionPromos {
+        string ProductId
+        bool TriggerSponsorBonus
+    }
+</pre><figcaption>Figura 7. El bono une tres mundos: el pedido (qué se compró y cuándo), el tipo (cuánto paga) y la promo (si cambia el monto). La ganancia guarda las dos puntas: quién cobra y qué pedido la originó.</figcaption></figure>
+
+<table>
+  <thead><tr><th>Tabla</th><th>Lee / escribe</th><th>Qué guarda para este bono</th></tr></thead>
+  <tbody>
+    <tr><td><code>Orders</code></td><td>Lee</td><td><code>Status</code> (4 = <code>Completed</code>), <code>OrderDate</code> (ancla de la promo y orden del pedido de alta), <code>CreationDate</code> (ventana del barrido), <code>OrderNo</code> (nota).</td></tr>
+    <tr><td><code>OrderDetails</code> + <code>Products</code></td><td>Lee</td><td><code>MembershipLevelId</code>: el máximo da el nivel. Lifestyle 1, VIP 2, Elite 3, Turbo 4.</td></tr>
+    <tr><td><code>MemberProfiles</code></td><td>Lee</td><td><code>SponsorMemberId</code> (beneficiario) y nombre del nuevo miembro.</td></tr>
+    <tr><td><code>GenealogyTree</code></td><td>Lee</td><td><code>HierarchyPath</code> del nodo vigente del patrocinador (línea del Builder).</td></tr>
+    <tr><td><code>CommissionTypes</code></td><td>Lee</td><td>Ids 1-3 (categoría 1): <code>Amount</code>, <code>AmountPromo</code>, <code>Percentage</code>, <code>PaymentDelayDays</code>, <code>ReverseId</code> (29/30/31).</td></tr>
+    <tr><td><code>CommissionEarnings</code></td><td>Lee y escribe</td><td>La ganancia. Índice único <code>(SourceOrderId, CommissionTypeId)</code> filtrado a pedido no nulo.</td></tr>
+    <tr><td><code>CorporatePromos</code>, <code>ProductCommissionPromos</code></td><td>Lee</td><td>Promo vigente en la fecha del pedido, multiplicador y regla por producto.</td></tr>
+    <tr><td><code>MembershipStatusHistories</code>, <code>PaymentHistories</code></td><td>Lee (reverso)</td><td>Fecha del cobro del alta para la ventana de 14 días.</td></tr>
+  </tbody>
+</table>
+
+<h2>6. API y pantallas</h2>
+<table>
+  <thead><tr><th>Método y ruta</th><th>Proyecto</th><th>Autorización</th><th>Qué hace</th></tr></thead>
+  <tbody>
+    <tr><td><code>POST /api/v1/signups/{signupId}/complete</code></td><td><span class="proy api">SignupAPI</span></td><td>Anónimo</td><td>Si el pago queda confirmado, activa y calcula.</td></tr>
+    <tr><td><code>POST /api/v1/signups/{signupId}/confirm-crypto-payment</code></td><td><span class="proy api">SignupAPI</span></td><td>Aprobadores de cripto</td><td>Activa el alta cripto y calcula.</td></tr>
+    <tr><td><code>POST /api/v1/members/{memberId}/membership/cancel</code></td><td><span class="proy api">SignupAPI</span></td><td>Dueño de la cuenta</td><td>Cancela y dispara el reverso.</td></tr>
+    <tr><td><code>POST /api/v1/commissions/calculate/sponsor-bonus</code></td><td><span class="proy api">CommissionEngine</span></td><td>SuperAdmin, Admin</td><td>Cálculo manual: <code>{ newMemberId, orderId }</code>.</td></tr>
+    <tr><td><code>POST /api/v1/commissions/reverse/sponsor-bonus</code></td><td><span class="proy api">CommissionEngine</span></td><td>SuperAdmin, Admin</td><td>Reverso manual: <code>{ cancelledMemberId, signupOrderId, reason }</code>.</td></tr>
+    <tr><td><code>POST /api/v1/signups/admin/jobs/builder-bonus-sweep</code></td><td><span class="proy api">SignupAPI</span></td><td>SuperAdmin, Admin</td><td>Lanza el barrido a mano.</td></tr>
+  </tbody>
+</table>
+<p>Las rutas del motor responden <code>ApiResponse&lt;CalculationResultResponse&gt;</code> con <code>CommissionType = "SponsorBonus"</code> o <code>"SponsorBonusReversal"</code>, <code>RecordsCreated</code>, <code>TotalAmountCalculated</code> y <code>SkippedReasons</code>. Códigos de error: <code>ORDER_NOT_FOUND</code>, <code>MEMBER_NOT_FOUND</code>, <code>NO_SPONSOR_BONUS_TYPE</code>.</p>
+<p><b>Pantallas:</b> el patrocinador ve el bono en el BizCenter (<span class="proy web">BizCenterWeb</span>/<span class="proy web">BizCenterApp</span>, comisiones, vía <code>GET /api/v1/bizcenter/commissions</code> y <code>/breakdown</code>); el admin lo ve en el grid de comisiones y en el perfil del miembro (<span class="proy web">AdminWeb</span>, <code>GET /api/v1/admin/commissions</code> y <code>/api/v1/admin/members/{memberId}/commissions</code>). Los montos se editan en <code>/admin/config/commission-types</code>. Detalle de pantallas comunes en la Parte 04.</p>
+
+<h2>7. Procesos recurrentes</h2>
+<table>
+  <thead><tr><th>Proceso</th><th>Servicio</th><th>Cron (Nueva York)</th><th>Qué hace</th><th>Si falla</th></tr></thead>
+  <tbody>
+    <tr><td>Cálculo en el alta</td><td><span class="proy api">SignupAPI</span></td><td>En línea</td><td>Member Bonus y Builder del pedido de alta.</td><td>El alta entera se deshace; el barrido recupera si el alta se activó por otro camino.</td></tr>
+    <tr><td><code>builder-bonus-sweep</code></td><td><span class="proy api">SignupAPI</span></td><td><code>*/10 * * * *</code>, cola <code>signups</code></td><td>Recupera lo que falte de altas de los últimos 7 días.</td><td>Un pedido con error se registra y sigue con los demás. Pasados 7 días ya no lo recupera: queda la ruta manual.</td></tr>
+    <tr><td><code>process-scheduled-cancellations</code></td><td><span class="proy api">SignupAPI</span></td><td><code>0 1 * * *</code> (01:00)</td><td>Ejecuta cancelaciones programadas y revierte si están en ventana.</td><td>Reintenta Hangfire; el reverso es idempotente.</td></tr>
+  </tbody>
+</table>
+<p>No usa <code>CommissionPeriodRuns</code>: no es un bono por periodo.</p>
+<div class="caja ojo"><span class="etiqueta">Ojo</span>
+  <p>En el Hangfire local, <code>builder-bonus-sweep</code> aparece con <code>JobLoadException</code>: otro servicio que comparte el almacenamiento toma el turno del planificador y no conoce la clase del SignupAPI. El alta sigue pagando en línea; lo que se pierde es la red de seguridad. Mientras tanto, <code>POST /api/v1/signups/admin/jobs/builder-bonus-sweep</code> corre el barrido dentro del propio SignupAPI, sin pasar por Hangfire. Ver §12.</p>
+</div>
+
+<h2>8. Reglas, parámetros y decisiones del negocio</h2>
+<table>
+  <thead><tr><th>Regla</th><th>Dónde vive</th><th>Valor (base local)</th><th>Cómo cambiarla</th></tr></thead>
+  <tbody>
+    <tr><td>Encendido</td><td><code>CommissionTypes.IsActive</code> de 1, 2, 3</td><td>Activos</td><td>Pantalla de tipos</td></tr>
+    <tr><td>Monto por nivel</td><td><code>CommissionTypes.Amount</code></td><td>VIP 20, Elite 40, Turbo 40</td><td>Pantalla de tipos (solo altas futuras)</td></tr>
+    <tr><td>Demora de pago</td><td><code>PaymentDelayDays</code></td><td>4</td><td>Pantalla de tipos</td></tr>
+    <tr><td>Monto con promo de producto</td><td><code>AmountPromo</code> + <code>ProductCommissionPromos.TriggerSponsorBonus</code></td><td><code>AmountPromo</code> NULL</td><td>Tipos y <code>/admin/events/promos/{PromoId}/commissions</code></td></tr>
+    <tr><td>Multiplicador de promo</td><td><code>CorporatePromos.SponsorBonusMultiplier</code> (&gt; 1)</td><td>Sin multiplicador</td><td>Admin de promos</td></tr>
+    <tr><td>Porcentaje alternativo</td><td><code>Percentage</code> si <code>Amount</code> es nulo</td><td>0</td><td>Pantalla de tipos</td></tr>
+    <tr><td>Niveles que pagan</td><td><code>BonoDePatrocinio.NivelesQuePagan</code></td><td>2, 3, 4</td><td>Código</td></tr>
+    <tr><td>Solo el pedido de alta</td><td><code>PedidosDeAlta</code></td><td>Primer pedido con membresía</td><td>Código</td></tr>
+    <tr><td>Ventana del barrido</td><td><code>BuilderBonusSweepJob.LookbackDays</code></td><td>7 días</td><td>Código</td></tr>
+    <tr><td>Ventana del reverso</td><td><code>SignupCommissionReversal.WindowDays</code></td><td>14 días desde el cobro</td><td>Código (un solo sitio)</td></tr>
+    <tr><td>Tipo de reverso</td><td><code>ReverseId</code></td><td>1→29, 2→30, 3→31</td><td>Pantalla de tipos</td></tr>
+  </tbody>
+</table>
+<p><b>Cómo se calcula el monto</b> (<code>BonoDePatrocinio.Monto</code>, igual en las tres vías):</p>
+<table>
+  <thead><tr><th>Caso</th><th>Monto</th></tr></thead>
+  <tbody>
+    <tr><td>Sin promo que cubra <code>OrderDate</code></td><td><code>Amount</code>; si es nulo, <code>Percentage × total / 100</code></td></tr>
+    <tr><td>Promo con regla de producto para un producto del pedido y <code>TriggerSponsorBonus</code></td><td><code>AmountPromo</code> si es &gt; 0; si no, el estándar (nunca 0)</td></tr>
+    <tr><td>Promo sin esa regla y <code>SponsorBonusMultiplier</code> &gt; 1</td><td>Estándar × multiplicador</td></tr>
+    <tr><td>Varias promos cubren la fecha</td><td>Gana la de inicio más reciente que afecte al pedido</td></tr>
+  </tbody>
+</table>
+
+<div class="caja decision"><span class="etiqueta">Decisión del negocio (Nick, 28-nov-2026, commit 737007c)</span>
+  <p>Un alta Turbo paga <b>solo la fila de Turbo</b> ($40), no Elite + Turbo ($80). El código filtra los tipos por <code>LevelNo == nivel</code>. La descripción sembrada del tipo 3 todavía dice "combined $80" (ver §12).</p>
+</div>
+<div class="caja decision"><span class="etiqueta">Decisión del negocio (Nick, 29-nov-2026, commit 23ce3cb)</span>
+  <p>Una sola lógica de reverso del alta, solo dentro de los <b>14 días del cobro</b>: cancelación (inmediata o programada), devolución y contracargo totales del pedido del alta, y suspensión o terminación desde el admin. Después de 14 días no se revierte nada. Volver a <code>Active</code> no devuelve lo revertido.</p>
+</div>
+<div class="caja decision"><span class="etiqueta">Decisión del negocio (Nick): encendido</span>
+  <p>Las comisiones se encienden y apagan solo con <code>CommissionTypes.IsActive</code>, desde la base o la pantalla de tipos; nunca con <code>appsettings</code>. Un tipo de reverso apagado (29-31) apaga el contra-asiento de los tipos que lo usan.</p>
+</div>
+<div class="caja ojo"><span class="etiqueta">Ojo con la configuración</span>
+  <p>Las tres vías eligen el Member Bonus por <code>CommissionCategoryId = 1</code> y <code>LevelNo</code>. Mover un tipo de categoría o cambiar su <code>LevelNo</code> cambia quién cobra qué. <code>ProductCommissions.TriggerSponsorBonus</code> (comisiones por producto sin promo) <b>no</b> la consulta este bono: hoy no se puede apagar el Sponsor Bonus para un producto concreto.</p>
+</div>
+
+<h2>9. Dónde revisar un error</h2>
+<table>
+  <thead><tr><th>Síntoma</th><th>Dónde mirar</th><th>Causa típica</th></tr></thead>
+  <tbody>
+    <tr><td>El patrocinador no recibió el bono</td><td><code>MemberProfiles.SponsorMemberId</code>; <code>Orders</code> del miembro por <code>OrderDate</code>; nivel en <code>OrderDetails</code>/<code>Products</code>; <code>IsActive</code> y <code>Amount</code> de los tipos 1-3</td><td>Sin patrocinador, alta Lifestyle, tipo apagado o pedido de más de 7 días que el barrido ya no mira.</td></tr>
+    <tr><td>El bono apareció 10 minutos después</td><td><code>CommissionEarnings.CreatedBy</code> empieza por <code>builder-bonus-sweep</code>; logs del SignupAPI</td><td>Falló el alta y el barrido lo recuperó.</td></tr>
+    <tr><td>El barrido no recupera un pedido</td><td><code>PedidosDeAlta</code>; estado y fecha del pedido; Hangfire (<code>JobLoadException</code>)</td><td>No es el pedido de alta, no está <code>Completed</code>, pasó de 7 días o el recurrente está envenenado.</td></tr>
+    <tr><td>Monto distinto del esperado</td><td><code>Notes</code> de la ganancia; <code>CorporatePromos</code> vigentes en <code>OrderDate</code>; <code>ProductCommissionPromos</code></td><td>Una promo cubría la fecha del pedido.</td></tr>
+    <tr><td>Un Turbo cobró $40 y se esperaba $80</td><td>—</td><td>Regla vigente (decisión del 28-nov).</td></tr>
+    <tr><td>Ruta manual: <code>NO_SPONSOR_BONUS_TYPE</code></td><td>Tipos activos <code>IsSponsorBonus</code> con ese <code>LevelNo</code></td><td>Tipo apagado.</td></tr>
+    <tr><td>Ruta manual: "is not the member's signup order"</td><td>Pedidos del miembro</td><td>Es una renovación.</td></tr>
+    <tr><td>No se revirtió</td><td><code>MembershipStatusHistories</code> (Pending→Active), <code>PaymentHistories</code>; job de las 01:00</td><td>Cobro hace más de 14 días, devolución parcial o pedido que no es el primero.</td></tr>
+    <tr><td>Se revirtió pero no hay fila negativa</td><td><code>Notes</code> con <code>[signup-reversal]</code>; <code>IsActive</code> de 29-31</td><td>Estaba <code>Pending</code> (se canceló en sitio) o el tipo de reverso está apagado.</td></tr>
+    <tr><td>"Duplicate key" en el índice único</td><td>Logs del barrido</td><td>Dos vías a la vez; la segunda falla y el barrido sigue.</td></tr>
+  </tbody>
+</table>
+
+<h2>10. Dónde modificar</h2>
+<table>
+  <thead><tr><th>Quiero cambiar</th><th>Dónde</th><th>Prueba que lo cubre</th></tr></thead>
+  <tbody>
+    <tr><td>Monto, demora o encendido</td><td><code>CommissionTypes</code> 1-3 (pantalla de tipos)</td><td>—</td></tr>
+    <tr><td>Que Turbo vuelva a pagar Elite + Turbo</td><td><code>BonoDePatrocinio.Calcular</code></td><td><code>SponsorBonusServiceTests</code>, <code>BonoDePatrocinioReglaUnicaTests</code></td></tr>
+    <tr><td>Cómo aplica la promo</td><td><code>BonoDePatrocinio.Monto</code> y <code>PromosAsync</code></td><td><code>BonoDePatrocinioReglaUnicaTests</code>, <code>SponsorBonusReglaUnicaTests</code>, <code>CalculateSponsorBonusHandlerTests</code></td></tr>
+    <tr><td>Qué pedido es el de alta</td><td><code>Repository/Queries/PedidosDeAlta.cs</code></td><td><code>BonoDePatrocinioReglaUnicaTests</code></td></tr>
+    <tr><td>Nivel del pedido</td><td><code>OrderMembershipLevelQueries.cs</code> (compartido)</td><td><code>SponsorBonusServiceTests</code></td></tr>
+    <tr><td>Ventana del barrido</td><td><code>BuilderBonusSweepJob.LookbackDays</code></td><td><code>BuilderBonusSoloCalificadosTests</code></td></tr>
+    <tr><td>Ventana de 14 días o qué revierte</td><td><code>SignupCommissionReversal.cs</code></td><td><code>SignupCommissionReversalTests</code> y las de cada disparador</td></tr>
+  </tbody>
+</table>
+
+<h2>11. Pruebas</h2>
+<table>
+  <thead><tr><th>Proyecto</th><th>Clase</th><th>Pruebas</th><th>Qué cubre</th></tr></thead>
+  <tbody>
+    <tr><td><span class="proy prueba">Signups.Tests</span></td><td><code>SponsorBonusServiceTests</code></td><td>16</td><td>Sin sponsor, Lifestyle, nivel más alto en ambos órdenes, Turbo solo Turbo, idempotencia, porcentaje.</td></tr>
+    <tr><td></td><td><code>BonoDePatrocinioReglaUnicaTests</code></td><td>6</td><td>Promos, ancla en la fecha del pedido, el barrido no paga renovaciones, nodo vigente.</td></tr>
+    <tr><td></td><td><code>BuilderBonusSoloCalificadosTests</code></td><td>5</td><td>Builder diferencial y el barrido con la misma regla.</td></tr>
+    <tr><td></td><td><code>SignupCommissionReversalTests</code></td><td>16</td><td>Pendiente y pagado, con y sin <code>ReverseId</code>, ventana desde la activación y desde el pago, Fast Start, Boost.</td></tr>
+    <tr><td></td><td><code>CancelMembershipHandlerTests</code>, <code>CancelacionProgramadaRevierteComisionesDelAltaTests</code>, <code>DevolucionDeLaPasarelaRevierteComisionesDelAltaTests</code></td><td>9 / 1 / 4</td><td>Disparadores del SignupAPI.</td></tr>
+    <tr><td><span class="proy prueba">CommissionEngine.Tests</span></td><td><code>CalculateSponsorBonusHandlerTests</code>, <code>SponsorBonusReglaUnicaTests</code>, <code>ReverseSponsorBonusHandlerTests</code>, <code>RolesDeCalculoTests</code></td><td>11 / 5 / 8 / 3</td><td>Rutas manuales con la regla única y sus roles.</td></tr>
+    <tr><td><span class="proy prueba">Billing.Tests</span></td><td><code>DevolucionRevierteComisionesDelAltaTests</code></td><td>3</td><td>Devolución total desde el admin.</td></tr>
+    <tr><td><span class="proy prueba">AdminAPI.Tests</span></td><td><code>SuspensionYTerminacionRevierteComisionesDelAltaTests</code></td><td>4</td><td>Suspensión y terminación.</td></tr>
+  </tbody>
+</table>
+<p class="pequeno">Cantidades contadas con grep de <code>[Fact]</code>/<code>[Theory]</code> el 30-nov-2026. Todas usan EF InMemory: no validan el índice único ni el orden real de SQL Server.</p>
+<pre><code>dotnet test MLMConquerorGlobalEdition.Signups.Tests --filter "FullyQualifiedName~SponsorBonus|FullyQualifiedName~BonoDePatrocinio|FullyQualifiedName~SignupCommissionReversal|FullyQualifiedName~RevierteComisionesDelAlta"
+dotnet test MLMConquerorGlobalEdition.CommissionEngine.Tests --filter "FullyQualifiedName~SponsorBonus|FullyQualifiedName~RolesDeCalculo"</code></pre>
+<div class="caja idea"><span class="etiqueta">El emulador no cubre este bono</span>
+  <p><code>MLMConquerorGlobalEdition.EmulacionRecompra</code> emula recompras del Fast Start y del Boost (mitades retenidas), Rank Achievement y los barridos por periodo. El Member Bonus no tiene mitades retenidas, así que no aplica. Para verificar a mano en local: completar un alta de prueba y consultar <code>CommissionEarnings</code> por <code>SourceOrderId</code>.</p>
+</div>
+
+<h2>12. Riesgos y pendientes abiertos</h2>
+<div class="caja riesgo"><span class="etiqueta">Riesgo abierto: descripción "combined $80"</span>
+  <p>La descripción sembrada del tipo 3 dice "combined $80" (<code>CommissionTypeSeedConfiguration.cs</code>); la regla paga $40. Cambiarla en el seed requiere una migración que sobrescribe la fila en todas las bases. Mientras tanto se puede corregir el texto desde la pantalla de tipos.</p>
+</div>
+<div class="caja riesgo"><span class="etiqueta">Riesgo abierto: builder-bonus-sweep envenenado</span>
+  <p><code>JobLoadException</code> en el Hangfire local. Arreglo: el patrón de <code>IDailyResidualJob</code> (interfaz en Repository, implementación en el servicio, cola explícita) y limpiar el registro envenenado tras desplegar (SQL en <code>rank-engine.md §5.1</code>).</p>
+</div>
+<div class="caja riesgo"><span class="etiqueta">Pendiente menor: TryReverseAsync sin uso</span>
+  <p><code>SponsorBonusService.TryReverseAsync</code> sigue en la interfaz pero ningún disparador lo llama; no mira la ventana. Se puede quitar cuando se ajusten sus pruebas.</p>
+</div>
+
+<h2>13. Glosario</h2>
+<table>
+  <thead><tr><th>Término</th><th>Qué es</th></tr></thead>
+  <tbody>
+    <tr><td>Member Bonus / Sponsor Bonus (<code>CommissionCategoryId = 1</code>)</td><td>Bono único al patrocinador directo por un alta VIP, Elite o Turbo. "Sponsor bonus" es el nombre en la ruta del motor.</td></tr>
+    <tr><td>Patrocinador (<code>SponsorMemberId</code>)</td><td>Quien inscribió al nuevo miembro; es el beneficiario.</td></tr>
+    <tr><td>Pedido de alta (<code>PedidosDeAlta</code>)</td><td>El primer pedido del miembro con productos de membresía.</td></tr>
+    <tr><td>Nivel del pedido (<code>GetHighestMembershipLevelIdAsync</code>)</td><td>El <code>MembershipLevelId</code> más alto de sus productos.</td></tr>
+    <tr><td>Builder Bonus (categorías 6 y 7)</td><td>Bono diferencial que sube por la línea de inscripción. Misma regla y mismo barrido; detalle en la Parte 06.</td></tr>
+    <tr><td>Barrido (<code>BuilderBonusSweepJob</code>)</td><td>Job que recupera lo que el alta no escribió.</td></tr>
+    <tr><td>Cobro del alta (<code>ChargedAtAsync</code>)</td><td>Momento en que la suscripción pasó de Pending a Active; desde ahí cuentan los 14 días.</td></tr>
+    <tr><td>Contra-asiento</td><td>Ganancia negativa <code>Pending</code> que descuenta del siguiente pago lo ya pagado.</td></tr>
+    <tr><td>Marca de reverso (<code>[signup-reversal]</code>)</td><td>Texto en <code>Notes</code> de lo cancelado o contra-asentado por el reverso del alta.</td></tr>
+    <tr><td>Reclamo del pedido (<code>SignupOrderClaim</code>)</td><td>Paso atómico <code>Pending → Completed</code> que impide activar dos veces el mismo pedido.</td></tr>
+  </tbody>
+</table>
+
+<script>
+mermaid.initialize({ startOnLoad: true, theme: 'neutral', securityLevel: 'strict',
+  fontFamily: 'Segoe UI', flowchart: { htmlLabels: false, curve: 'basis' }, sequence: { mirrorActors: false },
+  gantt: { useWidth: 1000, fontSize: 15, sectionFontSize: 15, barHeight: 28, barGap: 8, topPadding: 30, leftPadding: 120, gridLineStartPadding: 30 } });
+</script>
+</body>
+</html>

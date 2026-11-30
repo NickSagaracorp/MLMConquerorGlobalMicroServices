@@ -1,0 +1,366 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<title>Matching Bonus</title>
+<link rel="stylesheet" href="../estilo.css">
+<style>@page { @top-left { content: "Matching Bonus"; font: 8pt "Segoe UI", sans-serif; color: #6b7280; } }
+figure svg { max-height: 215mm; } figure.compacta svg { max-height: 135mm; }
+table.nw td:first-child code { white-space: nowrap; word-break: normal; }</style>
+<script src="https://cdn.jsdelivr.net/npm/mermaid@11.4.1/dist/mermaid.min.js"></script>
+</head>
+<body>
+
+<section class="portada">
+  <div>
+    <div class="serie">Documentación técnica interna · Parte 10</div>
+    <div class="titulo">Matching Bonus</div>
+    <div class="bajada">Un porcentaje de lo que ganaron los inscritos directos de un patrocinador, cada día. Está conectado al job nocturno del residual pero hoy no paga nada porque no hay ningún tipo configurado. Aquí se explica cómo funciona y qué haría falta para encenderlo.</div>
+  </div>
+  <div class="datos">
+    <p><span class="sello">INTERNO — NO VIAJA AL CLIENTE</span></p>
+    <p>Código de referencia: <b>master b93fbb4</b> · 30-nov-2026 (hora de Nueva York)</p>
+    <p>Servicios: <b>CommissionEngine, AdminAPI, AdminWeb, Repository, Domain</b> · Lectura estimada: <b>12 min</b></p>
+    <p>Base común: <b>04-comisiones-general</b> · Referencia exhaustiva: <b>docs/tecnico/comisiones-matching.md</b></p>
+  </div>
+</section>
+
+<section class="indice">
+  <h1>Contenido</h1>
+  <ol>
+    <li>En una página</li>
+    <li>Dónde vive cada cosa (proyectos y relaciones)</li>
+    <li>Arquitectura y estándares de los servicios involucrados</li>
+    <li>Cómo funciona, paso a paso, y por qué</li>
+    <li>Modelo de datos</li>
+    <li>API y pantallas</li>
+    <li>Procesos recurrentes</li>
+    <li>Reglas, parámetros y decisiones del negocio (y cómo encenderlo)</li>
+    <li>Dónde revisar un error</li>
+    <li>Dónde modificar</li>
+    <li>Pruebas</li>
+    <li>Riesgos y pendientes abiertos</li>
+    <li>Glosario</li>
+  </ol>
+</section>
+
+<!-- ============================================================ 1 -->
+<h2>1. En una página</h2>
+<div class="caja ojo"><span class="etiqueta">Estado actual</span><p><b>Conectado pero apagado.</b> El job nocturno lo llama todas las noches y existe una ruta manual, pero en la base local no hay ningún tipo con <code>ResidualOverCommissionType &gt; 0</code>, así que termina con éxito sin pagar nada y sin dejar marca. Según el registro de decisiones del 28-nov, el Matching no forma parte del plan de compensación vigente.</p></div>
+<div class="tarjetas">
+  <div class="tarjeta"><b>Qué hace</b><span>Paga al patrocinador directo (un nivel) un porcentaje de lo que ganaron sus inscritos ese día en una comisión base, normalmente un DTR del residual diario.</span></div>
+  <div class="tarjeta"><b>Quién lo usa</b><span>Hoy nadie. Si se enciende: Hangfire lo calcula; el miembro vería los pagos en las listas genéricas de comisiones (no hay pantalla propia).</span></div>
+  <div class="tarjeta"><b>Cuándo corre</b><span>Todas las noches a las 00:30 NY, dentro de <code>daily-residual</code>, justo después del residual del día que cerró y antes del Rank Achievement.</span></div>
+  <div class="tarjeta"><b>Dónde vive</b><span><span class="proy api">CommissionEngine</span> (<code>Features/CalculateMatchingBonus</code>); el tipo se crea en <span class="proy web">AdminWeb</span> / <span class="proy api">AdminAPI</span>.</span></div>
+  <div class="tarjeta"><b>Qué dispara</b><span>Encendido: una ganancia <code>Pending</code> por patrocinador con monto &gt; 0 y una marca <code>Matching</code> del día. Apagado: nada.</span></div>
+  <div class="tarjeta"><b>Qué decide el negocio</b><span>Si existe, sobre qué comisión base, qué porcentaje y cuántos días hasta el pago. Todo son columnas de un tipo en <code>CommissionTypes</code>.</span></div>
+</div>
+
+<h3>Ideas clave</h3>
+<ul>
+  <li><b>Encender es crear un tipo.</b> Un tipo con <code>IsActive</code>, <code>ResidualBased</code> y <code>ResidualOverCommissionType</code> = Id de la base. No hay llave en <code>appsettings</code>.</li>
+  <li><b>Apagado no es error.</b> Sin tipos activos devuelve éxito con 0 registros y el motivo en <code>SkippedReasons</code>; no deja marca.</li>
+  <li><b>Fórmula:</b> por patrocinador, <code>round(suma de la base de sus inscritos directos ese día × ResidualPercentage / 100, 2)</code>.</li>
+  <li><b>Sobre un DTR espera al residual.</b> Si el residual de ese día no está calculado, responde <code>RESIDUAL_NOT_CALCULATED</code> en vez de pagar sobre cero.</li>
+  <li><b>Un tipo de Matching nunca es un DTR</b>: el residual solo toma los tipos con <code>ResidualOverCommissionType = 0</code>.</li>
+</ul>
+
+<!-- ============================================================ 2 -->
+<h2 class="salto">2. Dónde vive cada cosa</h2>
+<figure><pre class="mermaid">
+flowchart TB
+  AW["AdminWeb<br/>/admin/config/commission-types"] --> AA["AdminAPI<br/>CommissionTypesController"]
+  AA --> CT[("CommissionTypes<br/>tipo de Matching")]
+  HF["Hangfire daily-residual 00:30 NY<br/>IDailyResidualJob"] --> J["DailyResidualJob"]
+  SW["Swagger: POST<br/>calculate/matching-bonus"] --> C
+  J -->|"1. residual del día"| RES["CalculateDailyResidualHandler"]
+  J -->|"2. mismo día"| C["CalculateMatchingBonusHandler"]
+  RES --> DRE[("DailyResidualEarnings")]
+  RES --> PR[("CommissionPeriodRuns")]
+  CT -.->|"tipos activos"| C
+  DRE -.->|"base DTR"| C
+  MP[("MemberProfiles<br/>SponsorMemberId")] -.-> C
+  C --> CE[("CommissionEarnings")]
+  C --> PR
+</pre><figcaption>Figura 1. El Matching vive dentro del job del residual. Mira las dos entradas que deciden si paga: un tipo activo en CommissionTypes (lo crea el admin) y la base del día en DailyResidualEarnings (la escribe el residual justo antes).</figcaption></figure>
+
+<table>
+  <thead><tr><th>Pieza</th><th>Proyecto</th><th>Capa</th><th>Para qué</th></tr></thead>
+  <tbody>
+    <tr><td><code>CalculateMatchingBonusCommand</code> / <code>Handler</code></td><td><span class="proy api">CommissionEngine</span></td><td>Aplicación (MediatR)</td><td>El cálculo de un día</td></tr>
+    <tr><td><code>Jobs/DailyResidualJob</code></td><td><span class="proy api">CommissionEngine</span></td><td>Hangfire</td><td>Lo llama después del residual, con el mismo día</td></tr>
+    <tr><td><code>Controllers/CommissionsController</code> (<code>calculate/matching-bonus</code>)</td><td><span class="proy api">CommissionEngine</span></td><td>API</td><td>Ruta manual para cualquier día cerrado</td></tr>
+    <tr><td><code>Features/Comun/ReglasDePeriodo</code></td><td><span class="proy api">CommissionEngine</span></td><td>Aplicación</td><td><code>ValidarDiaCerrado</code>, <code>DiaCerrado</code></td></tr>
+    <tr><td><code>Services/Commissions/TiposDelResidual</code></td><td><span class="proy datos">Repository</span></td><td>Regla compartida</td><td>Qué tipos son DTR (la base del Matching y lo que el residual paga)</td></tr>
+    <tr><td><code>Services/Commissions/CandadoDeCalculo</code></td><td><span class="proy datos">Repository</span></td><td>Infraestructura</td><td>Candado <code>comisiones:Matching</code></td></tr>
+    <tr><td><code>Jobs/IDailyResidualJob</code></td><td><span class="proy datos">Repository</span></td><td>Contrato Hangfire</td><td>Registro del recurrente que lo dispara</td></tr>
+    <tr><td><code>CommissionPeriodRun.Matching</code></td><td><span class="proy dominio">Domain</span></td><td>Entidad</td><td>Marca del día</td></tr>
+    <tr><td><code>CommissionTypesController</code>, DTOs de tipo</td><td><span class="proy api">AdminAPI</span></td><td>API</td><td>Crear y editar el tipo (PUT parcial)</td></tr>
+    <tr><td><code>AdminCommissionTypes.razor</code></td><td><span class="proy web">AdminWeb</span></td><td>UI</td><td>Campos <code>ResidualOverCommissionType</code> y <code>ResidualPercentage</code></td></tr>
+  </tbody>
+</table>
+<p>No hay código del Matching en BizCenter ni en SharedComponents.</p>
+
+<!-- ============================================================ 3 -->
+<h2>3. Arquitectura y estándares de los servicios involucrados</h2>
+<p>El CommissionEngine (arranque, <code>Features/</code> con MediatR, <code>Result</code> y <code>ApiResponse</code>, Hangfire en la cola <code>commissions</code>, migraciones al arrancar, hora de Nueva York por <code>IDateTimeProvider</code>, candado y marca de periodo, <code>ResultadoDelJob</code>) está en <b>04-comisiones-general §3</b>. El Matching sigue la plantilla de cálculo por periodo con dos diferencias:</p>
+<ul>
+  <li><b>"Apagado" es éxito, no un código.</b> Boost, Car y Presidential devuelven <code>NO_..._TYPE</code> cuando están apagados; el Matching devuelve éxito vacío, y lo comprueba <b>antes</b> de tomar el candado, así no deja marca ni toca la base más allá de leer los tipos.</li>
+  <li><b>Depende de otro cálculo.</b> Lee lo que el residual escribió. Por eso el job lo llama solo si el residual salió bien (o ya estaba calculado), y el handler comprueba además la marca <code>DailyResidual</code> del día.</li>
+</ul>
+<p>En el admin, el tipo se edita con <code>CommissionTypesController</code>, que trabaja con <code>AppDbContext</code> directo (sin MediatR) y borra la caché de tipos al guardar. El PUT es parcial: solo cambia los campos que llegan.</p>
+
+<!-- ============================================================ 4 -->
+<h2 class="salto">4. Cómo funciona, paso a paso, y por qué</h2>
+<h3>4.1 Dentro de la noche</h3>
+<figure><pre class="mermaid">
+sequenceDiagram
+  participant H as Hangfire
+  participant J as DailyResidualJob
+  participant R as Residual
+  participant M as Matching
+  H->>J: 00:30 NY
+  J->>R: Residual(ayer NY)
+  alt error real
+    J-->>H: lanza, el Matching no corre
+  end
+  J->>M: Matching(ayer NY)
+  alt sin tipos activos
+    M-->>J: éxito, 0 registros
+  else con tipos
+    M-->>J: pagos y marca, o un código
+  end
+  J->>J: Rank Achievement del mismo día
+  J-->>H: si el Matching falló, lanza al final
+</pre><figcaption>Figura 2. El Matching dentro del job nocturno. Mira que un fallo del Matching no impide el Rank Achievement: el job lanza al terminar y Hangfire lo reintenta entero (cada cálculo es idempotente por su marca).</figcaption></figure>
+
+<h3>4.2 El cálculo de un día</h3>
+<figure><pre class="mermaid">
+flowchart TD
+  A["Día pedido<br/>sin fecha: ayer NY"] --> V{"Día cerrado?"}
+  V -- no --> X0["FUTURE_PERIOD o<br/>PERIOD_NOT_CLOSED"]
+  V -- sí --> T{"Tipos de Matching<br/>activos?"}
+  T -- no --> X1["Éxito, 0 registros,<br/>sin marca"]
+  T -- sí --> K{"Candado libre?"}
+  K -- no --> X2["CALCULATION_IN_PROGRESS"]
+  K -- sí --> E{"Marca o pagos<br/>del día?"}
+  E -- sí --> X3["ALREADY_CALCULATED"]
+  E -- no --> R{"Base DTR y residual<br/>del día sin calcular?"}
+  R -- sí --> X4["RESIDUAL_NOT_CALCULATED"]
+  R -- no --> S["Suma la base por<br/>SponsorMemberId"]
+  S --> G["Un SaveChanges:<br/>pagos y marca Matching"]
+</pre><figcaption>Figura 3. Mira el rombo "tipos activos": hoy todas las noches el cálculo sale por ahí. Y el de la base DTR: sin el residual del día no se paga, para no marcar un día pagado sobre cero.</figcaption></figure>
+
+<table class="nw">
+  <thead><tr><th>Paso</th><th>Qué hace</th></tr></thead>
+  <tbody>
+    <tr><td>Tipos</td><td><code>IsActive &amp;&amp; ResidualBased &amp;&amp; ResidualOverCommissionType &gt; 0</code>, ordenados por Id. La categoría no interviene</td></tr>
+    <tr><td>Ya calculado</td><td>Marca <code>Matching</code> con <code>PeriodStart</code> = día, o algún pago de esos tipos con <code>PeriodDate</code> en el día</td></tr>
+    <tr><td>Bases DTR</td><td>De los Ids base, los que <code>TiposDelResidual.Dtr</code> reconoce, con su <code>CurrentRank</code></td></tr>
+    <tr><td>Residual calculado</td><td>Marca <code>DailyResidual</code> del día o algún <code>DailyResidualEarnings</code> con <code>EarnedDate</code> ese día</td></tr>
+    <tr><td>Base DTR</td><td><code>DailyResidualEarnings</code> del día, no canceladas; si el DTR tiene rango, solo las filas cuyo <code>CurrentRankId</code> es un rango con ese <code>SortOrder</code>. Unidas a <code>MemberProfiles</code> y agrupadas por <code>SponsorMemberId</code> en una consulta</td></tr>
+    <tr><td>Otra base</td><td>Igual sobre <code>CommissionEarnings</code> del tipo base con <code>PeriodDate</code> ese día</td></tr>
+    <tr><td>Pago</td><td>Monto &gt; 0: <code>Pending</code>, <code>PeriodDate</code> = día, <code>EarnedDate</code> = ahora, <code>PaymentDate</code> = ahora + <code>PaymentDelayDays</code>, <code>Notes = "Matching X% on $Y downline earnings"</code></td></tr>
+    <tr><td>Guardado</td><td>Pagos y marca en un solo <code>SaveChanges</code>; la marca se escribe aunque nadie cobre</td></tr>
+  </tbody>
+</table>
+
+<div class="caja porque"><span class="etiqueta">Por qué funciona así</span>
+<p><b>Cualquier día cerrado vale</b> (a diferencia del residual, que solo calcula ayer): el Matching lee pagos ya guardados de ese día, no el estado de hoy. Por eso no tiene barrido: un día perdido se recupera con la ruta manual.</p>
+<p><b>Filtro por rango sobre un DTR.</b> <code>DailyResidualEarnings</code> no tiene columna de tipo, pero guarda el rango por el que se pagó. Sin ese filtro, un Matching "sobre el DTR Gold" sumaba todo el residual del día.</p>
+<p><b>El residual fecha en el último segundo del día</b> (<code>ReglasDePeriodo.FinDelDia</code>), así el Matching lo encuentra por <code>EarnedDate</code> dentro del día aunque el residual se corra a las 00:30 del día siguiente.</p>
+</div>
+
+<h3>4.3 Ciclo del Matching</h3>
+<figure class="compacta"><pre class="mermaid">
+stateDiagram-v2
+  [*] --> Apagado
+  Apagado --> Encendido: crear tipo activo con base y porcentaje
+  Encendido --> Apagado: IsActive = 0
+  Apagado --> Apagado: cada noche, éxito sin pagos ni marca
+  Encendido --> Encendido: cada noche, pagos y marca del día
+</pre><figcaption>Figura 4. Hoy el sistema está en "Apagado". Mira que pasar a "Encendido" es solo un cambio de datos: no hace falta desplegar.</figcaption></figure>
+
+<!-- ============================================================ 5 -->
+<h2 class="salto">5. Modelo de datos</h2>
+<figure><pre class="mermaid">
+erDiagram
+  CommissionTypes ||--o{ CommissionEarnings : "pagos de Matching"
+  CommissionTypes ||--o| CommissionTypes : "ResidualOverCommissionType"
+  MemberProfiles ||--o{ DailyResidualEarnings : "inscrito gana"
+  RankDefinitions ||--o{ DailyResidualEarnings : "CurrentRankId"
+  CommissionTypes {
+    int Id PK
+    bool IsActive
+    bool ResidualBased "1"
+    int ResidualOverCommissionType "Id de la base"
+    double ResidualPercentage
+    int PaymentDelayDays
+    int CurrentRank "en la base DTR"
+  }
+  DailyResidualEarnings {
+    string BeneficiaryMemberId
+    decimal Amount
+    datetime EarnedDate
+    int Status
+    int CurrentRankId
+  }
+  MemberProfiles {
+    string MemberId PK
+    string SponsorMemberId
+  }
+  RankDefinitions {
+    int Id PK
+    int SortOrder
+  }
+  CommissionEarnings {
+    string BeneficiaryMemberId "patrocinador"
+    int CommissionTypeId
+    decimal Amount
+    datetime PeriodDate "el día"
+    datetime PaymentDate
+  }
+  CommissionPeriodRuns {
+    string Bonus "Matching o DailyResidual"
+    datetime PeriodStart "el día"
+  }
+</pre><figcaption>Figura 5. Mira la relación de CommissionTypes consigo misma: el tipo de Matching apunta al tipo base. Y la cadena del rango: el CurrentRank del DTR base se traduce a RankDefinitions.SortOrder para filtrar el residual por CurrentRankId.</figcaption></figure>
+
+<table class="nw">
+  <thead><tr><th>Tabla</th><th>Lee / escribe</th><th>Para qué</th></tr></thead>
+  <tbody>
+    <tr><td><code>CommissionTypes</code></td><td>Lee</td><td>Tipos de Matching; de la base, si es DTR y su <code>CurrentRank</code></td></tr>
+    <tr><td><code>DailyResidualEarnings</code></td><td>Lee</td><td>Base cuando es un DTR</td></tr>
+    <tr><td><code>RankDefinitions</code></td><td>Lee</td><td><code>SortOrder</code> ↔ <code>CurrentRankId</code></td></tr>
+    <tr><td><code>CommissionEarnings</code></td><td>Lee y escribe</td><td>Base no diaria, idempotencia y pagos</td></tr>
+    <tr><td><code>MemberProfiles</code></td><td>Lee</td><td><code>SponsorMemberId</code> de cada inscrito</td></tr>
+    <tr><td><code>CommissionPeriodRuns</code></td><td>Lee y escribe</td><td>Marca <code>Matching</code>; lee la marca <code>DailyResidual</code></td></tr>
+  </tbody>
+</table>
+
+<!-- ============================================================ 6 -->
+<h2>6. API y pantallas</h2>
+<table>
+  <thead><tr><th>Ruta</th><th>Servicio</th><th>Roles</th><th>Qué hace</th></tr></thead>
+  <tbody>
+    <tr><td><code>POST api/v1/commissions/calculate/matching-bonus?periodDate=yyyy-MM-dd</code></td><td><span class="proy api">CommissionEngine</span></td><td>SuperAdmin, Admin</td><td>Calcula ese día (sin fecha, ayer NY). 400 con <code>FUTURE_PERIOD</code>, <code>PERIOD_NOT_CLOSED</code>, <code>CALCULATION_IN_PROGRESS</code>, <code>ALREADY_CALCULATED</code>, <code>RESIDUAL_NOT_CALCULATED</code>. Apagado: 200 con 0 registros</td></tr>
+    <tr><td><code>POST/PUT api/v1/admin/commission-types</code></td><td><span class="proy api">AdminAPI</span></td><td>SuperAdmin, Admin</td><td>Crear o editar el tipo de Matching</td></tr>
+  </tbody>
+</table>
+<p><b>Pantallas:</b> ninguna propia. El tipo se crea y edita en <code>/admin/config/commission-types</code> (<span class="proy web">AdminWeb</span>), que tiene los campos <code>ResidualOverCommissionType</code> y <code>ResidualPercentage</code>. Si se enciende, los pagos aparecerían solo en las vistas genéricas (<code>GET api/v1/bizcenter/commissions</code>, totales por tipo, <code>/admin/commissions</code>).</p>
+
+<!-- ============================================================ 7 -->
+<h2>7. Procesos recurrentes</h2>
+<table>
+  <thead><tr><th>Job (id)</th><th>Cron NY</th><th>Relación con el Matching</th><th>Si falla</th></tr></thead>
+  <tbody>
+    <tr><td><code>daily-residual</code> (<code>IDailyResidualJob</code>, cola <code>commissions</code>)</td><td><code>30 0 * * *</code> (00:30)</td><td>Residual de ayer → Matching de ayer → Rank Achievement de ayer</td><td>Un error real del Matching hace fallar el job después del Rank Achievement; <code>ALREADY_CALCULATED</code> y "apagado" no</td></tr>
+  </tbody>
+</table>
+<p>No hay barrido. Un día que no corrió se recupera con la ruta manual, que acepta cualquier día cerrado.</p>
+
+<!-- ============================================================ 8 -->
+<h2 class="salto">8. Reglas, parámetros y decisiones del negocio</h2>
+<div class="caja decision"><span class="etiqueta">Decisión del negocio (Nick)</span><p>El Matching se enciende y se apaga como las demás comisiones: solo con un tipo activo en <code>CommissionTypes</code>, nunca con <code>appsettings</code> (commit 65b50bc). Según el registro de decisiones del 28-nov, hoy no forma parte del plan de compensación vigente, por eso no hay ningún tipo configurado.</p></div>
+
+<table>
+  <thead><tr><th>Parámetro</th><th>Dónde vive</th><th>Valor local (29-nov)</th></tr></thead>
+  <tbody>
+    <tr><td>Encendido</td><td>Existe un tipo con <code>IsActive = 1</code>, <code>ResidualBased = 1</code>, <code>ResidualOverCommissionType &gt; 0</code></td><td>Ninguno: apagado</td></tr>
+    <tr><td>Comisión base</td><td><code>ResidualOverCommissionType</code></td><td>—</td></tr>
+    <tr><td>Porcentaje</td><td><code>ResidualPercentage</code></td><td>—</td></tr>
+    <tr><td>Días hasta el pago</td><td><code>PaymentDelayDays</code>, desde la hora de la corrida</td><td>—</td></tr>
+    <tr><td>Profundidad</td><td>Fija en código: solo el patrocinador directo</td><td>1 nivel</td></tr>
+  </tbody>
+</table>
+<ul>
+  <li>No hay generaciones ni compresión. No se exige nada al patrocinador: ni rango, ni membresía activa, ni que gane residual él mismo.</li>
+  <li>Lo cancelado no cuenta; lo consolidado o pagado sí.</li>
+  <li>Un DTR sin rango (<code>CurrentRank = 0</code>) como base suma todo el residual del día.</li>
+</ul>
+
+<h3>8.1 Qué haría falta para encenderlo</h3>
+<ol>
+  <li><b>Decisión de negocio</b>: qué base (por ejemplo un DTR, Ids 7 a 25), qué porcentaje y qué demora. Hoy no está en el plan.</li>
+  <li><b>Crear el tipo</b> en <code>/admin/config/commission-types</code> (o <code>POST api/v1/admin/commission-types</code>; un tipo nuevo nace activo): <code>ResidualBased = 1</code>, <code>ResidualOverCommissionType</code> = Id de la base, <code>ResidualPercentage</code>, <code>PaymentDelayDays</code>.</li>
+  <li><b>No pisar otros cálculos</b> (ver 04 §8.2): dejar <code>Percentage = 0</code>, <code>IsPaidOnSignup = 0</code>, <code>IsSponsorBonus = 0</code>, <code>TriggerOrder = 0</code> y una categoría que no sea 1, 4 ni 10. Con <code>ResidualBased = 1</code> el Boost no lo toma; con <code>ResidualOverCommissionType &gt; 0</code> el residual y la consolidación tampoco.</li>
+  <li><b>Probarlo sin dejar rastro</b>: una prueba nueva en <code>CalculateMatchingBonusHandlerTests</code> con el tipo deseado (el emulador no tiene opción para el Matching).</li>
+  <li><b>Decidir la pantalla</b>: hoy el miembro solo vería los pagos en las listas genéricas. Una pantalla propia sería un componente nuevo en SharedComponents.</li>
+  <li><b>Revisar los días viejos</b>: las filas antiguas del residual sin <code>CurrentRankId</code> no cuentan para un DTR con rango; solo importa si se quiere recalcular hacia atrás.</li>
+</ol>
+<p>Apagar: <code>IsActive = 0</code> (el botón de borrar de la pantalla lo hace). Reencender: <code>PUT</code> con <code>{ "isActive": true }</code> o el botón de reactivar. El efecto es inmediato en la corrida siguiente.</p>
+
+<!-- ============================================================ 9 -->
+<h2>9. Dónde revisar un error</h2>
+<table>
+  <thead><tr><th>Síntoma</th><th>Dónde mirar</th><th>Causa típica</th></tr></thead>
+  <tbody>
+    <tr><td>No paga nada</td><td><code>SELECT Id, Name, IsActive, ResidualBased, ResidualOverCommissionType, ResidualPercentage FROM CommissionTypes WHERE ResidualOverCommissionType &gt; 0</code>; log <code>MatchingBonus: 0 records</code></td><td>Lo esperado hoy: no hay tipos</td></tr>
+    <tr><td>Encendido pero 0 pagos</td><td><code>SkippedReasons</code> (<code>no base commissions found for type N</code>); <code>DailyResidualEarnings</code> del día y su <code>CurrentRankId</code>; <code>CommissionPeriodRuns</code> con <code>Bonus = 'Matching'</code></td><td>Base vacía o de otro rango</td></tr>
+    <tr><td><code>RESIDUAL_NOT_CALCULATED</code></td><td><code>CommissionPeriodRuns</code> con <code>Bonus = 'DailyResidual'</code> y ese día</td><td>El residual de ese día no corrió</td></tr>
+    <tr><td><code>CALCULATION_IN_PROGRESS</code></td><td>Otra corrida con <code>comisiones:Matching</code></td><td>Job y ruta manual a la vez; Hangfire reintenta</td></tr>
+    <tr><td><code>ALREADY_CALCULATED</code></td><td>Marca o pagos de Matching con ese <code>PeriodDate</code></td><td>Ya corrió</td></tr>
+    <tr><td>El job <code>daily-residual</code> quedó fallido</td><td>Panel Hangfire: <code>MatchingBonus failed: [código]</code></td><td>Error real del Matching</td></tr>
+    <tr><td>Error genérico</td><td><code>ErrorLogs</code> con <code>CodeSection = 'CalculateMatchingBonusCommand'</code></td><td>Excepción convertida en <code>INTERNAL_ERROR</code></td></tr>
+  </tbody>
+</table>
+
+<!-- ============================================================ 10 -->
+<h2>10. Dónde modificar</h2>
+<table>
+  <thead><tr><th>Quiero cambiar</th><th>Dónde</th><th>Prueba que lo cubre</th></tr></thead>
+  <tbody>
+    <tr><td>Encender, apagar, porcentaje o base</td><td><code>CommissionTypes</code> desde el admin</td><td><code>CommissionTypesControllerTests</code> (AdminAPI)</td></tr>
+    <tr><td>Varias generaciones o requisitos al patrocinador</td><td><code>CalculateMatchingBonusHandler</code> (bucle por tipo y agrupación por <code>SponsorMemberId</code>)</td><td><code>CalculateMatchingBonusHandlerTests</code></td></tr>
+    <tr><td>Filtro de la base sobre un DTR</td><td>Mismo handler, bloque de <code>dailyResidualBases</code> y <code>RankDefinitions</code></td><td><code>Sobre_un_DTR_de_un_rango_suma_solo_lo_pagado_por_ese_rango</code>, <code>Sobre_el_residual_diario_lee_la_tabla_nueva_del_residual</code></td></tr>
+    <tr><td>Qué días se pueden calcular</td><td><code>ReglasDePeriodo.ValidarDiaCerrado</code></td><td><code>Solo_se_calculan_dias_cerrados</code>, <code>Sin_fecha_calcula_el_dia_que_acaba_de_cerrar</code></td></tr>
+    <tr><td>Esperar o no al residual</td><td><code>ResidualCalculadoAsync</code> en el handler</td><td><code>Sobre_el_residual_diario_espera_a_que_el_residual_del_dia_este_calculado</code></td></tr>
+    <tr><td>Marca o candado</td><td>Handler y <code>CandadoDeCalculo</code></td><td><code>Un_dia_sin_pagos_queda_marcado_y_no_se_vuelve_a_calcular</code>, <code>Handle_WhenCalledTwice_IsIdempotent</code>, <code>SqlServerCandadoDeCalculoTests</code></td></tr>
+    <tr><td>Dejar de llamarlo desde el residual</td><td><code>Jobs/DailyResidualJob.cs</code></td><td><code>DailyResidualJobTests</code>, <code>JobsQueFallanTests</code></td></tr>
+  </tbody>
+</table>
+
+<!-- ============================================================ 11 -->
+<h2 class="salto">11. Pruebas</h2>
+<p><code>MLMConquerorGlobalEdition.CommissionEngine.Tests/Features/CalculateMatchingBonusHandlerTests.cs</code> tiene 13 pruebas en base en memoria: apagado sin error, idempotencia, base vacía, pago al patrocinador, suma por patrocinador, segunda corrida sin duplicar, tipo inactivo, base desde <code>DailyResidualEarnings</code>, filtro por rango, marca sin pagos, espera al residual, solo días cerrados y sin fecha = ayer.</p>
+<table>
+  <thead><tr><th>Otras clases</th><th>Qué cubren</th></tr></thead>
+  <tbody>
+    <tr><td><code>RolesDeCalculoTests</code></td><td>La ruta admite SuperAdmin y Admin</td></tr>
+    <tr><td><code>Jobs/DailyResidualJobTests</code></td><td>El job pasa el mismo día cerrado al residual, al Matching y al Rank Achievement</td></tr>
+    <tr><td><code>Jobs/JobsQueFallanTests</code></td><td>Error del residual no corre el Matching; error del Matching falla el job después del Rank Achievement</td></tr>
+    <tr><td><code>Features/SqlServerCandadoDeCalculoTests</code></td><td><code>[SqlServerFact]</code>: el candado en SQL Server real</td></tr>
+  </tbody>
+</table>
+<pre><code>dotnet test MLMConquerorGlobalEdition.CommissionEngine.Tests --filter "FullyQualifiedName~CalculateMatchingBonusHandlerTests|FullyQualifiedName~DailyResidualJobTests|FullyQualifiedName~JobsQueFallanTests"</code></pre>
+
+<!-- ============================================================ 12 -->
+<h2>12. Riesgos y pendientes abiertos</h2>
+<div class="caja riesgo"><span class="etiqueta">Riesgo abierto (sin impacto hoy)</span><p>Las filas antiguas del residual sin <code>CurrentRankId</code> no cuentan para un Matching sobre un DTR con rango. Solo afectaría a días pagados antes de que el residual guardara el rango, y solo si se enciende y se recalcula hacia atrás.</p></div>
+<div class="caja riesgo"><span class="etiqueta">Riesgo abierto (operativo)</span><p>Sin el recurrente <code>daily-residual</code> no corre el Matching. El registro se corrigió en el código (34d64ee, con <code>IDailyResidualJob</code>), pero falta limpiar los registros envenenados de Hangfire en cada base tras desplegar (SQL en el commit y en la documentación del Rank Engine).</p></div>
+<div class="caja ojo"><span class="etiqueta">Ojo</span><p>Los pagos del Matching no llevan <code>SourceOrderId</code>, así que el índice único por pedido no los protege y el reverso del alta no los toca. Sus barreras son el candado y la marca del día.</p></div>
+<p class="pequeno">Corregidos el 29-nov-2026 (063555f y 2f367af): pagos duplicados por dos corridas, día sin pagos sin marca, base que sumaba todo el residual, llamada aunque el residual fallara, días de hoy o futuros, editar el tipo lo apagaba, día según la zona del servidor.</p>
+
+<!-- ============================================================ 13 -->
+<h2>13. Glosario</h2>
+<table>
+  <thead><tr><th>Término</th><th>Qué es</th></tr></thead>
+  <tbody>
+    <tr><td>Tipo de Matching</td><td>Tipo con <code>ResidualBased</code> y <code>ResidualOverCommissionType &gt; 0</code></td></tr>
+    <tr><td>Comisión base (<code>ResidualOverCommissionType</code>)</td><td>Id del tipo sobre cuyas ganancias se calcula el porcentaje</td></tr>
+    <tr><td>Porcentaje (<code>ResidualPercentage</code>)</td><td>Lo que se paga sobre la base</td></tr>
+    <tr><td>Patrocinador directo (<code>SponsorMemberId</code>)</td><td>Quien inscribió al miembro; el único que cobra</td></tr>
+    <tr><td>DTR (<code>TiposDelResidual.Dtr</code>)</td><td>Tipo del residual diario: <code>ResidualBased</code>, no del alta, <code>ResidualOverCommissionType = 0</code></td></tr>
+    <tr><td>Rango del pago (<code>CurrentRankId</code>)</td><td>Rango por el que se pagó una fila del residual</td></tr>
+    <tr><td>Día cerrado (<code>ReglasDePeriodo.ValidarDiaCerrado</code>)</td><td>Cualquier día anterior a hoy en Nueva York</td></tr>
+    <tr><td>Marca del día (<code>CommissionPeriodRun.Matching</code>)</td><td>Ese día ya se calculó, aunque nadie cobrara</td></tr>
+    <tr><td>Apagado</td><td>Ningún tipo de Matching activo: éxito sin pagos ni marca</td></tr>
+  </tbody>
+</table>
+
+<script>
+mermaid.initialize({ startOnLoad: true, theme: 'neutral', securityLevel: 'strict',
+  fontFamily: 'Segoe UI', flowchart: { htmlLabels: false, curve: 'basis' }, sequence: { mirrorActors: false } });
+</script>
+</body>
+</html>

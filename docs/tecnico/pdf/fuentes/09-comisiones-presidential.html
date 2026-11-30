@@ -1,0 +1,413 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<title>Comisiones: Presidential Bonus</title>
+<link rel="stylesheet" href="../estilo.css">
+<style>@page { @top-left { content: "Comisiones: Presidential Bonus"; font: 8pt "Segoe UI", sans-serif; color: #6b7280; } }
+/* Locales: que un diagrama alto no ocupe varias paginas */
+figure svg { max-height: 190mm; }
+td.num, th.num { text-align: right; }</style>
+<script src="https://cdn.jsdelivr.net/npm/mermaid@11.4.1/dist/mermaid.min.js"></script>
+</head>
+<body>
+
+<section class="portada">
+  <div>
+    <div class="serie">Documentación técnica interna · Parte 09</div>
+    <div class="titulo">Comisiones: Presidential Bonus</div>
+    <div class="bajada">El bono mensual de liderazgo por porcentaje: cada mes cerrado paga el 20 % de la pierna débil del Dual Team a quien tenía rango de por vida Jade o superior al cierre.</div>
+  </div>
+  <div class="datos">
+    <p><span class="sello">INTERNO — NO VIAJA AL CLIENTE</span></p>
+    <p>Código de referencia: <b>master b93fbb4</b> · 30-nov-2026 (hora de Nueva York)</p>
+    <p>Servicios: <b>CommissionEngine, Repository, BizCenter, AdminAPI</b> · Lectura estimada: <b>15 min</b></p>
+    <p>Referencia exhaustiva: <b>docs/tecnico/comisiones-presidential.md</b> · Lo común: <b>Parte 04 (comisiones-general)</b></p>
+  </div>
+</section>
+
+<section class="indice">
+  <h1>Contenido</h1>
+  <ol>
+    <li>En una página</li>
+    <li>Dónde vive cada cosa (proyectos y relaciones)</li>
+    <li>Arquitectura y estándares de los servicios involucrados</li>
+    <li>Cómo funciona, paso a paso, y por qué</li>
+    <li>Modelo de datos</li>
+    <li>API y pantallas</li>
+    <li>Procesos recurrentes</li>
+    <li>Reglas, parámetros y decisiones del negocio</li>
+    <li>Dónde revisar un error</li>
+    <li>Dónde modificar</li>
+    <li>Pruebas</li>
+    <li>Riesgos y pendientes abiertos</li>
+    <li>Glosario</li>
+  </ol>
+  <div class="caja idea"><span class="etiqueta">Antes de empezar</span>
+    <p>Lo común a todas las comisiones está en la <b>Parte 04 (comisiones-general)</b>: <code>CommissionTypes</code> con <code>IsActive</code> como único interruptor, estados de una ganancia, pago manual desde el admin, <code>CommissionPeriodRuns</code> y la arquitectura del CommissionEngine. La foto diaria de puntos de donde salen las piernas está en la <b>Parte 03 (daily-residual)</b>. El Presidential no tiene mitades retenidas ni reverso a 14 días: no depende de un alta.</p>
+  </div>
+</section>
+
+<h2>1. En una página</h2>
+<div class="tarjetas">
+  <div class="tarjeta"><b>Qué hace</b><span>Paga, por cada mes cerrado, <code>min(pierna izquierda, pierna derecha) × 20 %</code> a cada miembro con rango de por vida Jade o superior al cierre.</span></div>
+  <div class="tarjeta"><b>Quién lo usa</b><span>Lo cobran los líderes Jade o más. Lo ven en el BizCenter (<code>/commissions/presidential</code>); el admin, en el perfil del miembro.</span></div>
+  <div class="tarjeta"><b>Cuándo corre</b><span>El día 1 de cada mes a las 01:00 (hora de Nueva York), media hora después de que el residual deja la foto del último día del mes.</span></div>
+  <div class="tarjeta"><b>Dónde vive</b><span>En <span class="proy api">CommissionEngine</span>: <code>CalculatePresidentialBonusHandler</code>, <code>PresidentialBonusJob</code> y <code>ReglasDePeriodo</code>.</span></div>
+  <div class="tarjeta"><b>Qué dispara</b><span>Una ganancia <code>Pending</code> por miembro, pagable el día 15 del mes siguiente, y la marca del mes en <code>CommissionPeriodRuns</code>.</span></div>
+  <div class="tarjeta"><b>Qué decide el negocio</b><span>Porcentaje (20), rango mínimo (Jade = 5), días hasta el pago (15) y encendido, en <code>CommissionTypes</code> 28.</span></div>
+</div>
+
+<h3>Ideas clave</h3>
+<ol>
+  <li><b>Todo "al cierre del mes":</b> las piernas de la foto del último día y el rango logrado antes del día 1 siguiente. Un recálculo tardío da lo mismo que el cálculo a tiempo.</li>
+  <li><b>Solo meses cerrados:</b> el mes en curso (<code>PERIOD_NOT_CLOSED</code>) y uno futuro (<code>FUTURE_PERIOD</code>) se rechazan.</li>
+  <li><b>Respaldo avisado:</b> si no hay foto del último día, vacía la cola de piernas y lee <code>DualTeamTree</code> en vivo, y lo deja escrito en <code>SkippedReasons</code> y en <code>Notes</code> (<code>live</code>).</li>
+  <li><b>Una corrida a la vez y una vez por mes:</b> candado <code>sp_getapplock</code> por bono y marca <code>CommissionPeriodRuns</code> guardada junto con los pagos.</li>
+  <li><b>Sin barrido:</b> si el job del día 1 se agota en reintentos, el mes se recupera con el endpoint manual.</li>
+</ol>
+
+<h2>2. Dónde vive cada cosa</h2>
+<figure><pre class="mermaid">
+flowchart LR
+  DR[daily-residual<br/>00:30 día 1] --> SN[(DailyPointsSnapshots<br/>último día del mes)]
+  J[presidential-bonus<br/>01:00 día 1] --> H[CalculatePresidentialBonusHandler<br/>CommissionEngine]
+  M[POST calculate/presidential-bonus<br/>admin] --> H
+  H --> L[CandadoDeCalculo<br/>Repository]
+  H --> SN
+  H -. sin foto .-> DT[(DualTeamTree)]
+  H --> RK[(MemberRankHistories<br/>RankDefinitions)]
+  H --> CE[(CommissionEarnings)]
+  H --> PR[(CommissionPeriodRuns)]
+  CE --> CS[CommissionsService<br/>Repository]
+  CS --> UI[PresidentialBonusReport<br/>BizCenter y AdminWeb]
+</pre><figcaption>Figura 1. El Presidential depende del residual de la misma noche: lee la foto que el residual escribió media hora antes. La línea punteada es el respaldo en vivo.</figcaption></figure>
+
+<table>
+  <thead><tr><th>Pieza</th><th>Proyecto</th><th>Capa</th><th>Para qué</th></tr></thead>
+  <tbody>
+    <tr><td><code>CalculatePresidentialBonusCommand</code> + <code>Handler</code></td><td><span class="proy api">CommissionEngine</span></td><td>MediatR command</td><td>Calcula un mes.</td></tr>
+    <tr><td><code>ReglasDePeriodo</code></td><td><span class="proy api">CommissionEngine</span></td><td>Reglas comunes (<code>Features/Comun</code>)</td><td>Mes cerrado, fecha de pago mensual y códigos de error; compartidas con el Car.</td></tr>
+    <tr><td><code>PresidentialBonusJob</code></td><td><span class="proy api">CommissionEngine</span></td><td>Job, cola <code>commissions</code></td><td>Día 1, 01:00: el mes que cerró.</td></tr>
+    <tr><td><code>ResultadoDelJob</code></td><td><span class="proy api">CommissionEngine</span></td><td>Regla de jobs</td><td>Qué resultado es error real.</td></tr>
+    <tr><td><code>CandadoDeCalculo</code></td><td><span class="proy datos">Repository</span></td><td>Servicio</td><td>Candado de sesión <code>sp_getapplock</code> por bono.</td></tr>
+    <tr><td><code>LegPointMaintenance.DrainAsync</code></td><td><span class="proy datos">Repository</span></td><td>Servicio</td><td>Vacía la cola de piernas (solo en el respaldo).</td></tr>
+    <tr><td><code>CommissionsService</code></td><td><span class="proy datos">Repository</span></td><td>Servicio de consulta</td><td>Resumen e historial para las pantallas.</td></tr>
+    <tr><td><code>CommissionPeriodRun</code></td><td><span class="proy dominio">Domain</span></td><td>Entidad</td><td>Marca de mes calculado (<code>Bonus = "Presidential"</code>).</td></tr>
+    <tr><td><code>GetPresidentialBonus*</code></td><td><span class="proy api">BizCenter</span></td><td>MediatR queries</td><td>API del miembro.</td></tr>
+    <tr><td><code>AdminMemberCommissionsController</code></td><td><span class="proy api">AdminAPI</span></td><td>Controlador</td><td>API admin (mismo servicio).</td></tr>
+    <tr><td><code>PresidentialBonusReport.razor</code></td><td><span class="proy web">SharedComponents</span></td><td>Componente Blazor</td><td>Pantalla compartida.</td></tr>
+  </tbody>
+</table>
+
+<h2>3. Arquitectura y estándares de los servicios involucrados</h2>
+<p>El patrón general está en la <b>Parte 00</b> y la arquitectura del motor en la <b>Parte 04</b>. Lo propio del Presidential:</p>
+<ul>
+  <li><b>CommissionEngine:</b> <code>Features/CalculatePresidentialBonus/</code> con su command y handler; <code>CommissionsController</code> hace <code>_mediator.Send</code> y responde <code>ApiResponse&lt;CalculationResultResponse&gt;</code> (400 con el código si falla), con <code>[Authorize(Roles = "SuperAdmin,Admin")]</code>. <code>IDateTimeProvider.Now</code> = <code>HoraNuevaYork.Ahora</code>; <code>MigrateAsync()</code> al arrancar.</li>
+  <li><b>Reglas de periodo compartidas:</b> <code>ReglasDePeriodo</code> (en <code>Features/Comun</code>) concentra qué es un mes cerrado, la fecha de pago mensual y los códigos (<code>PERIOD_NOT_CLOSED</code>, <code>FUTURE_PERIOD</code>, <code>ALREADY_CALCULATED</code>, <code>CALCULATION_IN_PROGRESS</code>). <b>Por qué:</b> el Presidential y el Car son mensuales; si cada uno decidiera el mes a su manera, un cambio de criterio quedaría a medias.</li>
+  <li><b>Candado de cálculo:</b> <code>CandadoDeCalculo.TomarAsync(db, "Presidential")</code> toma <code>sp_getapplock</code> de sesión sobre <code>comisiones:Presidential</code> con <code>LockTimeout = 0</code>: si otra corrida lo tiene, sale al instante con <code>CALCULATION_IN_PROGRESS</code>. <b>Por qué:</b> el job y el endpoint manual podrían correr a la vez; sin candado los dos pasarían la comprobación de "ya calculado" antes de que el otro guardara.</li>
+  <li><b>Hangfire:</b> servidor del motor solo en la cola <code>commissions</code>; el recurrente lleva <code>QueueName = "commissions"</code> y <code>TimeZone = HoraNuevaYork.Zona</code>, además del atributo <code>[Queue("commissions")]</code>. El panel <code>/hangfire</code> usa el filtro de autorización del BizCenter (Admin o SuperAdmin; libre solo en Development).</li>
+  <li><b>Consultas acotadas:</b> el rango de por vida se agrupa en SQL y solo trae a quien llega al mínimo; las piernas se leen con un <code>join</code> contra esa subconsulta (<code>CalificadosAlCierre</code>) y en streaming (<code>AsAsyncEnumerable</code>). <b>Por qué:</b> con el millón de miembros, cargar el historial y el árbol completos en memoria tardaba 24 s.</li>
+  <li><b>Lectura compartida en pantalla:</b> BizCenter (queries MediatR, <code>MemberId</code> del token) y AdminAPI (servicio directo) usan <code>CommissionsService</code> y el mismo <code>PresidentialBonusReport.razor</code>.</li>
+</ul>
+
+<h2>4. Cómo funciona, paso a paso, y por qué</h2>
+<h3>4.1 La noche del día 1</h3>
+<figure><pre class="mermaid">
+gantt
+  dateFormat YYYY-MM-DD HH:mm
+  axisFormat %H:%M
+  todayMarker off
+  tickInterval 30minute
+  section CommissionEngine
+  Residual, foto del 30-nov   :r1, 2026-12-01 00:30, 20m
+  Presidential, noviembre     :crit, p1, 2026-12-01 01:00, 10m
+  Car, noviembre              :c1, 2026-12-01 01:30, 10m
+</pre><figcaption>Figura 2. Noche del 1-dic-2026 (hora de Nueva York). El residual de las 00:30 escribe la foto del último día de noviembre; el Presidential de las 01:00 la lee. Si el residual falla o tarda más de 30 minutos, el Presidential usa el respaldo en vivo y lo avisa.</figcaption></figure>
+
+<h3>4.2 El cálculo de un mes</h3>
+<figure><pre class="mermaid">
+sequenceDiagram
+    autonumber
+    participant J as Job o endpoint
+    participant H as Handler
+    participant L as Candado
+    participant DB as Base
+    J->>H: mes (sin fecha, el que cerró)
+    H->>H: ¿mes cerrado? si no, error
+    H->>DB: tipos Presidential activos
+    H->>L: sp_getapplock Presidential
+    H->>DB: ¿ya calculado?
+    H->>DB: rango de por vida al cierre
+    alt hay foto del último día
+        H->>DB: piernas de la foto
+    else sin foto
+        H->>DB: vacía cola y lee DualTeamTree
+    end
+    H->>H: pierna débil × porcentaje
+    H->>DB: pagos y marca en un guardado
+</pre><figcaption>Figura 3. El candado se toma después de las comprobaciones baratas y antes de mirar si el mes ya se calculó: así la comprobación y el guardado quedan dentro de la misma exclusión.</figcaption></figure>
+<table>
+  <thead><tr><th>Paso</th><th>Qué hace</th></tr></thead>
+  <tbody>
+    <tr><td>1</td><td>Periodo = día 1 del mes de <code>PeriodDate</code>; sin él, el mes que acaba de cerrar (<code>ReglasDePeriodo.MesCerrado</code>).</td></tr>
+    <tr><td>2</td><td>Mes en curso → <code>PERIOD_NOT_CLOSED</code>; futuro → <code>FUTURE_PERIOD</code>.</td></tr>
+    <tr><td>3</td><td>Tipos: <code>IsActive</code>, categoría 4, <code>Percentage &gt; 0</code>, <code>LifeTimeRank &gt; 0</code>, <code>!IsPaidOnSignup</code>. Así quedan fuera Boost, Car y antigüedad. Sin tipos → <code>NO_PRESIDENTIAL_TYPES</code>.</td></tr>
+    <tr><td>4</td><td>Candado; ocupado → <code>CALCULATION_IN_PROGRESS</code> sin esperar.</td></tr>
+    <tr><td>5</td><td>Idempotencia: pagos de esos tipos con <code>PeriodDate</code> en el mes (aunque estén cancelados) o la marca → <code>ALREADY_CALCULATED</code>.</td></tr>
+    <tr><td>6</td><td>Rango de por vida al cierre: mayor <code>SortOrder</code> con <code>AchievedAt</code> anterior al día 1 siguiente e <code>IsDeleted = 0</code>, solo de quien llega al mínimo.</td></tr>
+    <tr><td>7-8</td><td>Piernas de la foto del último día (solo de los calificados); sin foto, <code>DrainAsync</code> (espera hasta 120 s el candado de piernas) y <code>DualTeamTree</code> en vivo, con aviso.</td></tr>
+    <tr><td>9-10</td><td>Por cada tipo y miembro con rango ≥ <code>LifeTimeRank</code>: omite a quien no tiene piernas al cierre o tiene pierna débil 0; monto = <code>round(pierna débil × Percentage / 100, 2)</code>; omite si da 0.</td></tr>
+    <tr><td>11</td><td><code>CommissionEarning</code> <code>Pending</code>, <code>PeriodDate</code> = día 1, <code>PaymentDate = FechaDePagoMensual(mes, PaymentDelayDays)</code>, <code>Notes</code> con piernas, origen (<code>snapshot</code> o <code>live</code>), día y tasa.</td></tr>
+    <tr><td>12</td><td>Marca <code>CommissionPeriodRuns</code> <b>siempre</b> (el mes ya cerró), en el mismo guardado que los pagos.</td></tr>
+  </tbody>
+</table>
+<p><code>SkippedReasons</code> explica cada omisión: <code>no members meet LifeTimeRank N</code>, <code>not placed in binary tree at the close of yyyy-MM</code>, <code>weak leg = 0 (L=…, R=…)</code>, <code>calculated amount is zero</code> y el aviso del respaldo en vivo.</p>
+
+<h3>4.3 Ejemplo</h3>
+<p>Noviembre de 2026. Una miembro logró Jade el 20-oct; la foto del 30-nov dice izquierda 12.500 y derecha 8.300 puntos.</p>
+<table>
+  <thead><tr><th>Dato</th><th class="num">Valor</th></tr></thead>
+  <tbody>
+    <tr><td>Pierna débil = min(12.500, 8.300)</td><td class="num">8.300</td></tr>
+    <tr><td>Monto = 8.300 × 20 / 100</td><td class="num">1.660,00</td></tr>
+    <tr><td><code>PeriodDate</code></td><td class="num">1-nov-2026</td></tr>
+    <tr><td><code>PaymentDate</code> = 30-nov + 15 días</td><td class="num">15-dic-2026</td></tr>
+    <tr><td><code>Notes</code></td><td class="num">"… weak leg: 8300 pts (L=12500, R=8300, snapshot 2026-11-30), rate: 20%"</td></tr>
+  </tbody>
+</table>
+<p>Si hubiera logrado Jade el 2-dic, no cobraría noviembre aunque el cálculo se hiciera después: el rango cuenta solo si se logró antes del 1-dic.</p>
+
+<div class="caja porque"><span class="etiqueta">Por qué la foto del último día y no el árbol de ahora</span>
+  <p>Las piernas del Dual Team cambian todo el tiempo. Si el cálculo leyera el árbol al correr, el monto dependería de la hora en que corrió y de lo que entró después del cierre. La foto diaria (<code>DailyPointsSnapshots</code>) congela las piernas al final de cada día; se guarda 45 días. El respaldo en vivo existe para no dejar el mes sin pagar si el residual falló, pero queda escrito para poder revisarlo.</p>
+</div>
+
+<h3>4.4 Estados de un mes</h3>
+<figure><pre class="mermaid">
+stateDiagram-v2
+    [*] --> EnCurso: el mes empieza
+    EnCurso --> CerradoSinCalcular: medianoche del día 1 siguiente
+    EnCurso --> EnCurso: endpoint responde PERIOD_NOT_CLOSED
+    CerradoSinCalcular --> Calculando: job o endpoint toma el candado
+    Calculando --> CerradoSinCalcular: error real, Hangfire reintenta
+    Calculando --> Calculado: pagos y marca en un guardado
+    Calculado --> Calculado: otra corrida responde ALREADY_CALCULATED
+</pre><figcaption>Figura 4. El mes solo puede pasar a "calculado" una vez. Mientras otra corrida tiene el candado, la segunda sale con <code>CALCULATION_IN_PROGRESS</code>, que el job no trata como error.</figcaption></figure>
+<p>Cada ganancia creada sigue el ciclo común <code>Pending → Paid</code> (o <code>Cancelled</code> desde el admin) explicado en la Parte 04; el Presidential no usa <code>OnHold</code>.</p>
+
+<h2>5. Modelo de datos</h2>
+<figure><pre class="mermaid">
+erDiagram
+    CommissionTypes ||--o{ CommissionEarnings : "tipo 28"
+    MemberProfiles ||--o{ MemberRankHistories : "rangos"
+    RankDefinitions ||--o{ MemberRankHistories : "define"
+    MemberProfiles ||--o{ DailyPointsSnapshots : "foto diaria"
+    MemberProfiles ||--o| DualTeamTree : "nodo"
+    MemberProfiles ||--o{ CommissionEarnings : "cobra"
+    CommissionTypes {
+        int Id PK
+        int CommissionCategoryId
+        bool IsActive
+        decimal Percentage
+        int LifeTimeRank
+        int PaymentDelayDays
+    }
+    DailyPointsSnapshots {
+        date SnapshotDate
+        string MemberId
+        decimal LeftLegPoints
+        decimal RightLegPoints
+    }
+    DualTeamTree {
+        string MemberId
+        decimal LeftLegPoints
+        decimal RightLegPoints
+    }
+    MemberRankHistories {
+        string MemberId
+        int RankDefinitionId FK
+        datetime AchievedAt
+        bool IsDeleted
+    }
+    RankDefinitions {
+        int Id PK
+        int SortOrder
+    }
+    CommissionEarnings {
+        string Id PK
+        string BeneficiaryMemberId
+        decimal Amount
+        int Status
+        datetime PeriodDate
+        datetime PaymentDate
+    }
+    CommissionPeriodRuns {
+        long Id PK
+        string Bonus
+        datetime PeriodStart
+        int RecordsCreated
+    }
+    MemberProfiles {
+        string MemberId PK
+    }
+</pre><figcaption>Figura 5. Dos fuentes de piernas: la foto (normal) y el árbol en vivo (respaldo). <code>CommissionPeriodRuns</code> va suelta: no tiene clave foránea, se busca por <code>(Bonus, PeriodStart)</code>.</figcaption></figure>
+<table>
+  <thead><tr><th>Tabla</th><th>Lee / escribe</th><th>Qué guarda para el Presidential</th></tr></thead>
+  <tbody>
+    <tr><td><code>CommissionTypes</code></td><td>Lee</td><td>Id 28: categoría 4, <code>IsActive</code>, <code>Percentage</code>, <code>LifeTimeRank</code>, <code>IsPaidOnSignup</code>, <code>PaymentDelayDays</code>, <code>Name</code>.</td></tr>
+    <tr><td><code>DailyPointsSnapshots</code></td><td>Lee</td><td><code>SnapshotDate</code> (último día del mes), <code>LeftLegPoints</code>, <code>RightLegPoints</code>.</td></tr>
+    <tr><td><code>DualLegDeltas</code>, <code>DualTeamTree</code></td><td>Aplica y lee (solo respaldo)</td><td>Cola de deltas de pierna y piernas en vivo.</td></tr>
+    <tr><td><code>MemberRankHistories</code>, <code>RankDefinitions</code></td><td>Lee</td><td><code>AchievedAt</code> (corte), <code>IsDeleted</code>, <code>SortOrder</code> (Jade = 5).</td></tr>
+    <tr><td><code>CommissionEarnings</code></td><td>Lee y escribe</td><td><code>CommissionTypeId = 28</code>, <code>PeriodDate</code> = día 1, <code>PaymentDate</code>, <code>Notes</code>.</td></tr>
+    <tr><td><code>CommissionPeriodRuns</code></td><td>Lee y escribe</td><td><code>Bonus = 'Presidential'</code>, <code>PeriodStart</code>; único <code>(Bonus, PeriodStart)</code>.</td></tr>
+    <tr><td><code>ErrorLogs</code></td><td>Escribe (indirecto)</td><td><code>CodeSection = 'CalculatePresidentialBonusCommand'</code> si hay excepción.</td></tr>
+  </tbody>
+</table>
+
+<h2>6. API y pantallas</h2>
+<table>
+  <thead><tr><th>Método y ruta</th><th>Proyecto</th><th>Autorización</th><th>Qué hace</th></tr></thead>
+  <tbody>
+    <tr><td><code>POST api/v1/commissions/calculate/presidential-bonus?periodDate=yyyy-MM-dd</code></td><td><span class="proy api">CommissionEngine</span></td><td>SuperAdmin, Admin</td><td>Calcula el mes de <code>periodDate</code> (sin él, el que cerró). Solo meses cerrados.</td></tr>
+    <tr><td><code>GET api/v1/commissions/collection/{yyyy-MM}</code></td><td><span class="proy api">CommissionEngine</span></td><td>Autenticado</td><td>Pagos de cualquier tipo del periodo.</td></tr>
+    <tr><td><code>GET api/v1/bizcenter/commissions/presidential-bonus</code> y <code>/summary</code></td><td><span class="proy api">BizCenter</span></td><td>Miembro autenticado</td><td>Historial paginado y resumen (cantidad y total).</td></tr>
+    <tr><td><code>GET api/v1/admin/members/{memberId}/commissions/presidential-bonus</code> y <code>/summary</code></td><td><span class="proy api">AdminAPI</span></td><td>SuperAdmin, Admin</td><td>Lo mismo para cualquier miembro.</td></tr>
+  </tbody>
+</table>
+<p><b>Pantallas:</b> BizCenter <code>/commissions/presidential</code> (<span class="proy web">BizCenterWeb</span> y <span class="proy web">BizCenterApp</span>, rol Ambassador) y admin, perfil del miembro (<span class="proy web">AdminWeb</span>, <code>AdminMemberProfile.razor</code>). Las dos usan <code>PresidentialBonusReport.razor</code>: un resumen y el historial paginado; no navega por mes ni muestra el progreso del mes en curso.</p>
+<div class="caja ojo"><span class="etiqueta">Ojo: la pantalla filtra por nombre</span>
+  <p>Las consultas de pantalla filtran por <code>CommissionCategoryId = 4</code> y <code>Name</code> que contenga "Presidential". Si se renombra el tipo y pierde esa palabra, sus pagos desaparecen de la pantalla (lo fija la prueba <code>PresidentialBonus_WhenTypeNameDoesNotContainPresidential_IsExcluded</code>).</p>
+</div>
+
+<h2>7. Procesos recurrentes</h2>
+<table>
+  <thead><tr><th>Job</th><th>Servicio</th><th>Cron (Nueva York)</th><th>Qué hace</th><th>Si falla</th></tr></thead>
+  <tbody>
+    <tr><td><code>presidential-bonus</code></td><td><span class="proy api">CommissionEngine</span></td><td><code>0 1 1 * *</code> (día 1, 01:00), cola <code>commissions</code></td><td>Calcula el mes que cerró (<code>Now.AddMonths(-1)</code> con <code>Now</code> en hora de Nueva York).</td><td>Un error real lanza <code>CalculoFallidoException</code> y Hangfire reintenta. No son error: <code>ALREADY_CALCULATED</code>, <code>NO_PRESIDENTIAL_TYPES</code> (bono apagado) ni <code>CALCULATION_IN_PROGRESS</code>.</td></tr>
+  </tbody>
+</table>
+<ul>
+  <li><b>No hay barrido.</b> Si el job se agota en reintentos, se recupera con el endpoint manual pasando ese mes. Pasados 45 días ya no hay foto: el recálculo usaría piernas en vivo (avisado).</li>
+  <li><b>Transición (commit 65dfd05):</b> antes el job del día 1 calculaba el mes que empezaba. El primer día 1 con el código actual etiqueta el mes anterior; si la corrida vieja ya lo había etiquetado, sale <code>ALREADY_CALCULATED</code> ese mes.</li>
+</ul>
+<div class="caja porque"><span class="etiqueta">Por qué a las 01:00 de Nueva York y no a las 04:00 UTC</span>
+  <p>Antes el cron corría a las 04:00 UTC y el mes se decidía con <code>DateTime.Now</code> en contenedores con zona de Nueva York. En invierno (UTC−5) eso son las 23:00 del último día del mes anterior: <code>Now.AddMonths(-1)</code> caía dos meses atrás y febrero no se habría calculado nunca solo. Desde el commit 2f367af el cron se registra con <code>TimeZone = HoraNuevaYork.Zona</code> y el mes sale de <code>IDateTimeProvider.Now</code> = <code>HoraNuevaYork.Ahora</code>: a las 01:00 del día 1 en Nueva York ya es el mes nuevo todo el año, con o sin horario de verano.</p>
+</div>
+
+<h2>8. Reglas, parámetros y decisiones del negocio</h2>
+<table>
+  <thead><tr><th>Parámetro</th><th>Dónde vive</th><th>Valor (base local)</th><th>Cómo cambiarlo</th></tr></thead>
+  <tbody>
+    <tr><td>Encendido</td><td><code>CommissionTypes.IsActive</code> (28)</td><td>1</td><td><code>/admin/config/commission-types</code></td></tr>
+    <tr><td>Porcentaje sobre la pierna débil</td><td><code>Percentage</code></td><td>20</td><td>Pantalla de tipos</td></tr>
+    <tr><td>Rango de por vida mínimo</td><td><code>LifeTimeRank</code> frente a <code>RankDefinitions.SortOrder</code></td><td>5 (Jade)</td><td>Pantalla de tipos (Lifetime Rank)</td></tr>
+    <tr><td>Días hasta el pago</td><td><code>PaymentDelayDays</code>, desde el último día del mes</td><td>15 → día 15 del mes siguiente</td><td>Pantalla de tipos; regla en <code>ReglasDePeriodo.FechaDePagoMensual</code> (0 = último día; negativo cuenta como 0)</td></tr>
+    <tr><td>Categoría</td><td>Constante <code>LeadershipCategoryId = 4</code></td><td>4</td><td>Código</td></tr>
+    <tr><td>Monto fijo</td><td><code>Amount</code></td><td>NULL (no se usa)</td><td>—</td></tr>
+  </tbody>
+</table>
+<p class="pequeno">Valores leídos de la base local el 30-nov-2026; coinciden con la semilla. Escala de rangos (<code>SortOrder</code>): Lifestyle Consultant 0, Silver 1, Gold 2, Platinum 3, Titanium 4, <b>Jade 5</b>, Pearl 6, Emerald 7, Ruby 8, Sapphire 9, Diamond 10 … Black Royal 19. No afectan al Presidential: <code>PersonalPoints</code>, <code>TeamPoints</code>, <code>MaxTeamPointsPerBranch</code> (no hay tope de pierna), <code>CurrentRank</code>, <code>AmountPromo</code>.</p>
+<div class="caja decision"><span class="etiqueta">Decisión del negocio (plan de compensación, descripción del tipo 28)</span>
+  <p>"20 % of your Dual Team second-leg volume monthly. Unlocked at Jade rank (Lifetime Rank). Paid on the 15th." El código lo traduce en pierna débil × 20 %, rango de por vida Jade o más al cierre y pago el día 15 del mes siguiente.</p>
+</div>
+<div class="caja decision"><span class="etiqueta">Decisión del negocio (Nick): sin membresía activa ni estado de cuenta</span>
+  <p>No se revisa membresía activa ni estado de la cuenta del beneficiario: basta el rango de por vida al cierre y piernas al cierre con pierna débil mayor que 0. Es la regla vigente del plan, no un defecto.</p>
+</div>
+<div class="caja decision"><span class="etiqueta">Decisión del negocio (Nick): encendido y hora</span>
+  <p>Se enciende y apaga solo con <code>IsActive</code>; con el tipo inactivo el handler devuelve <code>NO_PRESIDENTIAL_TYPES</code> y el job no falla. Todas las fechas y crons van en hora de Nueva York.</p>
+</div>
+<div class="caja ojo"><span class="etiqueta">Ojo: más de un tipo</span>
+  <p>Si otro tipo cumpliera la selección (categoría 4, porcentaje y rango &gt; 0, no de alta), cada miembro calificado cobraría por cada tipo. Hoy solo el 28 cumple.</p>
+</div>
+
+<h2>9. Dónde revisar un error</h2>
+<table>
+  <thead><tr><th>Síntoma</th><th>Dónde mirar</th><th>Causa típica</th></tr></thead>
+  <tbody>
+    <tr><td>Nadie cobró el mes</td><td>Hangfire (<code>presidential-bonus</code> con "PresidentialBonus failed: [CODE]"); tipo 28 (<code>IsActive</code>, <code>Percentage</code>, <code>LifeTimeRank</code>)</td><td>Job fallido sin reintentos, tipo apagado o <code>LifeTimeRank = 0</code>.</td></tr>
+    <tr><td><code>PERIOD_NOT_CLOSED</code> o <code>FUTURE_PERIOD</code></td><td>Fecha pedida</td><td>Mes en curso o futuro en hora de Nueva York.</td></tr>
+    <tr><td><code>CALCULATION_IN_PROGRESS</code></td><td>Otra corrida con el candado <code>comisiones:Presidential</code></td><td>Job y endpoint a la vez; reintentar cuando termine.</td></tr>
+    <tr><td><code>ALREADY_CALCULATED</code> inesperado</td><td>Pagos del tipo 28 con <code>PeriodDate</code> del mes (aunque estén cancelados); <code>CommissionPeriodRuns</code></td><td>El mes ya se calculó, quizá sin pagar a nadie.</td></tr>
+    <tr><td>Un Jade no cobró</td><td><code>SkippedReasons</code> del endpoint; <code>DailyPointsSnapshots</code> del último día; <code>MemberRankHistories</code></td><td>Rango logrado después del cierre, borrado, sin nodo al cierre o pierna débil 0.</td></tr>
+    <tr><td>Montos raros o piernas "de hoy"</td><td><code>Notes</code>: <code>snapshot</code> o <code>live</code></td><td><code>live</code> = no había foto; revisar el <code>daily-residual</code> de esa noche (Parte 03).</td></tr>
+    <tr><td>Tarda o se queda esperando</td><td>Solo en el respaldo</td><td><code>DrainAsync</code> espera hasta 2 min el candado de piernas.</td></tr>
+    <tr><td>Excepción sin detalle</td><td><code>ErrorLogs</code> con <code>CodeSection = 'CalculatePresidentialBonusCommand'</code></td><td><code>INTERNAL_ERROR</code>; el job falla y Hangfire reintenta.</td></tr>
+    <tr><td>La pantalla no muestra pagos que existen</td><td>Nombre y categoría del tipo</td><td>El nombre ya no contiene "Presidential".</td></tr>
+  </tbody>
+</table>
+
+<h2>10. Dónde modificar</h2>
+<table>
+  <thead><tr><th>Quiero cambiar</th><th>Dónde</th><th>Prueba que lo cubre</th></tr></thead>
+  <tbody>
+    <tr><td>Porcentaje</td><td><code>CommissionTypes.Percentage</code> (28), desde el admin</td><td>Verificar con el endpoint manual en local</td></tr>
+    <tr><td>Rango mínimo</td><td><code>LifeTimeRank</code> desde el admin; semilla en <code>CommissionTypeSeedConfiguration.cs</code></td><td><code>CalculatePresidentialBonusHandlerTests</code></td></tr>
+    <tr><td>Días o regla de la fecha de pago</td><td><code>PaymentDelayDays</code>; <code>ReglasDePeriodo.FechaDePagoMensual</code> (compartida con el Car)</td><td><code>CalculatePresidentialBonusHandlerTests.La_fecha_de_pago_*</code>, <code>CalculateCarBonusHandlerTests.La_fecha_de_pago_*</code></td></tr>
+    <tr><td>Fuente de las piernas</td><td>Bloque "Piernas AL CIERRE" del handler</td><td><code>Usa_las_piernas_de_la_foto…</code>, <code>Sin_foto_del_ultimo_dia…</code>, <code>PeriodoCalculadoTests</code></td></tr>
+    <tr><td>Corte del rango o exigir membresía activa</td><td>Bloque "Rango de por vida AL CIERRE" y <code>CalificadosAlCierre</code></td><td><code>El_rango_de_por_vida_cuenta_solo_lo_logrado_antes_del_cierre_del_mes</code></td></tr>
+    <tr><td>Qué meses se pueden calcular</td><td><code>ReglasDePeriodo.ValidarMesCerrado</code> (compartida con el Car)</td><td><code>Solo_se_calculan_meses_cerrados</code></td></tr>
+    <tr><td>Qué tipos son Presidential</td><td>Selección del handler y filtros de <code>CommissionsService</code></td><td><code>CalculatePresidentialBonusHandlerTests</code>, <code>CommissionHandlersTests</code></td></tr>
+    <tr><td>Mes del job u horario</td><td><code>PresidentialBonusJob</code>, <code>CommissionEngine/Program.cs</code></td><td><code>PeriodoCalculadoTests</code>, <code>RegistroDeLosJobsTests</code></td></tr>
+    <tr><td>Qué resultados hacen fallar el job</td><td><code>ResultadoDelJob</code>, <code>PresidentialBonusJob</code></td><td><code>JobsQueFallanTests.Presidential_lanza_solo_con_un_error_real</code></td></tr>
+    <tr><td>Quién puede lanzar el cálculo</td><td><code>CommissionsController.CalculoRoles</code></td><td><code>RolesDeCalculoTests</code></td></tr>
+  </tbody>
+</table>
+
+<h2>11. Pruebas</h2>
+<table>
+  <thead><tr><th>Proyecto</th><th>Clase</th><th>Pruebas</th><th>Qué cubre</th></tr></thead>
+  <tbody>
+    <tr><td><span class="proy prueba">CommissionEngine.Tests</span></td><td><code>CalculatePresidentialBonusHandlerTests</code></td><td>11</td><td>Sin tipos, ya calculado, nadie califica, pierna débil × porcentaje, foto del último día, sin foto avisa, rango antes del cierre, fecha de pago, solo meses cerrados, sin fecha el mes que cerró.</td></tr>
+    <tr><td></td><td><code>PeriodoCalculadoTests</code></td><td>7</td><td>Mes pasado sin pagos queda marcado; el job del día 1 calcula el mes que terminó (comparte casos del Boost y del Car).</td></tr>
+    <tr><td></td><td><code>JobsQueFallanTests</code></td><td>9</td><td>El job lanza solo con un error real.</td></tr>
+    <tr><td></td><td><code>RegistroDeLosJobsTests</code></td><td>3</td><td>Cola <code>commissions</code> explícita y filtro del panel.</td></tr>
+    <tr><td></td><td><code>SqlServerCandadoDeCalculoTests</code></td><td>1</td><td><code>[SqlServerFact]</code>: una segunda corrida del mismo bono no entra hasta que termina la primera.</td></tr>
+    <tr><td></td><td><code>RolesDeCalculoTests</code></td><td>3</td><td>El endpoint de cálculo incluye SuperAdmin y Admin.</td></tr>
+    <tr><td><span class="proy prueba">BizCenter.Tests</span></td><td><code>CommissionHandlersTests</code></td><td>13</td><td>Historial del miembro, exclusión por nombre, página vacía (entre otros bonos).</td></tr>
+    <tr><td><span class="proy prueba">Domain.Tests</span></td><td><code>HoraNuevaYorkTests</code></td><td>11</td><td>El cambio de mes en UTC no es el de Nueva York; entrada y salida del horario de verano.</td></tr>
+  </tbody>
+</table>
+<p class="pequeno">Cantidades contadas con grep de <code>[Fact]</code>/<code>[Theory]</code>/<code>[SqlServerFact]</code> el 30-nov-2026. Salvo la de SQL Server, usan base en memoria (sin candado real). La de SQL Server usa la base local o <code>MLM_TEST_SQLSERVER</code> y se salta si no hay servidor.</p>
+<pre><code>dotnet test MLMConquerorGlobalEdition.CommissionEngine.Tests --filter "FullyQualifiedName~CalculatePresidentialBonusHandlerTests|FullyQualifiedName~PeriodoCalculadoTests|FullyQualifiedName~JobsQueFallanTests|FullyQualifiedName~RegistroDeLosJobsTests|FullyQualifiedName~RolesDeCalculoTests"
+dotnet test MLMConquerorGlobalEdition.BizCenter.Tests --filter "FullyQualifiedName~CommissionHandlersTests"
+dotnet test MLMConquerorGlobalEdition.Domain.Tests --filter "FullyQualifiedName~HoraNuevaYorkTests"</code></pre>
+<div class="caja idea"><span class="etiqueta">El emulador y el Presidential</span>
+  <p>El Presidential no tiene mitades retenidas, así que la parte de recompras del emulador (<code>MLMConquerorGlobalEdition.EmulacionRecompra</code>) no aplica. Sí sirve para medir: <code>--medir</code> corre el handler real del mes actual con un reloj puesto a las 01:00 del día 1 siguiente (la regla de mes cerrado rechazaría el mes en curso) y <code>--medir-barridos</code> corre el mes anterior dos veces (la segunda debe salir por la marca). Siempre dentro de una transacción que se deshace; <code>--guardar</code> solo en la base local.</p>
+</div>
+
+<h2>12. Riesgos y pendientes abiertos</h2>
+<div class="caja riesgo"><span class="etiqueta">Abierto por diseño: sin barrido</span>
+  <p>Si el job del día 1 se agota en reintentos, el mes se recupera solo con el endpoint manual. Pasados los 45 días de la foto, ese recálculo usaría las piernas en vivo (avisado en <code>SkippedReasons</code> y <code>Notes</code>).</p>
+</div>
+<div class="caja riesgo"><span class="etiqueta">Abierto: filtro de pantalla por nombre</span>
+  <p>Renombrar el tipo sin la palabra "Presidential" lo esconde de las pantallas. No se cambió.</p>
+</div>
+<div class="caja riesgo"><span class="etiqueta">Pendiente: medición con el millón</span>
+  <p>Antes de acotar las consultas se midió 24 s el cálculo y 28 s la primera corrida del barrido con el millón (commit 059c732). No hay medición registrada con las consultas acotadas del commit 063555f.</p>
+</div>
+<p class="pequeno">Corregido el 29-nov-2026 (commits 063555f y 2f367af): endpoint con el mes en curso, piernas de la hora de la corrida, rango sin acotar al mes, carga completa en memoria, fecha de pago "ahora + días", job que no fallaba ante un error real, guardar desde el admin ponía <code>LifeTimeRank = 0</code> y huso horario del cron. Detalle en <code>comisiones-presidential.md §7.1</code>.</p>
+
+<h2>13. Glosario</h2>
+<table>
+  <thead><tr><th>Término</th><th>Qué es</th></tr></thead>
+  <tbody>
+    <tr><td>Presidential Bonus (tipo 28, categoría 4)</td><td>Bono mensual del 20 % de la pierna débil para Jade o más.</td></tr>
+    <tr><td>Pierna débil</td><td>La menor entre <code>LeftLegPoints</code> y <code>RightLegPoints</code> del Dual Team.</td></tr>
+    <tr><td>Dual Team (<code>DualTeamTree</code>)</td><td>Árbol binario de colocación; cada nodo acumula puntos por pierna.</td></tr>
+    <tr><td>Foto diaria (<code>DailyPointsSnapshots</code>)</td><td>Piernas de cada miembro al cierre de cada día; la escribe el residual; 45 días.</td></tr>
+    <tr><td>Cola de piernas (<code>DualLegDeltas</code>, <code>LegPointMaintenance.DrainAsync</code>)</td><td>Movimientos de puntos pendientes de aplicar al árbol; se vacía antes de leerlo en vivo.</td></tr>
+    <tr><td>Rango de por vida al cierre</td><td>Mayor <code>SortOrder</code> logrado antes del día 1 del mes siguiente, sin borrados.</td></tr>
+    <tr><td>Mes cerrado (<code>ReglasDePeriodo.ValidarMesCerrado</code>)</td><td>Un mes cuyo día 1 siguiente ya pasó en Nueva York.</td></tr>
+    <tr><td>Candado de cálculo (<code>CandadoDeCalculo</code>)</td><td><code>sp_getapplock</code> de sesión sobre <code>comisiones:Presidential</code>.</td></tr>
+    <tr><td>Marca de periodo (<code>CommissionPeriodRuns</code>)</td><td>Fila que dice que el mes ya se calculó, aunque no pagara a nadie.</td></tr>
+    <tr><td>Respaldo en vivo (<code>origen = live</code>)</td><td>Cálculo con piernas del árbol de ahora porque no había foto.</td></tr>
+  </tbody>
+</table>
+
+<script>
+mermaid.initialize({ startOnLoad: true, theme: 'neutral', securityLevel: 'strict',
+  fontFamily: 'Segoe UI', flowchart: { htmlLabels: false, curve: 'basis' }, sequence: { mirrorActors: false },
+  gantt: { useWidth: 1000, fontSize: 15, sectionFontSize: 15, barHeight: 26, barGap: 6, topPadding: 30, leftPadding: 150, gridLineStartPadding: 30 } });
+</script>
+</body>
+</html>
