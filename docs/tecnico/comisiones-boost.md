@@ -1,8 +1,8 @@
 # Boost Bonus
 
-**Alcance:** cálculo semanal del Boost Bonus (niveles Gold y Platinum), a quién le cuenta cada alta (`BoostCreditos`), "paga el más alto", retención de la segunda mitad hasta la recompra, jobs y barrido, marca de periodo calculado y pantallas del Boost por semana en BizCenter y admin. Lo común a todas las comisiones (tabla `CommissionTypes`, ciclo de vida de `CommissionEarnings`, pagos y payout) está en [comisiones-general.md](comisiones-general.md). La maquinaria de mitades retenidas es compartida con el Fast Start Bonus y se explica con detalle en [comisiones-fast-start.md, sección 1.4](comisiones-fast-start.md#14-mitades-retenidas-hasta-la-recompra-común-con-el-boost).
+**Alcance:** cálculo semanal del Boost Bonus (niveles Gold y Platinum), a quién le cuenta cada alta (`BoostCreditos`), "paga el más alto", retención de la segunda mitad hasta la recompra, reverso cuando se revierte un alta, jobs y barrido, marca de periodo calculado y pantallas del Boost por semana en BizCenter y admin. Lo común a todas las comisiones (tabla `CommissionTypes`, ciclo de vida de `CommissionEarnings`, pagos y payout) está en [comisiones-general.md](comisiones-general.md). La maquinaria de mitades retenidas es compartida con el Fast Start Bonus y se explica con detalle en [comisiones-fast-start.md, sección 1.4](comisiones-fast-start.md#14-mitades-retenidas-hasta-la-recompra-común-con-el-boost).
 
-**Última revisión:** 29-nov-2026 (horarios en hora de Nueva York)
+**Última revisión:** 29-nov-2026 (horarios en hora de Nueva York; semana llevada al lunes, `WEEK_NOT_CLOSED`, nodo vigente y pago según el cierre del commit `98bd329`; reverso del alta del `23ce3cb`; jobs con error real y cola explícita del `063555f`)
 
 Las rutas de código son relativas a la raíz del repositorio y llevan la línea (`archivo.cs:línea`). Los valores de parámetros se leyeron con `SELECT` de la base LOCAL `MLMConquerorGlobalEditionDb` el 29-nov-2026; en otros entornos pueden ser distintos.
 
@@ -12,13 +12,14 @@ Las rutas de código son relativas a la raíz del repositorio y llevan la línea
 
 ### 1.1 En lenguaje claro
 
-- La semana va de **lunes 00:00 a lunes 00:00** (hora de Nueva York, sin depender de la zona del servidor).
+- La semana va de **lunes 00:00 a lunes 00:00** (hora de Nueva York, sin depender de la zona del servidor). Solo se calculan **semanas cerradas**.
 - Cuentan las **altas Elite o Turbo** (nivel 3 o 4) de la semana: miembros con `EnrollDate` dentro de la semana y algún pedido `Completed` con un producto de esos niveles.
-- Cada alta "le cuenta" a ascendientes del **árbol de inscripción** según su **rango de por vida alcanzado antes del cierre de la semana**: Gold (rango 2) para el nivel Gold y Platinum (rango 3) para el nivel Platinum.
+- Cada alta "le cuenta" a ascendientes del **árbol de inscripción** (camino del **nodo vigente** del alta) según su **rango de por vida alcanzado antes del cierre de la semana**: Gold (rango 2) para el nivel Gold y Platinum (rango 3) para el nivel Platinum.
 - **Gold:** 6 altas que cuenten en la semana → 600. **Platinum:** 12 altas → 1.200 (valores LOCAL).
 - **Tope por pierna:** de una misma pierna (hijo directo del upline por el que baja el alta) cuentan como máximo `floor(meta × 0,5)`: 3 para Gold y 6 para Platinum.
 - **Paga el más alto:** si un upline alcanza los dos niveles en la misma semana, cobra solo Platinum.
 - Se paga **la mitad al calificar**; la otra mitad queda **retenida**, repartida en partes iguales entre **todos los miembros que contaron** en el nivel pagado, y cada parte espera la **recompra de su miembro** (mes siguiente a su alta + 14 días de gracia). Si ese miembro no recompra a tiempo, se pierde solo su parte.
+- Si el alta de un miembro contado se revierte dentro de los 14 días del cobro, se cancela su parte retenida y, si sin él ya no se llega a la meta del nivel pagado, el Boost entero (sección 1.6).
 
 ### 1.2 A quién le cuenta cada alta (`BoostCreditos`)
 
@@ -47,28 +48,31 @@ Si P estuviera directamente encima del alta, P recibiría los dos créditos.
 
 `MLMConquerorGlobalEdition.CommissionEngine/Features/CalculateBoostBonus/CalculateBoostBonusHandler.cs`:
 
-1. **Semana:** `PeriodDate` recibido (su fecha, sin ajustar a lunes) o el lunes de la semana actual; fin = inicio + 7 días (`:37-40`).
-2. **Tipos Boost:** activos, `!IsPaidOnSignup && !ResidualBased && !IsSponsorBonus && TriggerOrder > 0`, ordenados por `LifeTimeRank` y luego `NewMembers` (Gold antes que Platinum) (`:44-54`). Sin tipos → `NO_BOOST_TYPES`.
-3. **¿Ya calculada?** Si hay ganancias de esos tipos con `PeriodDate = inicio` o una fila `CommissionPeriodRuns (Bonus = "Boost", PeriodStart = inicio)` → `ALREADY_CALCULATED` (`:56-67`).
-4. **Altas de la semana** Elite/Turbo con pedido completado (`:70-81`). Si no hay, marca la semana (si ya terminó) y sale (`:83-94`).
-5. Lee fechas de alta (para la fecha límite de cada parte retenida) (`:97-100`), caminos del árbol (`GenealogyTree.HierarchyPath`) (`:103-107`) y **rangos de por vida con `AchievedAt < fin de semana`** (`:113-121`).
-6. **Créditos por nivel** con `BoostCreditos.DeUnAlta` (`:143-167`).
-7. **Califica cada nivel** con su propio tope por pierna (`BoostCreditos.Contados`); si `contados < NewMembers`, no califica (`:178-194`). Monto = `Amount` del tipo (`:196-197`). Si el mismo upline alcanza un nivel más alto, **reemplaza** al más bajo (`:204-207`).
-8. **Pago:** por upline, primera mitad `Pending` (`Math.Round(total / 2, 2)`), nota `boost-qualification-50pct`, `PaymentDate` según `CommissionPaymentDates.Boost` (`:211-216`, `:242-262`), y la segunda mitad con `RebillHolds.Hold` repartida entre los contados (`:220-223`).
-9. **Marca y guardado juntos:** agrega `CommissionPeriodRuns` y las ganancias en el mismo `SaveChanges`: o queda todo o nada (`:227-230`). La marca solo se escribe si la semana ya terminó (`:268-282`).
+1. **Semana:** la `PeriodDate` recibida **se lleva al lunes de su semana**; sin fecha, la **última semana cerrada** (el lunes de esta semana − 7). Fin = inicio + 7 días (`:40-43`, `LunesDe` en `:273`).
+2. **Semana cerrada:** si el fin de la semana es posterior a ahora, responde `WEEK_NOT_CLOSED` y no calcula ni marca nada (`:46-49`).
+3. **Tipos Boost:** activos, `!IsPaidOnSignup && !ResidualBased && !IsSponsorBonus && TriggerOrder > 0`, ordenados por `LifeTimeRank` y luego `NewMembers` (Gold antes que Platinum) (`:53-59`). Sin tipos → `NO_BOOST_TYPES` (`:61-63`).
+4. **¿Ya calculada?** Si hay ganancias de esos tipos con `PeriodDate = lunes` o una fila `CommissionPeriodRuns (Bonus = "Boost", PeriodStart = lunes)` → `ALREADY_CALCULATED` (`:65-76`).
+5. **Altas de la semana** Elite/Turbo con pedido completado (`:79-90`). Si no hay, marca la semana y sale (`:92-103`).
+6. Lee fechas de alta (para la fecha límite de cada parte retenida) (`:106-109`), el **camino del nodo vigente** de cada alta con `CaminosVigentes.DeAsync` (`:113`; la misma fuente que la pantalla) y los **rangos de por vida con `AchievedAt < fin de semana`** (`:119-127`).
+7. **Créditos por nivel** con `BoostCreditos.DeUnAlta` sobre `CaminosVigentes.Segmentos(camino)` (`:143-173`).
+8. **Califica cada nivel** con su propio tope por pierna (`BoostCreditos.Contados`); si `contados < NewMembers`, no califica (`:184-200`). Monto = `ActiveAmount` del tipo (o `contados × Percentage / 100` si no hay monto) (`:202-208`). Si el mismo upline alcanza un nivel más alto, **reemplaza** al más bajo (`:211-213`).
+9. **Pago:** por upline, primera mitad `Pending` (`Math.Round(total / 2, 2)`), nota `boost-qualification-50pct`, `PaymentDate = CommissionPaymentDates.Boost(cierre de la semana)` (`:217-222`, `:248-271`), y la segunda mitad con `RebillHolds.Hold` repartida entre los contados (`:226-229`). La `EarnedDate` de la mitad y de las partes es el momento de la corrida.
+10. **Marca y guardado juntos:** agrega `CommissionPeriodRuns` y las ganancias en el mismo `SaveChanges`: o queda todo o nada (`:233-236`, `MarcarPeriodoAsync` en `:279-293`).
 
 ```mermaid
 flowchart TD
-    A[Semana lunes a lunes] --> B{CommissionPeriodRuns o<br/>ganancias con PeriodDate = lunes?}
+    A[PeriodDate → lunes de su semana<br/>sin fecha: última semana cerrada] --> W{¿La semana cerró?}
+    W -- no --> WN[WEEK_NOT_CLOSED]
+    W -- sí --> B{CommissionPeriodRuns o<br/>ganancias con PeriodDate = lunes?}
     B -- sí --> Z[ALREADY_CALCULATED]
     B -- no --> C[Altas Elite/Turbo de la semana]
-    C --> D[Rango de por vida<br/>AchievedAt antes del cierre]
+    C --> D[Camino del nodo vigente<br/>y rango de por vida antes del cierre]
     D --> E[BoostCreditos.DeUnAlta:<br/>créditos Gold y Platinum]
     E --> F[BoostCreditos.Contados:<br/>tope 50% por pierna]
     F --> G{contados ≥ NewMembers?}
     G -- no --> H[No califica ese nivel]
     G -- sí --> I[Paga el nivel más alto<br/>por upline]
-    I --> J[1a mitad Pending<br/>fecha de pago Boost]
+    I --> J[1a mitad Pending<br/>fecha de pago según el cierre]
     I --> K[2a mitad OnHold<br/>1 parte por alta contada]
     J --> M[Marca CommissionPeriodRuns<br/>en el mismo guardado]
     K --> M
@@ -81,7 +85,7 @@ flowchart TD
 
 `CommissionPaymentDates.Boost(fecha)` (`MLMConquerorGlobalEdition.Repository/Services/Commissions/RebillHolds.cs:90-97`): ganado del 1 al 15 → se paga el 30 del mismo mes (el último día en febrero); del 16 al 31 → el 15 del mes siguiente.
 
-- **Primera mitad:** se aplica a `now`, el momento en que corre el cálculo (normalmente el lunes siguiente a la semana), no al cierre de la semana (`CalculateBoostBonusHandler.cs:256`).
+- **Primera mitad:** se aplica al **cierre de la semana calculada** (el lunes siguiente a la semana), no al día en que corre el cálculo: una semana calculada tarde por el barrido se paga cuando le tocaba (`CalculateBoostBonusHandler.cs:262-265`).
 - **Parte retenida liberada:** se aplica a la fecha de la recompra (`MLMConquerorGlobalEdition.Repository/Services/Commissions/RebillHoldResolver.cs:81-83`, elegido por `CommissionCategoryId = 4`, constante en `:25`).
 - `PaymentDelayDays` de los tipos Boost (15) **no se usa**.
 
@@ -89,13 +93,23 @@ flowchart TD
 
 Igual que el FSB (detalle en [comisiones-fast-start.md §1.4](comisiones-fast-start.md#14-mitades-retenidas-hasta-la-recompra-común-con-el-boost)):
 
-- **Retener:** `RebillHolds.Hold` (`RebillHolds.cs:42-80`) crea una fila `OnHold` por alta contada, con `SourceMemberId` = esa alta, `RebillDeadline = alta + 1 mes + 14 días` (hasta las 23:59:59), `PeriodDate` = lunes de la semana, sin `SourceOrderId`.
+- **Retener:** `RebillHolds.Hold` (`RebillHolds.cs:42-80`) crea una fila `OnHold` por alta contada, con `SourceMemberId` = esa alta, `RebillDeadline = alta + 1 mes + 14 días` (hasta las 23:59:59), `PeriodDate` = lunes de la semana, `EarnedDate` = momento de la corrida, sin `SourceOrderId`.
 - **Disparador de la recompra:** `RecurringChargeWorker` escribe `CommissionTriggerQueues` con `TriggerType = "BoostBonus"` (y `"FastStartBonus"`) (`MLMConquerorGlobalEdition.Billing/Services/Recurring/HighVolume/RecurringChargeWorker.cs:27`, `:295-306`); `DownstreamTriggers` encola un trabajo por miembro en la cola `billing` (`MLMConquerorGlobalEdition.Billing/Services/Recurring/HighVolume/DownstreamTriggers.cs:116-143`); `CommissionTriggerDispatcher` llama a `RebillHoldResolver` para ese miembro (`.../CommissionTriggerDispatcher.cs:27-33`). Los dos tipos de disparador resuelven lo mismo: todo lo retenido de ese miembro.
 - **Barrido:** `RebillHoldSweepJob` cada hora al minuto 15 libera lo que tenga recompra y **cancela** lo vencido (`MLMConquerorGlobalEdition.Billing/Jobs/RebillHoldSweepJob.cs:28-34`).
-- **Recompra válida:** pedido `Completed`, con `MembershipSubscriptionId`, `OrderDate` posterior a la retención y no posterior a la fecha límite (`RebillHoldResolver.cs:52-59`, `:73-75`).
+- **Recompra válida:** pedido `Completed`, con `MembershipSubscriptionId`, `OrderDate` posterior a la retención (`EarnedDate`) y no posterior a la fecha límite (`RebillHoldResolver.cs:52-59`, `:73-75`). Como la `EarnedDate` es la de la corrida, una recompra hecha entre el cierre de la semana y un cálculo atrasado no cuenta (riesgo R7).
 - **Estados:** `OnHold (4)` → `Pending (1)` o `Cancelled (3)` (`MLMConquerorGlobalEdition.Domain/Enums/CommissionEarningStatus.cs:3-15`).
 
 Ejemplo Gold con 6 contados: 300 `Pending` + 6 partes `OnHold` de 50. Con 8 contados: 300 + 8 partes de 37,50.
+
+### 1.6 Reverso cuando se revierte un alta contada
+
+Desde `23ce3cb`, `MLMConquerorGlobalEdition.Repository/Services/Commissions/SignupCommissionReversal.cs` es la única lógica de reverso de las comisiones de un alta (detalle de ventana y disparadores en [comisiones-fast-start.md §1.5](comisiones-fast-start.md#15-reverso-del-fsb-cuando-se-revierte-el-alta-de-un-recluta)):
+
+- Solo dentro de **14 días del cobro** del alta (`WindowDays`, `SignupCommissionReversal.cs:58`).
+- Tipos Boost para el reverso: categoría 4, `TriggerOrder > 0`, no signup, no residual, no sponsor (`:163-166`).
+- La **parte retenida** del miembro se revierte siempre. Si, sin él (ni las partes ya revertidas por otros reversos de alta), las partes que quedan no llegan a `NewMembers` del nivel pagado, se revierte **el Boost entero**: la primera mitad y todas las partes (`:203-226`). El bono se identifica por beneficiario, tipo y `EarnedDate` (`:229-236`).
+- Lo `Pending` u `OnHold` se cancela; lo `Paid` recibe un contra-asiento negativo del mismo tipo y sin pedido (los tipos Boost no tienen tipo de reverso).
+- **No cubre** al miembro que cancela **antes** de que corra el cálculo de su semana: el reverso no encuentra nada que revertir y después el cálculo lo cuenta igual, porque las altas se cuentan por pedido `Completed` sin mirar el estado de la suscripción (riesgo R4).
 
 ---
 
@@ -106,9 +120,12 @@ Ejemplo Gold con 6 contados: 300 `Pending` + 6 partes `OnHold` de 50. Con 8 cont
 | `MLMConquerorGlobalEdition.CommissionEngine` | `Features/CalculateBoostBonus/CalculateBoostBonusHandler.cs`, `CalculateBoostBonusCommand.cs` | cálculo de una semana |
 | | `Jobs/BoostBonusJob.cs` | job semanal (lunes 02:00 NY) |
 | | `Jobs/BoostBonusSweepJob.cs` | barrido cada 5 min de las 4 semanas completas anteriores |
+| | `Jobs/ResultadoDelJob.cs` | qué resultados son error real para un job (y lo hacen fallar) |
 | | `Controllers/CommissionsController.cs` | cálculo manual por endpoint |
 | `MLMConquerorGlobalEdition.Repository` | `Services/Commissions/BoostCreditos.cs` | regla de a quién le cuenta cada alta y tope por pierna (motor y pantalla) |
+| | `Queries/CaminosVigentes.cs` | camino del nodo vigente de cada alta (motor y pantalla) |
 | | `Services/Commissions/RebillHolds.cs`, `RebillHoldResolver.cs` | retener / liberar / vencer y fechas de pago del Boost |
+| | `Services/Commissions/SignupCommissionReversal.cs` | reverso de la parte (o del bono) cuando se revierte un alta contada |
 | | `Services/Commissions/CommissionsService.cs` | datos de las pantallas (BizCenter y admin) |
 | `MLMConquerorGlobalEdition.Domain` | `Entities/Commission/CommissionPeriodRun.cs` | marca de semana calculada |
 | `MLMConquerorGlobalEdition.Billing` | `RecurringChargeWorker`, `DownstreamTriggers`, `CommissionTriggerDispatcher`, `Jobs/RebillHoldSweepJob.cs` | disparador de la recompra y barrido de retenciones |
@@ -123,7 +140,7 @@ Ejemplo Gold con 6 contados: 300 `Pending` + 6 partes `OnHold` de 50. Con 8 cont
 
 | Método | Ruta | Controlador | Autorización | Qué hace |
 |---|---|---|---|---|
-| POST | `api/v1/commissions/calculate/boost-bonus?periodDate=yyyy-MM-dd` | `MLMConquerorGlobalEdition.CommissionEngine/Controllers/CommissionsController.cs:117-128` | `SuperAdmin,Admin` | calcula una semana (riesgo R1 si la fecha no es lunes) |
+| POST | `api/v1/commissions/calculate/boost-bonus?periodDate=yyyy-MM-dd` | `MLMConquerorGlobalEdition.CommissionEngine/Controllers/CommissionsController.cs:118-128` | `SuperAdmin,Admin` | calcula la semana de esa fecha (llevada al lunes); sin fecha, la última semana cerrada. Errores en 400: `WEEK_NOT_CLOSED`, `NO_BOOST_TYPES`, `ALREADY_CALCULATED` |
 | GET | `api/v1/bizcenter/commissions/boost-bonus?page&pageSize` | `MLMConquerorGlobalEdition.BizCenter/Controllers/CommissionsController.cs:207` | `[Authorize]` (miembro autenticado, su `MemberId`) | lista de ganancias Boost |
 | GET | `api/v1/bizcenter/commissions/boost-bonus/week-stats?week=yyyy-MM-dd` | `.../BizCenter/Controllers/CommissionsController.cs:218` | `[Authorize]` | estado de la semana |
 | GET | `api/v1/bizcenter/commissions/boost-bonus/enrollments?week=yyyy-MM-dd` | `.../BizCenter/Controllers/CommissionsController.cs:228` | `[Authorize]` | altas de la semana y si le cuentan |
@@ -136,15 +153,15 @@ Ejemplo Gold con 6 contados: 300 `Pending` + 6 partes `OnHold` de 50. Con 8 cont
 ### 3.1 Pantallas
 
 - BizCenter `/commissions/boost` (`MLMConquerorGlobalEdition.BizCenterWeb/Components/Pages/BoostBonus.razor:1-9`, rol `Ambassador`; igual en `BizCenterApp`).
-- Admin: perfil del miembro, pestaña de comisiones "boost" (`MLMConquerorGlobalEdition.AdminWeb/Components/Pages/AdminMemberProfile.razor:353-355`), con `ApiBaseUrl = api/v1/admin/members/{id}/commissions`.
+- Admin: perfil del miembro, pestaña de comisiones "boost" (`MLMConquerorGlobalEdition.AdminWeb/Components/Pages/AdminMemberProfile.razor`), con `ApiBaseUrl = api/v1/admin/members/{id}/commissions`.
 - Componente compartido `BoostBonusReport.razor` con `PeriodNavigator` (`MLMConquerorGlobalEdition.SharedComponents/Components/Commissions/BoostBonusReport.razor:15-48`):
-  - Atrás hasta la semana del alta del miembro (`FirstWeek`, `:489`); adelante hasta la semana actual (`IsCurrent`).
+  - Atrás hasta la semana del alta del miembro (`FirstWeek`); adelante hasta la semana actual (`IsCurrent`).
   - Estado: "en curso" (semana actual), "aún sin calcular" (`Calculated = false`) o "pagado X" (`PaidAmount`) (`:33-46`).
 - Datos (`MLMConquerorGlobalEdition.Repository/Services/Commissions/CommissionsService.cs`):
-  - `SemanaBoostAsync` (`:598-666`): las mismas altas que el motor pero **solo dentro del equipo del miembro** (nodo vigente, `CurrentUnder`), rangos con `AchievedAt < fin` y `BoostCreditos` sobre el tramo del camino entre el miembro y el alta; quedan los créditos donde el upline es el propio miembro.
-  - `GetBoostBonusWeekStatsAsync` (`:672-729`): cuentas y metas por nivel, puntos, `GoldQualified`/`PlatinumQualified` (`contados ≥ NewMembers`), `Calculated` (marca o ganancias de la semana) y `PaidAmount` = suma de ganancias Boost de la semana **no canceladas**, incluidas las partes `OnHold` (la prueba `PeriodosDelCarYDelBoostTests` lo fija así: "las dos mitades, sin lo cancelado").
-  - `GetBoostBonusEnrollmentsAsync` (`:732-816`): altas de la semana con pierna, membresía, próxima recompra, estado de la recompra y `CountsForMe`.
-  - Los niveles se identifican por **nombre** del tipo ("Gold", "Platinum") (`:668-669`, `:677-678`, `:813-814`).
+  - `SemanaBoostAsync` (`:598-673`): las mismas altas que el motor pero **solo dentro del equipo del miembro** (`CurrentUnder` de su nodo), rangos con `AchievedAt < fin` y `BoostCreditos` sobre el tramo del camino entre el miembro y el alta; el camino de cada alta sale de `CaminosVigentes`, la misma fuente que el motor (`:644-649`); quedan los créditos donde el upline es el propio miembro.
+  - `GetBoostBonusWeekStatsAsync` (`:679-736`): cuentas y metas por nivel, puntos, `GoldQualified`/`PlatinumQualified` (`contados ≥ NewMembers`), `Calculated` (marca o ganancias de la semana) y `PaidAmount` = suma de ganancias Boost de la semana **no canceladas**, incluidas las partes `OnHold` (`:697-701`; la prueba `PeriodosDelCarYDelBoostTests` lo fija así: "las dos mitades, sin lo cancelado").
+  - `GetBoostBonusEnrollmentsAsync` (`:739-823`): altas de la semana con pierna, membresía, próxima recompra, estado de la recompra y `CountsForMe`.
+  - Los niveles se identifican por **nombre** del tipo ("Gold", "Platinum") (`NivelDe` en `:674-675`, usos en `:684-685` y `:820-821`).
 
 ---
 
@@ -153,13 +170,14 @@ Ejemplo Gold con 6 contados: 300 `Pending` + 6 partes `OnHold` de 50. Con 8 cont
 | Tabla | Lee / escribe | Columnas clave |
 |---|---|---|
 | `CommissionTypes` | lee | `Id` 26 (Gold), 27 (Platinum); `CommissionCategoryId = 4`; `IsActive`; `TriggerOrder > 0`; `LifeTimeRank` (rango de por vida que exige el nivel); `NewMembers` (meta); `MaxEnrollmentTeamPointsPerBranch` (tope por pierna, fracción); `Amount` |
-| `CommissionEarnings` | lee y escribe | `BeneficiaryMemberId` (upline), `SourceMemberId` (vacío en la 1a mitad; el alta que debe recomprar en cada parte retenida), `SourceOrderId` (siempre nulo en el Boost), `CommissionTypeId`, `Amount`, `Status`, `EarnedDate`, `PaymentDate`, **`PeriodDate` = lunes de la semana**, `RebillDeadline`, `Notes` |
+| `CommissionEarnings` | lee y escribe | `BeneficiaryMemberId` (upline), `SourceMemberId` (vacío en la 1a mitad; el alta que debe recomprar en cada parte retenida), `SourceOrderId` (siempre nulo en el Boost), `CommissionTypeId`, `Amount`, `Status`, `EarnedDate` (momento de la corrida), `PaymentDate`, **`PeriodDate` = lunes de la semana**, `RebillDeadline`, `Notes` (`[signup-reversal]` en lo revertido) |
 | `CommissionPeriodRuns` | lee y escribe | `Bonus = 'Boost'`, `PeriodStart` (lunes), `RecordsCreated`, `TotalAmount`; índice único `(Bonus, PeriodStart)` (`MLMConquerorGlobalEdition.Repository/Configurations/Commission/CommissionPeriodRunConfiguration.cs:17`) |
 | `MemberProfiles` | lee | `MemberId`, `EnrollDate` |
 | `Orders`, `OrderDetails`, `Products` | lee | pedido `Completed` con `Products.MembershipLevelId` 3 o 4; recompras por `Orders.MembershipSubscriptionId` y `OrderDate` |
-| `GenealogyTree` | lee | `MemberId`, `HierarchyPath` (camino raíz → miembro); en pantallas, `Node` vigente |
+| `GenealogyTree` | lee | `MemberId`, `HierarchyPath`, `CreationDate`, `Id`: el camino del **nodo vigente** (el más reciente por `CreationDate`, desempate por `Id`; `CaminosVigentes`) en motor y pantalla |
 | `MemberRankHistories` + `RankDefinitions` | lee | `AchievedAt`, `RankDefinitionId` → `SortOrder` (2 = Gold, 3 = Platinum) |
 | `MembershipSubscriptions` | lee (pantallas) | estado y `RenewalDate` de cada alta |
+| `MembershipStatusHistories`, `PaymentHistories` | lee (reverso) | cobro del alta para la ventana de 14 días |
 | `CommissionTriggerQueues` | escribe (Billing) | `TriggerType = 'BoostBonus'`, `IsProcessed`, `ErrorMessage` |
 
 Índice de retenciones: `RebillDeadline` filtrado a `Status = 4 AND IsDeleted = 0` (`MLMConquerorGlobalEdition.Repository/Configurations/CommissionEarningConfiguration.cs:30-33`).
@@ -168,21 +186,23 @@ Ejemplo Gold con 6 contados: 300 `Pending` + 6 partes `OnHold` de 50. Con 8 cont
 
 ## 5. Procesos recurrentes
 
-| Job | Servicio | Horario (cron, zona America/New_York) | Registro | Qué semana | Idempotencia |
+| Job | Servicio | Horario (cron, zona America/New_York) | Registro | Qué semana | Idempotencia y errores |
 |---|---|---|---|---|---|
-| `BoostBonusJob` (`boost-bonus`) | CommissionEngine | `0 2 * * 1` (lunes 02:00 NY) | `MLMConquerorGlobalEdition.CommissionEngine/Program.cs:215-219` | la **última semana completa** (lunes de esta semana − 7); corriendo el lunes, la semana lunes-domingo que cerró ayer (`MLMConquerorGlobalEdition.CommissionEngine/Jobs/BoostBonusJob.cs:32-34`) | `ALREADY_CALCULATED` se ignora en el log (`:39`) |
-| `BoostBonusSweepJob` (`boost-bonus-sweep`) | CommissionEngine | `*/5 * * * *` | `MLMConquerorGlobalEdition.CommissionEngine/Program.cs:221-225` | las **4 semanas completas anteriores**, nunca la actual (`MLMConquerorGlobalEdition.CommissionEngine/Jobs/BoostBonusSweepJob.cs:22`, `:43-50`) | `ALREADY_CALCULATED` y `NO_BOOST_TYPES` no se registran como error (`:61`); `DisableConcurrentExecution(600)` (`:19`) |
-| `RebillHoldSweepJob` (`rebill-hold-sweep`) | Billing | `15 * * * *` | `MLMConquerorGlobalEdition.Billing/Program.cs:372-376` | — | solo toca `OnHold` |
+| `BoostBonusJob` (`boost-bonus`) | CommissionEngine | `0 2 * * 1` (lunes 02:00 NY) | `MLMConquerorGlobalEdition.CommissionEngine/Program.cs:228-232`, `QueueName = "commissions"` | la **última semana completa** (lunes de esta semana − 7); corriendo el lunes, la semana lunes-domingo que cerró ayer (`MLMConquerorGlobalEdition.CommissionEngine/Jobs/BoostBonusJob.cs:32-34`) | un error real lanza `CalculoFallidoException` y el job falla para que Hangfire lo reintente (`:38-43`); `ALREADY_CALCULATED` y `NO_BOOST_TYPES` no son error |
+| `BoostBonusSweepJob` (`boost-bonus-sweep`) | CommissionEngine | `*/5 * * * *` | `MLMConquerorGlobalEdition.CommissionEngine/Program.cs:234-238`, `QueueName = "commissions"` | las **4 semanas completas anteriores**, nunca la actual (`MLMConquerorGlobalEdition.CommissionEngine/Jobs/BoostBonusSweepJob.cs:69`, `:89-96`) | intenta todas las semanas y después falla si alguna tuvo un error real (`:109-122`); `DisableConcurrentExecution(600)` (`:66`) |
+| `RebillHoldSweepJob` (`rebill-hold-sweep`) | Billing | `15 * * * *` | `MLMConquerorGlobalEdition.Billing/Program.cs:372-376`, `QueueName = "billing"` | — | solo toca `OnHold` |
 | Disparador de recompra (`ICommissionTriggerDispatcher`) | Billing | bajo demanda | `MLMConquerorGlobalEdition.Billing/Program.cs:112` | — | solo toca `OnHold` del miembro |
 
 En la práctica:
 
 - La semana que termina el domingo a las 24:00 (hora de Nueva York) la calcula normalmente **el barrido en su primera pasada del lunes** (la semana pasa a ser "la anterior").
-- El job de los lunes a las 02:00 NY calcula esa misma semana, la que cerró ayer; si el barrido ya la calculó, sale con `ALREADY_CALCULATED` y queda como respaldo. Antes corría los domingos a las 03:00 UTC y calculaba la semana que había terminado hace 7 días.
-- **Idempotencia** (`CommissionPeriodRuns`): una semana se calcula una vez. Cuenta como calculada si existe la marca o si hay ganancias Boost con ese `PeriodDate` (`CalculateBoostBonusHandler.cs:56-62`). La marca solo se escribe para semanas terminadas, así que calcular la semana en curso a mano no la bloquea (prueba `Boost_la_semana_en_curso_no_se_marca`).
+- El job de los lunes a las 02:00 NY calcula esa misma semana; si el barrido ya la calculó, sale con `ALREADY_CALCULATED` y queda como respaldo.
+- **Idempotencia** (`CommissionPeriodRuns`): una semana se calcula una vez. Cuenta como calculada si existe la marca o si hay ganancias Boost con ese `PeriodDate` (`CalculateBoostBonusHandler.cs:65-76`). Como toda fecha se lleva al lunes, la comprobación siempre compara el mismo `PeriodDate`. La semana en curso se rechaza con `WEEK_NOT_CLOSED` (no se calcula ni se marca).
 - **Recalcular una semana** exige quitar a mano sus ganancias Boost y su fila de `CommissionPeriodRuns`; no hay endpoint para eso.
-- Los crons se interpretan en **hora de Nueva York** (`TimeZone = HoraNuevaYork.Zona`) y la semana se arma con `IDateTimeProvider.Now`, que también es hora de Nueva York (`MLMConquerorGlobalEdition.SharedKernel/HoraNuevaYork.cs`). Antes los crons iban en UTC y la semana salía de la hora del servidor.
-- Ninguno de estos registros fija `QueueName` y el servidor del CommissionEngine solo escucha la cola `commissions` (`MLMConquerorGlobalEdition.CommissionEngine/Program.cs:90-94`); dependen del atributo `[Queue("commissions")]` de cada clase (riesgo R5).
+- **Qué es error para un job** (`MLMConquerorGlobalEdition.CommissionEngine/Jobs/ResultadoDelJob.cs:26-49`): todo lo que no sea éxito ni un código esperado (`ALREADY_CALCULATED`, `NO_BOOST_TYPES`, `NO_CAR_BONUS_TYPE`, `NO_PRESIDENTIAL_TYPES`). Antes el job solo lo escribía en el log y Hangfire lo daba por bueno.
+- Los crons se interpretan en **hora de Nueva York** (`TimeZone = HoraNuevaYork.Zona`) y la semana se arma con `IDateTimeProvider.Now`, que también es hora de Nueva York (`MLMConquerorGlobalEdition.SharedKernel/HoraNuevaYork.cs`).
+- El servidor de Hangfire del CommissionEngine solo escucha la cola `commissions` (`MLMConquerorGlobalEdition.CommissionEngine/Program.cs:92-96`); desde `063555f` todos los registros la fijan explícita.
+- **Abierto:** en el Hangfire local `boost-bonus-sweep` aparece con `JobLoadException`: su clase vive en el ensamblado del CommissionEngine y los planificadores de los otros servicios que comparten el almacenamiento no pueden cargarla (riesgo R8).
 
 ---
 
@@ -199,28 +219,31 @@ Ambos: `CommissionCategoryId = 4`, `IsPaidOnSignup = 0`, `IsSponsorBonus = 0`, `
 
 | Columna | Uso en el Boost |
 |---|---|
-| `IsActive` | **único interruptor**. Apagar 27 deja solo Gold; apagar los dos hace que el cálculo devuelva `NO_BOOST_TYPES` (el barrido lo ignora). |
-| `TriggerOrder > 0` | lo que hace que un tipo de categoría no-signup, no-residual y no-sponsor sea Boost. **No** decide el orden de los niveles. Poner `TriggerOrder > 0` a otro tipo de la categoría 4 lo convertiría en un nivel Boost. |
+| `IsActive` | **único interruptor**. Apagar 27 deja solo Gold; apagar los dos hace que el cálculo devuelva `NO_BOOST_TYPES` (los jobs no lo tratan como error). |
+| `TriggerOrder > 0` | lo que hace que un tipo de categoría no-signup, no-residual y no-sponsor sea Boost (también para el reverso del alta). **No** decide el orden de los niveles. Poner `TriggerOrder > 0` a otro tipo de la categoría 4 lo convertiría en un nivel Boost. |
 | `LifeTimeRank` | rango de por vida mínimo del nivel y **orden** de los niveles (ascendente). |
-| `NewMembers` | meta del nivel (altas contadas). Con 0, cuentan todas sin tope y califica sin meta. |
+| `NewMembers` | meta del nivel (altas contadas); también la meta que mira el reverso del alta. Con 0, cuentan todas sin tope y califica sin meta. |
 | `MaxEnrollmentTeamPointsPerBranch` | tope por pierna como fracción de la meta: `floor(NewMembers × valor)`. |
-| `Amount` | monto total del nivel. `Percentage` solo se usa si `Amount` es nulo (`contados × Percentage / 100`), `AmountPromo` no se usa. |
+| `Amount` | monto total del nivel. `Percentage` solo se usa si `Amount` es nulo (`contados × Percentage / 100`); `AmountPromo` no se usa. |
 | `Name` | la **pantalla** busca "Gold" y "Platinum" en el nombre: renombrar rompe la pantalla, no el cálculo. |
 
 ### 6.2 Reglas en código
 
 | Regla | Valor | Dónde |
 |---|---|---|
-| Niveles de membresía que cuentan como alta | 3 (Elite), 4 (Turbo) | `CalculateBoostBonusHandler.cs:18`; pantalla `CommissionsService.cs:612` |
-| Inicio de semana | lunes | `CalculateBoostBonusHandler.cs:39`, `BoostBonusJob.cs:33`, `BoostBonusSweepJob.cs:43-44`, `CommissionsService.cs:575` |
-| Rango que cuenta | de por vida, `AchievedAt < fin de semana` | `CalculateBoostBonusHandler.cs:113-121`; pantalla `CommissionsService.cs:636-643` |
+| Niveles de membresía que cuentan como alta | 3 (Elite), 4 (Turbo) | `CalculateBoostBonusHandler.cs:19`; pantalla `CommissionsService.cs:612` |
+| Inicio de semana | lunes; toda fecha se lleva a su lunes | `CalculateBoostBonusHandler.cs:40-43`, `:273`; `BoostBonusJob.cs:32-34`; `BoostBonusSweepJob.cs:89-91`; `CommissionsService.cs:575` |
+| Solo semanas cerradas | `WEEK_NOT_CLOSED` | `CalculateBoostBonusHandler.cs:46-49` |
+| Camino del alta | nodo vigente (`CaminosVigentes`) | `CalculateBoostBonusHandler.cs:113`; pantalla `CommissionsService.cs:644-649` |
+| Rango que cuenta | de por vida, `AchievedAt < fin de semana` | `CalculateBoostBonusHandler.cs:119-127`; pantalla `CommissionsService.cs:634-642` |
 | A quién le cuenta cada alta | `BoostCreditos.DeUnAlta` | `BoostCreditos.cs:21-48` |
 | Tope por pierna | `floor(meta × tope)` | `BoostCreditos.cs:54-63` |
-| Paga el más alto | el nivel más alto reemplaza al bajo | `CalculateBoostBonusHandler.cs:204-207` |
-| Reparto | 50 % redondeado a centavos ahora; el resto, repartido entre los contados | `CalculateBoostBonusHandler.cs:213-223`; `RebillHolds.Split` (`RebillHolds.cs:28-35`) |
+| Paga el más alto | el nivel más alto reemplaza al bajo | `CalculateBoostBonusHandler.cs:211-213` |
+| Reparto | 50 % redondeado a centavos ahora; el resto, repartido entre los contados | `CalculateBoostBonusHandler.cs:217-229`; `RebillHolds.Split` (`RebillHolds.cs:28-35`) |
 | Gracia de la recompra | alta + 1 mes + 14 días | `RebillHolds.cs:15-22` |
-| Fechas de pago | 1-15 → día 30; 16-31 → día 15 del mes siguiente | `RebillHolds.cs:90-97` |
-| Semanas que mira el barrido | 4 | `BoostBonusSweepJob.cs:22` |
+| Fechas de pago | 1-15 → día 30; 16-31 → día 15 del mes siguiente; la 1a mitad desde el cierre de la semana | `RebillHolds.cs:90-97`; `CalculateBoostBonusHandler.cs:265` |
+| Semanas que mira el barrido | 4 | `BoostBonusSweepJob.cs:69` |
+| Reverso al revertir un alta | 14 días desde el cobro; parte del miembro y bono entero si ya no llega a la meta | `SignupCommissionReversal.cs:58`, `:203-226` |
 
 ### 6.3 Cómo cambiar un parámetro
 
@@ -234,14 +257,14 @@ Ambos: `CommissionCategoryId = 4`, `IsPaidOnSignup = 0`, `IsSponsorBonus = 0`, `
 
 | Síntoma | Dónde mirar |
 |---|---|
-| Una semana pasada no tiene pagos | 1) `SELECT * FROM CommissionPeriodRuns WHERE Bonus = 'Boost' AND PeriodStart = @lunes` (si existe con `RecordsCreated = 0`, se calculó y nadie calificó). 2) Si no existe, Hangfire del CommissionEngine: job `boost-bonus-sweep` (¿corre? ¿en qué cola? riesgo R5) y log `BoostBonusSweep: week ... failed`. 3) ¿Los tipos 26/27 están activos? |
-| Un upline esperaba cobrar y no cobró | Pantalla del Boost de esa semana (admin) → altas con `CountsForMe`. Revisar: rango de por vida **antes** del lunes siguiente (`MemberRankHistories.AchievedAt`); si otro ascendiente más cercano con rango se llevó el crédito; tope por pierna; que el alta tenga pedido `Completed` Elite/Turbo y `EnrollDate` dentro de la semana. Los motivos detallados salen en `SkippedReasons` del endpoint manual (por ejemplo "threshold not met (leg A=4, leg B=1)"). |
+| Una semana pasada no tiene pagos | 1) `SELECT * FROM CommissionPeriodRuns WHERE Bonus = 'Boost' AND PeriodStart = @lunes` (si existe con `RecordsCreated = 0`, se calculó y nadie calificó). 2) Si no existe, Hangfire del CommissionEngine: job `boost-bonus-sweep` (¿corre o está envenenado con `JobLoadException`? riesgo R8), trabajos fallidos con `CalculoFallidoException` y log `BoostBonusSweep: week ... failed`. 3) ¿Los tipos 26/27 están activos? |
+| El endpoint responde `WEEK_NOT_CLOSED` | Se pidió la semana en curso (o una futura). Esperar al lunes siguiente o pedir una semana cerrada. |
+| Un upline esperaba cobrar y no cobró | Pantalla del Boost de esa semana (admin) → altas con `CountsForMe`. Revisar: rango de por vida **antes** del lunes siguiente (`MemberRankHistories.AchievedAt`); si otro ascendiente más cercano con rango se llevó el crédito; tope por pierna; que el alta tenga pedido `Completed` Elite/Turbo y `EnrollDate` dentro de la semana; que el alta esté bajo él en su **nodo vigente**. Los motivos detallados salen en `SkippedReasons` del endpoint manual (por ejemplo "threshold not met (leg A=4, leg B=1)"). |
 | Cobró Gold y esperaba Platinum (o al revés) | "Paga el más alto": solo se paga un nivel por upline y semana; ver `SkippedReasons` "paid on the higher level". |
-| La pantalla dice "calificado" pero no hay pago | La semana aún no se calculó (`Calculated = false`), o se calculó antes de que el rango quedara registrado, o es la semana en curso. La pantalla y el motor usan `BoostCreditos`, pero la pantalla mira el **nodo vigente** y el motor `HierarchyPath` de `GenealogyTree` (ver R3). |
-| La segunda mitad no se libera | Igual que en el FSB: fila `OnHold` con `SourceMemberId` = alta; renovación `Completed` con `MembershipSubscriptionId` entre `EarnedDate` y `RebillDeadline`; `CommissionTriggerQueues`; job `rebill-hold-sweep`. |
-| `PaidAmount` de la pantalla no coincide con lo cobrado | Incluye las partes `OnHold` (lo generado, no lo ya pagado) y excluye lo cancelado (`CommissionsService.cs:691-695`). |
-| Se pagó dos veces una semana | Buscar ganancias Boost con `PeriodDate` distinto de lunes (R1): el control de duplicado compara el `PeriodDate` exacto. |
-| Error `An item with the same key has already been added` en el cálculo | Un miembro con más de una fila en `GenealogyTree` (R2). |
+| La pantalla dice "calificado" pero no hay pago | La semana aún no se calculó (`Calculated = false`), es la semana en curso, o se calculó antes de que el rango quedara registrado. Motor y pantalla usan la misma regla (`BoostCreditos`) y la misma fuente del árbol (`CaminosVigentes`). |
+| La segunda mitad no se libera | Igual que en el FSB: fila `OnHold` con `SourceMemberId` = alta; renovación `Completed` con `MembershipSubscriptionId` entre `EarnedDate` y `RebillDeadline`; `CommissionTriggerQueues`; job `rebill-hold-sweep`. Si la semana se calculó tarde, una recompra anterior a la `EarnedDate` no cuenta (R7). |
+| Una parte (o el Boost entero) aparece cancelada con `[signup-reversal]` | Se revirtió el alta de un miembro contado dentro de los 14 días del cobro; si sin él no se llegaba a la meta, se revirtió el bono entero. |
+| `PaidAmount` de la pantalla no coincide con lo cobrado | Incluye las partes `OnHold` (lo generado, no lo ya pagado) y excluye lo cancelado (`CommissionsService.cs:697-701`). |
 
 Consultas útiles (solo lectura):
 
@@ -258,14 +281,16 @@ WHERE h.MemberId = @upline AND h.AchievedAt < DATEADD(day, 7, @lunes);
 
 ### Riesgos encontrados
 
-| Id | Riesgo | Evidencia |
+| Id | Riesgo | Estado |
 |---|---|---|
-| R1 | El endpoint manual acepta cualquier `periodDate` y lo usa tal cual como inicio de semana; con una fecha que no es lunes calcula otra ventana de 7 días y la comprobación de "ya calculada" (por `PeriodDate` exacto) no la detecta: puede pagar dos veces las mismas altas. | `CalculateBoostBonusHandler.cs:37-40`, `:56-62` |
-| R2 | Caminos del árbol leídos con `ToDictionaryAsync(MemberId)` sobre `GenealogyTree` sin elegir el nodo vigente: si un miembro tuviera dos filas vivas, la semana entera falla. En la base LOCAL no hay duplicados (consulta del 29-nov-2026). | `CalculateBoostBonusHandler.cs:103-107`; nodo vigente en `MLMConquerorGlobalEdition.Repository/Queries/GenealogySubtree.cs:28-33` |
-| R3 | Motor y pantalla usan la misma regla pero distinta fuente del árbol (motor: `HierarchyPath` de todas las filas; pantalla: `CurrentUnder` del nodo vigente). Si se mueve a alguien de línea, pueden diferir. | `CalculateBoostBonusHandler.cs:103-107` frente a `CommissionsService.cs:608-633` |
-| R4 | Las altas se cuentan por "pedido completado Elite/Turbo", sin mirar el estado actual de la suscripción; un alta reembolsada después del cálculo no se descuenta (su parte retenida se perderá sola si no recompra, pero la primera mitad queda). No hay reverso del Boost. | `CalculateBoostBonusHandler.cs:70-81` |
-| R5 | `boost-bonus`, `boost-bonus-sweep` (y `rebill-hold-sweep` en el Billing) se registran sin `QueueName`; el servidor solo escucha `commissions` (o las colas `billing*`). Dependen del atributo `[Queue]` de la clase; el comentario del SignupAPI dice que este patrón dejó trabajos parados en `default`. Verificar en el panel de Hangfire. | `CommissionEngine/Program.cs:90-94`, `:215-225`; `SignupAPI/Program.cs:458-463` |
-| R6 | La primera mitad toma la fecha de pago del momento del cálculo, no del cierre de la semana: si el barrido se atrasa y calcula una semana vieja, se paga más tarde. | `CalculateBoostBonusHandler.cs:256` |
+| R1 | El endpoint manual aceptaba cualquier `periodDate` como inicio de semana; con una fecha que no era lunes calculaba otra ventana de 7 días que la comprobación de "ya calculada" no detectaba: podía pagar dos veces las mismas altas. | **CORREGIDO (29-nov-2026, commit 98bd329)**: toda fecha se lleva al lunes de su semana, sin fecha se toma la última semana cerrada y una semana que no ha cerrado se rechaza con `WEEK_NOT_CLOSED` (`CalculateBoostBonusHandler.cs:40-49`). |
+| R2 | Caminos del árbol leídos con `ToDictionaryAsync(MemberId)` sobre `GenealogyTree` sin elegir el nodo vigente: con dos filas vivas de un miembro fallaba la semana entera. | **CORREGIDO (29-nov-2026, commit 98bd329)**: `CaminosVigentes.DeAsync` toma un camino por miembro, el del nodo vigente (`CalculateBoostBonusHandler.cs:113`). |
+| R3 | Motor y pantalla usaban distinta fuente del árbol (motor: `HierarchyPath` de cualquier fila; pantalla: nodo vigente). | **CORREGIDO (29-nov-2026, commit 98bd329)**: los dos toman el camino de `CaminosVigentes` (`CalculateBoostBonusHandler.cs:113`, `CommissionsService.cs:644-649`). |
+| R4 | Las altas se cuentan por "pedido completado Elite/Turbo", sin mirar el estado de la suscripción, y no había reverso del Boost. | **Parcialmente CORREGIDO (29-nov-2026, commit 23ce3cb)**: si el alta se revierte dentro de 14 días del cobro **después** del cálculo, `SignupCommissionReversal` cancela su parte y, si ya no se llega a la meta, el Boost entero. **Sigue abierto**: quien cancela **antes** del cálculo de su semana se sigue contando (el reverso no tenía nada que revertir y el cálculo no mira el estado). Evidencia `CalculateBoostBonusHandler.cs:79-90`. |
+| R5 | `boost-bonus`, `boost-bonus-sweep` y `rebill-hold-sweep` se registraban sin `QueueName` y dependían del atributo `[Queue]`. | **CORREGIDO (29-nov-2026, commit 063555f)**: cola explícita en los tres registros (`CommissionEngine/Program.cs:228-238`, `Billing/Program.cs:372-376`). Además, un error real hace fallar el job (`ResultadoDelJob`). |
+| R6 | La primera mitad tomaba la fecha de pago del momento del cálculo: una semana calculada tarde se pagaba más tarde. | **CORREGIDO (29-nov-2026, commit 98bd329)**: la fecha de pago se calcula desde el cierre de la semana (`CalculateBoostBonusHandler.cs:262-265`). |
+| R7 | La primera mitad y las partes retenidas llevan como `EarnedDate` el momento de la corrida, no el cierre de la semana. Como la recompra válida debe ser posterior a la `EarnedDate`, si el barrido calcula una semana con días o semanas de atraso, una recompra hecha entre el cierre y la corrida no libera su parte y esta se pierde. | **Abierto**: no se tocó en `98bd329`; pasar el cierre de la semana como fecha de la ganancia a `MakeEarning` y a `RebillHolds.Hold` (`CalculateBoostBonusHandler.cs:222`, `:226-229`, `:261`) y revisar el reverso, que identifica el bono por `EarnedDate`. |
+| R8 | `boost-bonus-sweep` aparece con `JobLoadException` en el Hangfire local: su clase vive en el ensamblado del CommissionEngine y los planificadores de recurrentes de los otros servicios que comparten el almacenamiento no pueden cargarla; a los 5 intentos el recurrente queda envenenado. | **Abierto**: se arregla con el mismo patrón que `daily-residual` y los jobs de rango (interfaz en Repository, implementación en el CommissionEngine y cola explícita; ver [rank-engine.md](rank-engine.md), commit `34d64ee`) y, tras desplegar, limpiando los registros envenenados con el SQL de ese documento. |
 
 ---
 
@@ -275,17 +300,21 @@ WHERE h.MemberId = @upline AND h.AchievedAt < DATEADD(day, 7, @lunes);
 |---|---|---|
 | Montos, metas, tope por pierna o rango exigido | `CommissionTypes` Id 26 y 27 | `CalculateBoostBonusHandlerTests` (usan sus propios datos), emulador `--boost-semanas` |
 | Encender/apagar el Boost o un nivel | `CommissionTypes.IsActive` | — |
-| Añadir un nivel (por ejemplo Titanium) | nueva fila en `CommissionTypes` con categoría 4, `TriggerOrder > 0`, `LifeTimeRank`, `NewMembers`, tope y `Amount`; el motor lo toma solo. La **pantalla** solo muestra Gold y Platinum por nombre (`CommissionsService.cs:677-678`, `:708-727`, `:813-814`, DTOs y `BoostBonusReport.razor`) | `CalculateBoostBonusHandlerTests`, `PeriodosDelCarYDelBoostTests` |
+| Añadir un nivel (por ejemplo Titanium) | nueva fila en `CommissionTypes` con categoría 4, `TriggerOrder > 0`, `LifeTimeRank`, `NewMembers`, tope y `Amount`; el motor y el reverso lo toman solos. La **pantalla** solo muestra Gold y Platinum por nombre (`CommissionsService.cs:674-675`, `:684-685`, `:820-821`, DTOs y `BoostBonusReport.razor`) | `CalculateBoostBonusHandlerTests`, `PeriodosDelCarYDelBoostTests` |
 | A quién le cuenta cada alta / tope por pierna | `BoostCreditos.cs` (lo comparten motor y pantalla) | `CalculateBoostBonusHandlerTests`, `PeriodosDelCarYDelBoostTests` |
-| "Paga el más alto" | `CalculateBoostBonusHandler.cs:175-209` | `Handle_WhenPlatinumIsFirstUplineAndReaches12_PaysOnlyPlatinum`, `Handle_WhenPlatinumIsFirstUplineWith8Signups_EarnsGold` |
-| Qué altas cuentan (niveles de membresía) | `CalculateBoostBonusHandler.cs:18`, `:70-81` **y** la pantalla `CommissionsService.cs:612-623` | ídem |
-| Rango "antes del cierre" | `CalculateBoostBonusHandler.cs:113-121` y `CommissionsService.cs:636-643` | `DatosDelPeriodoTests.Boost_un_rango_alcanzado_despues_de_la_semana_no_la_califica` |
-| Reparto 50/50 | `CalculateBoostBonusHandler.cs:211-224` | `Handle_PaysHalfNowAndHoldsTheOtherHalfPerCountedMember`, `Handle_EachHeldPartWaitsForItsMemberRebillWithTheGrace` |
+| Qué nodo del árbol se usa | `CaminosVigentes.cs` (lo comparten Boost, pantalla y barrido del Builder) | `BoostSemanaYArbolTests` |
+| Semana pedida, semana por defecto o rechazo de la semana abierta | `CalculateBoostBonusHandler.cs:40-49`, `:273` | `BoostSemanaYArbolTests`, `PeriodoCalculadoTests` |
+| "Paga el más alto" | `CalculateBoostBonusHandler.cs:184-215` | `Handle_WhenPlatinumIsFirstUplineAndReaches12_PaysOnlyPlatinum`, `Handle_WhenPlatinumIsFirstUplineWith8Signups_EarnsGold` |
+| Qué altas cuentan (niveles de membresía) | `CalculateBoostBonusHandler.cs:19`, `:79-90` **y** la pantalla `CommissionsService.cs:612-624` | ídem |
+| Rango "antes del cierre" | `CalculateBoostBonusHandler.cs:119-127` y `CommissionsService.cs:634-642` | `DatosDelPeriodoTests.Boost_un_rango_alcanzado_despues_de_la_semana_no_la_califica` |
+| Reparto 50/50 | `CalculateBoostBonusHandler.cs:217-230` | `Handle_PaysHalfNowAndHoldsTheOtherHalfPerCountedMember`, `Handle_EachHeldPartWaitsForItsMemberRebillWithTheGrace` |
 | Gracia o qué es recompra | `RebillHolds.cs`, `RebillHoldResolver.cs` (afecta también al FSB) | `RebillHoldResolverTests`, emulador por defecto |
-| Fechas de pago | `CommissionPaymentDates.Boost` (`RebillHolds.cs:90-97`) | `Handle_WhenEarnedDay1to15_...`, `Handle_WhenEarnedDay16to31_...`, `RebillHoldResolverTests.El_pago_del_Boost_en_febrero_es_el_ultimo_dia` |
-| Horario o semanas del barrido | `CommissionEngine/Program.cs:215-225` (zona `HoraNuevaYork.Zona`), `BoostBonusSweepJob.cs:22` | `BoostBonusSweepJobTests`, `PeriodoCalculadoTests` |
-| Marca de semana calculada | `CalculateBoostBonusHandler.cs:56-67`, `:268-282`; `CommissionPeriodRun.cs` | `PeriodoCalculadoTests` |
-| Lo que muestra la pantalla | `CommissionsService.cs:525-816`, `BoostBonusReport.razor`, textos `SharedComponents/Resources/SharedResources*.resx` (9 idiomas) | `PeriodosDelCarYDelBoostTests` |
+| Fechas de pago | `CommissionPaymentDates.Boost` (`RebillHolds.cs:90-97`) y la fecha base de la 1a mitad (`CalculateBoostBonusHandler.cs:265`) | `Handle_WhenEarnedDay1to15_...`, `Handle_WhenEarnedDay16to31_...`, `BoostSemanaYArbolTests`, `RebillHoldResolverTests.El_pago_del_Boost_en_febrero_es_el_ultimo_dia` |
+| Reverso al revertir un alta contada | `SignupCommissionReversal.cs:155-228` (compartido con Member, Builder y FSB) | `SignupCommissionReversalTests` (`Boost_cancela_la_parte_del_miembro_y_conserva_el_bono_si_aun_llega_a_la_meta`, `Boost_que_ya_no_llega_a_la_meta_se_revierte_entero`) |
+| Horario o semanas del barrido | `CommissionEngine/Program.cs:228-238` (zona `HoraNuevaYork.Zona`, cola `commissions`), `BoostBonusSweepJob.cs:69` | `BoostBonusSweepJobTests`, `PeriodoCalculadoTests` |
+| Qué resultado hace fallar el job | `ResultadoDelJob.cs:29-36` | `BoostBonusSweepJobTests` |
+| Marca de semana calculada | `CalculateBoostBonusHandler.cs:65-76`, `:279-293`; `CommissionPeriodRun.cs` | `PeriodoCalculadoTests` |
+| Lo que muestra la pantalla | `CommissionsService.cs:524-823`, `BoostBonusReport.razor`, textos `SharedComponents/Resources/SharedResources*.resx` (9 idiomas) | `PeriodosDelCarYDelBoostTests` |
 
 ---
 
@@ -296,15 +325,18 @@ WHERE h.MemberId = @upline AND h.AchievedAt < DATEADD(day, 7, @lunes);
 | Proyecto | Archivo | Qué cubre |
 |---|---|---|
 | `MLMConquerorGlobalEdition.CommissionEngine.Tests` | `Features/CalculateBoostBonusHandlerTests.cs` (19) | sin tipos; ya calculada; sin altas; semana empieza en lunes; alta sin upline con rango; Gold entre Platinum y el alta; tope por pierna; piernas balanceadas; Platinum primero con 12 paga solo Platinum, con 8 gana Gold; rango superior a Platinum cuenta para los dos; cada nivel a un upline distinto; 50 % y partes retenidas por miembro contado; fechas de pago 1-15 / 16-31; cada parte espera la recompra de su miembro |
-| | `Features/BoostBonusSweepJobTests.cs` (6) | manda 4 semanas, nunca la actual, las correctas, sigue si una falla |
-| | `Features/PeriodoCalculadoTests.cs` (6) | semana pasada sin pagos queda marcada y no se recalcula; la semana en curso no se marca; el job semanal calcula la última semana completa (`El_job_del_domingo_calcula_la_ultima_semana_completa_no_la_que_va_en_curso`, nombre anterior al cambio a los lunes) |
+| | `Features/BoostSemanaYArbolTests.cs` (5) | una fecha que no es lunes se lleva a su lunes y no se paga dos veces; una semana que no ha cerrado se rechaza; sin fecha calcula la última semana cerrada; el camino de un alta es el de su nodo vigente; la primera mitad se paga según el cierre de la semana y no según el día del cálculo |
+| | `Features/BoostBonusSweepJobTests.cs` (6) | manda 4 semanas, nunca la actual, las correctas, sigue si una falla, no lanza si todo va bien o ya estaba calculado |
+| | `Features/PeriodoCalculadoTests.cs` (7) | semana pasada sin pagos queda marcada y no se recalcula; la semana en curso se rechaza con `WEEK_NOT_CLOSED` y no se marca; el job del lunes 02:00 NY calcula la semana que cerró ayer (y casos del Car y del Presidential) |
 | | `Features/DatosDelPeriodoTests.cs` (5) | un rango alcanzado después de la semana no la califica (y casos del Car) |
 | | `Features/RebillHoldResolverTests.cs` (7) | liberar, vencer, recompra tardía, idempotencia, fecha de pago del Boost en febrero |
+| `MLMConquerorGlobalEdition.Signups.Tests` | `Services/SignupCommissionReversalTests.cs` (16) | entre otros, Boost: cancela la parte del miembro y conserva el bono si aún llega a la meta; el que ya no llega se revierte entero |
 | `MLMConquerorGlobalEdition.BizCenter.Tests` | `Reportes/PeriodosDelCarYDelBoostTests.cs` (5) | la pantalla de una semana pasada cuenta las altas como el motor; una semana calculada dice lo generado; una prueba `[SqlServerFact]` contra SQL Server |
 | `MLMConquerorGlobalEdition.Billing.Tests` | `Services/Recurring/DownstreamTriggersTests.cs` (2) | los dos disparadores de una renovación encolan un solo trabajo por miembro |
 
 ```powershell
 dotnet test MLMConquerorGlobalEdition.CommissionEngine.Tests --filter "FullyQualifiedName~Boost|FullyQualifiedName~PeriodoCalculadoTests|FullyQualifiedName~DatosDelPeriodoTests|FullyQualifiedName~RebillHoldResolverTests"
+dotnet test MLMConquerorGlobalEdition.Signups.Tests --filter "FullyQualifiedName~SignupCommissionReversalTests"
 dotnet test MLMConquerorGlobalEdition.BizCenter.Tests --filter "FullyQualifiedName~PeriodosDelCarYDelBoostTests"
 dotnet test MLMConquerorGlobalEdition.Billing.Tests --filter "FullyQualifiedName~DownstreamTriggersTests"
 ```

@@ -2,7 +2,7 @@
 
 **Alcance:** cómo funciona cada parte del sistema, qué la compone, dónde revisar un error y dónde cambiar una regla o un parámetro. Documentación interna: no viaja al repositorio del cliente (`docs/tecnico/` está en `docs/entrega/no-viaja.txt`).
 
-Última revisión: 29-nov-2026 (todas las horas en hora de Nueva York)
+Última revisión: 29-nov-2026, sobre master 65d9ae4: los documentos describen el sistema tras las correcciones de los commits 2f367af, 28e8862, 23ce3cb, 98bd329, 063555f y 34d64ee; en cada sección de riesgos, lo corregido va marcado **CORREGIDO (29-nov-2026, commit X)** y lo que sigue abierto lleva su motivo (todas las horas en hora de Nueva York)
 
 ## 1. Documentos
 
@@ -19,7 +19,7 @@
 | [rank-engine.md](rank-engine.md) | Rank Engine: rango calificado, de por vida y perseguido, topes por pierna y rama, cola y barrido, Rank Achievement Bonus. |
 | [daily-residual.md](daily-residual.md) | Daily Residual y la foto diaria de puntos (DailyPointsSnapshots): cálculo, escritura con SWITCH, 45 días, pantallas del pasado. |
 
-Cada documento sigue el mismo orden: cómo funciona, partes y proyectos, API, tablas, procesos recurrentes, reglas y parámetros, dónde revisar un error, dónde modificar, pruebas. Las referencias `ruta:línea` apuntan al código del 29-nov-2026 y pueden moverse con cambios posteriores.
+Cada documento sigue el mismo orden: cómo funciona, partes y proyectos, API, tablas, procesos recurrentes, reglas y parámetros, dónde revisar un error, dónde modificar, pruebas. Las referencias `ruta:línea` apuntan al código de master 65d9ae4 (29-nov-2026) y pueden moverse con cambios posteriores.
 
 ## 2. Hora del sistema
 
@@ -74,6 +74,27 @@ Procesos recurrentes (cron en hora de Nueva York):
 
 `RecurringBilling:BatchStartTimeUtc` solo fija la hora prevista que se anota en el lote; pese al nombre, se interpreta como hora de pared del día en Nueva York.
 
-## 3. Nota de versionado
+## 3. Pendientes abiertos
+
+Lo que quedó sin corregir tras los commits del 29-nov-2026, con el documento donde se explica.
+
+| Pendiente | Motivo | Documento |
+|---|---|---|
+| Ascenso de por vida sin días seguidos (la regla de por vida no exige la racha que sí exige el Rank Achievement) | Decisión de Nick pendiente | [rank-engine.md §10, punto 5](rank-engine.md#10-riesgos-y-puntos-abiertos-encontrados) |
+| La puerta de rango cuenta patrocinados de cualquier tipo y estado | Decisión de Nick pendiente | [rank-engine.md §10, punto 8](rank-engine.md#10-riesgos-y-puntos-abiertos-encontrados) |
+| Descripción sembrada del Turbo con "$80" (el monto es 40 dólares) | Cambiarla requiere migración | [comisiones-sponsor-bonus.md §11, punto 8](comisiones-sponsor-bonus.md#11-dudas-y-riesgos-encontrados), [comisiones-general.md §11, punto 11](comisiones-general.md#11-dudas-y-riesgos-abiertos) |
+| Recurrentes con `JobLoadException` en el Hangfire local: Billing (`annual-fee-stale-pending`, `deferred-payout-accounts`, `exchange-rate-refresh`, `payout-reconciliation`), SignupAPI (`builder-bonus-sweep`, `contest-points-sweep`, `entrax-signup-sweep`, `fsb-sweep`), Tickets (`auto-close`, `metrics-aggregator`) y CommissionEngine (`boost-bonus-sweep`) | Se arreglan con el mismo patrón que los jobs de rango y `daily-residual` (clase en Repository registrada por interfaz, cola explícita) | [rank-engine.md §10, punto 13](rank-engine.md#10-riesgos-y-puntos-abiertos-encontrados), [comisiones-general.md §11, punto 8](comisiones-general.md#11-dudas-y-riesgos-abiertos), [signup.md §5](signup.md#5-procesos-recurrentes), [comisiones-fast-start.md](comisiones-fast-start.md#riesgos-encontrados), [comisiones-boost.md](comisiones-boost.md#riesgos-encontrados) |
+| Limpieza de los registros envenenados de Hangfire en cada entorno tras desplegar | Paso operativo; el SQL está en el documento | [rank-engine.md §5.1](rank-engine.md#51-limpieza-de-los-recurrentes-envenenados-tras-desplegar), [daily-residual.md §7.1](daily-residual.md#71-riesgos-conocidos-del-código) |
+| Índices recomendados: `IsDeleted` en `IX_MemberRankHistories_MemberId_AchievedAt` y `Orders(MemberId, OrderDate)` | Requieren migración | [rank-engine.md §10, punto 14](rank-engine.md#10-riesgos-y-puntos-abiertos-encontrados) |
+| Migración `IndiceContadoresPorMiembro` (índice en `CommissionCountDowns.MemberId`) creada pero no aplicada | Falta aplicarla en cada base | [signup.md §10, punto 11](signup.md#10-riesgos-y-puntos-dudosos-detectados) |
+| Botón ForcePay de `CommissionEarningsTable` roto (manda `CommissionId` en vez de `CommissionIds` y sin `Reason`) | No se tocó; hay que corregirlo o quitarlo | [comisiones-general.md §11, punto 9](comisiones-general.md#11-dudas-y-riesgos-abiertos) |
+| `CommissionPayoutJob` desregistrado | A propósito: el pago es manual desde el admin | [comisiones-general.md §11, punto 10](comisiones-general.md#11-dudas-y-riesgos-abiertos) |
+| El Boost sigue contando a quien cancela antes del cálculo de la semana | Solo se corrigió el reverso posterior al pago (23ce3cb) | [comisiones-boost.md, R4](comisiones-boost.md#riesgos-encontrados) |
+| Las partes retenidas del Boost llevan `EarnedDate` de la corrida, no del cierre de la semana | Pendiente; afecta recompras entre el cierre y una corrida tardía | [comisiones-boost.md, R7](comisiones-boost.md#riesgos-encontrados) |
+| Front del alta sin localización (textos solo en inglés) | Pendiente | [signup.md §10, punto 15](signup.md#10-riesgos-y-puntos-dudosos-detectados) |
+
+Otros abiertos menores (filtros por nombre, restos de reglas repetidas, días del residual no recuperables, etc.) están en la sección de riesgos de cada documento.
+
+## 4. Nota de versionado
 
 `.gitignore` ignora `*.md`; estos archivos se agregan con `git add -f`, igual que el resto de `docs/`.

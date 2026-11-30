@@ -1,8 +1,8 @@
 # Sponsor Bonus (Member Bonus)
 
-**Alcance:** el bono único que cobra el patrocinador directo cuando su patrocinado completa un alta VIP, Elite o Turbo, y su reverso por cancelación en los primeros 14 días. Cubre las Features `CalculateSponsorBonus` y `ReverseSponsorBonus` del CommissionEngine y todo lo que de verdad lo dispara (SignupAPI). El Builder Bonus se calcula en el mismo servicio y se menciona solo donde comparte código; su documento es [comisiones-fast-start.md](comisiones-fast-start.md). Lo común a todas las comisiones está en [comisiones-general.md](comisiones-general.md).
+**Alcance:** el bono único que cobra el patrocinador directo cuando su patrocinado completa un alta VIP, Elite o Turbo, y su reverso dentro de los 14 días del cobro. Cubre la regla única `BonoDePatrocinio` (Repository), las vías que la usan (alta y barrido del SignupAPI, ruta manual del CommissionEngine) y el reverso único del alta `SignupCommissionReversal`. El Builder Bonus se calcula con la misma regla y se menciona solo donde comparte código; su documento es [comisiones-fast-start.md](comisiones-fast-start.md). Lo común a todas las comisiones está en [comisiones-general.md](comisiones-general.md).
 
-**Última revisión:** 29-nov-2026 (horarios en hora de Nueva York)
+**Última revisión:** 29-nov-2026, después de los commits 23ce3cb (reverso único) y 98bd329 (regla única del Member/Builder) (horarios en hora de Nueva York)
 
 ---
 
@@ -12,95 +12,126 @@ Cuando alguien se inscribe con un producto de membresía VIP, Elite o Turbo y el
 
 Valores vigentes en la base local: VIP **$20**, Elite **$40**, Turbo **$40** (Turbo paga solo su propia fila; ver §6). Se paga con 4 días de demora (`PaymentDate = alta + 4 días`).
 
-Si el miembro cancela su membresía dentro de los **14 días** siguientes a la fecha del pedido de alta, el bono se revierte: si aún no se pagó se cancela; si ya se pagó se crea una fila negativa igual que se descuenta en el siguiente pago.
+Si dentro de los **14 días siguientes al cobro del alta** el miembro cancela su membresía (inmediata o programada), se le devuelve o se le hace contracargo total del pedido del alta, o el admin lo suspende o lo termina, se revierten **todas** las comisiones del alta (Member Bonus incluido): si aún no se pagaron se cancelan; si ya se pagaron se crea un contra-asiento negativo que se descuenta en el siguiente pago (§1.3).
 
-**Hay dos implementaciones del cálculo y dos del reverso:**
+**Una sola regla de cálculo y una sola de reverso** (desde 98bd329 y 23ce3cb):
 
-| | Producción (lo que corre solo) | Manual (CommissionEngine) |
+| | Regla (Repository) | Vías que la usan |
 |---|---|---|
-| Cálculo | `SponsorBonusService.ComputeAsync` en SignupAPI, llamado al activar el alta, más el barrido `BuilderBonusSweepJob` cada 10 minutos | `CalculateSponsorBonusHandler`, ruta `POST /api/v1/commissions/calculate/sponsor-bonus` |
-| Reverso | `SponsorBonusService.TryReverseAsync`, llamado al cancelar la membresía | `ReverseSponsorBonusHandler`, ruta `POST /api/v1/commissions/reverse/sponsor-bonus` |
+| Cálculo | `BonoDePatrocinio` (`MLMConquerorGlobalEdition.Repository/Services/Commissions/BonoDePatrocinio.cs:44`) | Alta: `SponsorBonusService.ComputeAsync` (SignupAPI) al activar; barrido `BuilderBonusSweepJob` cada 10 minutos; ruta manual `POST /api/v1/commissions/calculate/sponsor-bonus` (`CalculateSponsorBonusHandler`) |
+| Reverso | `SignupCommissionReversal` (`MLMConquerorGlobalEdition.Repository/Services/Commissions/SignupCommissionReversal.cs:55`) | Cancelación inmediata y programada (SignupAPI), devolución total desde el admin (Billing), devolución o contracargo de la pasarela (SharedAPICenter), suspensión o terminación desde el admin (AdminAPI), ruta manual `POST /api/v1/commissions/reverse/sponsor-bonus` |
 
-Las rutas del CommissionEngine **no las llama ningún servicio de la solución** (solo existen en el controlador); son para recálculo o reverso manual desde Swagger. Las reglas de las dos versiones no son idénticas (§6.4 y §11).
+Las rutas del CommissionEngine **no las llama ningún servicio de la solución** (solo existen en el controlador); son para recálculo o reverso manual desde Swagger. Desde 98bd329 dan el mismo resultado que el alta y el barrido.
 
-### 1.1 Flujo del alta
+### 1.1 La regla del cálculo (`BonoDePatrocinio`)
 
 ```mermaid
 sequenceDiagram
     participant Pago as CompleteSignup / ConfirmCryptoPayment / Entrax
     participant Act as SignupActivationService.ActivateAsync
     participant SB as SponsorBonusService.ComputeAsync
+    participant R as BonoDePatrocinio.CalcularPedidoAsync
     participant DB as CommissionEarnings
     Pago->>Act: pedido reclamado (Pending→Completed), dentro de transacción
     Act->>SB: sponsorId, newMemberId, orderId, total, actor, now
-    SB->>SB: ¿hay sponsor? ¿nivel del pedido > 1?
-    SB->>SB: promo de producto activa ahora → AmountPromo
-    SB->>DB: ¿ya existe (orderId, tipo, sponsor)? si no, Add Pending
-    SB->>SB: Builder (cat 6/7) por la línea de patrocinio
+    SB->>R: comprobarQueEsAlta = false
+    R->>R: ¿hay sponsor? ¿nivel del pedido 2-4?
+    R->>R: tipos activos IsSponsorBonus del nivel
+    R->>R: promo que cubre Orders.OrderDate
+    R->>R: Member Bonus (cat 1) + Builder (cat 6/7) por la línea del nodo vigente
+    R->>DB: Add Pending de lo que no exista (pedido, tipo, beneficiario)
     Act-->>Pago: el que llama hace SaveChanges y Commit
-    Note over DB: cada 10 min BuilderBonusSweepJob recupera lo que falte de los últimos 7 días
+    Note over DB: cada 10 min BuilderBonusSweepJob recupera lo que falte de los pedidos de alta de los últimos 7 días
 ```
 
-Paso a paso de `ComputeAsync` (`MLMConquerorGlobalEdition.SignupAPI/Services/SponsorBonusService.cs:22-157`):
+Paso a paso de `CalcularPedidoAsync` (`BonoDePatrocinio.cs:244-314`):
 
-1. Sin patrocinador → no hace nada (`:31`).
-2. Nivel del pedido = el **más alto** de los productos con `MembershipLevelId` del pedido (`:33`, regla en `MLMConquerorGlobalEdition.Repository/Queries/OrderMembershipLevelQueries.cs:37-48`). Nivel ≤ 1 → no hace nada (`:35`).
-3. Busca una promo de producto vigente **en este momento** (`now`) que cubra algún producto del pedido (`:40`, `:243-262`).
-4. Carga los tipos `IsActive && IsSponsorBonus && LevelNo = nivel` (`:57-60`) y las ganancias ya existentes de ese pedido para esos tipos (`:64-69`).
-5. **Member Bonus**: toma el tipo de categoría 1 con ese `LevelNo` (`:78-79`). Monto = `AmountPromo` si la promo está activa y su `TriggerSponsorBonus = true`, si no `Amount`; si el resultado es nulo, `Percentage × total / 100` (`:82-83`). Monto ≤ 0 → no paga (`:84`). Si no existe ya `(tipo, sponsor)` para el pedido, agrega la ganancia (`:86-89`).
-6. Builder Bonus por la línea de patrocinio (`:95-156`), ver [comisiones-fast-start.md](comisiones-fast-start.md).
-7. **No guarda**: quien llama hace `SaveChanges` (contrato en `MLMConquerorGlobalEdition.SignupAPI/Services/ISponsorBonusService.cs:5-9`).
+1. Sin patrocinador → no hace nada ("Member has no sponsor", `:256-257`).
+2. Nivel del pedido = el **más alto** de los productos con `MembershipLevelId` del pedido (`:259`, regla en `MLMConquerorGlobalEdition.Repository/Queries/OrderMembershipLevelQueries.cs:37`). Nivel fuera de 2, 3, 4 (`NivelesQuePagan`, `:51`) → no hace nada (`:260-261`).
+3. Con `comprobarQueEsAlta` (barrido y ruta manual), un pedido que no es el **pedido de alta** del miembro no paga (`:263-264`, `PedidosDeAlta`, ver §1.2). El alta no lo comprueba: activa, por definición, el pedido de alta.
+4. Tipos `IsActive && IsSponsorBonus && LevelNo = nivel` (`:54-55`, `:266`). Sin tipos → `SinTipos` (la ruta manual lo convierte en `NO_SPONSOR_BONUS_TYPE`).
+5. Promo que cubre la **fecha del pedido** (`Orders.OrderDate`, no la hora del cálculo; `:270-277`, `PromosAsync` en `:169-220`).
+6. **Member Bonus** (`Calcular`, `:99-108`): el tipo de **categoría 1** con ese `LevelNo` (el de menor Id si hubiera dos). Monto según §6.2; monto ≤ 0 no paga; si ya existe `(tipo, sponsor)` para el pedido, no repite.
+7. **Builder** por la línea de inscripción del **nodo vigente** del patrocinador (`CaminosVigentes`, `:293-303`; diferencial en `:110-140`), ver [comisiones-fast-start.md](comisiones-fast-start.md).
+8. **No guarda** (`:308-309`): agrega las ganancias al contexto; guarda quien llama.
 
-La ganancia (`MakeEarning`, `:306-331`): `BeneficiaryMemberId` = sponsor, `SourceMemberId` = nuevo miembro, `SourceOrderId` = pedido de alta, `Status = Pending`, `EarnedDate = now`, `PaymentDate = now + PaymentDelayDays`, `PeriodDate = now.Date`, `Notes = "Order {OrderNo} — {nombre} ({memberId})"`, `CreatedBy` = email del nuevo miembro (lo pasa `ActivateAsync`).
+La ganancia (`Asiento`, `:145-163`): `BeneficiaryMemberId` = sponsor, `SourceMemberId` = nuevo miembro, `SourceOrderId` = pedido de alta, `Status = Pending`, `EarnedDate = ahora`, `PaymentDate = ahora + PaymentDelayDays`, `PeriodDate = ahora.Date`, `Notes = "Order {OrderNo} — {nombre} ({memberId})"` más " — {nota de la promo}" si la hubo, `CreatedBy` = lo que pase la vía (el email del nuevo miembro en el alta, `SignupActivationService.cs:114-116`).
+
+`SponsorBonusService.ComputeAsync` (`MLMConquerorGlobalEdition.SignupAPI/Services/SponsorBonusService.cs:27-37`) solo delega en esta regla con `comprobarQueEsAlta: false`.
 
 ### 1.2 Flujo del barrido (`BuilderBonusSweepJob`)
 
 `MLMConquerorGlobalEdition.SignupAPI/Jobs/BuilderBonusSweepJob.cs`, cada 10 minutos, cola `signups`, sin solaparse (`[DisableConcurrentExecution(600)]`, `:23-24`):
 
-1. Tipos `IsActive && IsSponsorBonus && Amount > 0` (`:54-58`).
-2. Promos corporativas activas con `SponsorBonusMultiplier > 1` o `BuilderBonusMultiplier > 1` que toquen la ventana (`:71-81`).
-3. Pedidos `Completed` creados en los últimos **7 días** (`LookbackDays`, `:27`) con nivel 2, 3 o 4 (`:28`, `:85-88`) y cuyo miembro tiene patrocinador (`:93-108`).
-4. Ganancias existentes por `(pedido, tipo, beneficiario)` (`:168-181`), sin mirar el estado: una cancelada también cuenta como existente.
-5. Por pedido: promo que cubra la **fecha de creación del pedido** (`:201-205`); Member Bonus = `Amount × SponsorBonusMultiplier` si el multiplicador > 1 (`:278-284`); si falta, lo agrega (`:286-300`). Guarda por pedido (`:231-235`); un error en un pedido se registra y limpia el contexto sin parar el resto (`:237-242`).
-6. `CreatedBy = "builder-bonus-sweep · yyyy-MM-dd HH:mm"` (`:401`). Así se distingue en la base qué vía creó cada fila.
+1. Tipos de la regla: `BonoDePatrocinio.Tipos` (`IsActive && IsSponsorBonus`, `:53`).
+2. Pedidos `Completed` creados en los últimos **7 días** (`LookbackDays`, `:27`) que sean **pedidos de alta** (`SoloDeAlta`, `:63-65`) con nivel 2, 3 o 4 (`:66-67`) y cuyo miembro tiene patrocinador (`:72-86`). `PedidosDeAlta` (`MLMConquerorGlobalEdition.Repository/Queries/PedidosDeAlta.cs:18-38`) define el pedido de alta como el primer pedido del miembro con productos de membresía, por `OrderDate`, `CreationDate` e `Id` (la regla de `SignupMembershipLevel`); una renovación o un pedido posterior no paga aunque termine en `Completed`.
+3. Línea de cada patrocinador desde su nodo vigente (`CaminosVigentes.DeAsync`, `:99-109`), rangos de por vida y calificados en lote (`:112-114`).
+4. Promos ancladas en la fecha de cada pedido, con la misma regla que el alta (`:117-118`).
+5. Ganancias existentes por `(pedido, tipo, beneficiario)` (`:124-136`), sin mirar el estado: una cancelada también cuenta como existente.
+6. Por pedido calcula con `BonoDePatrocinio.Calcular` (`:157-160`) y guarda por pedido (`:174-178`); un error en un pedido se registra y limpia el contexto sin parar el resto (`:180-185`).
+7. `CreatedBy = "builder-bonus-sweep · yyyy-MM-dd HH:mm"` (`:138`). Así se distingue en la base qué vía creó cada fila.
 
-### 1.3 Flujo del reverso
+### 1.3 Flujo del reverso (`SignupCommissionReversal`)
 
 ```mermaid
 flowchart TD
-    C1[POST /members/{id}/membership/cancel<br/>CancelMembershipHandler] -->|efecto hoy| W{pedido de alta<br/>≤ 14 días?}
+    C1[Cancelación inmediata<br/>CancelMembershipHandler] --> W
     C2[ProcessScheduledCancellationsJob 01:00 NY] --> W
-    W -- no --> X[no revierte]
-    W -- sí --> T[SponsorBonusService.TryReverseAsync]
-    T --> E{estado de cada ganancia<br/>Member y Builder del pedido}
-    E -- Pending --> P[Cancel en sitio → Cancelled]
-    E -- Paid --> R{ReverseId > 0 y tipo de<br/>reverso activo y sin reverso previo?}
-    R -- sí --> N[nueva fila Amount negativo, tipo ReverseId, Pending]
-    R -- no --> S[se salta en silencio]
-    E -- Cancelled / OnHold --> S
+    C3[Devolución total desde admin<br/>RefundHandler] -->|pedido indicado| W
+    C4[Devolución o contracargo total<br/>ProcessRefundWebhookHandler] -->|pedido indicado| W
+    C5[Suspensión o terminación<br/>UpdateMemberStatusHandler] --> W
+    C6[Ruta manual reverse/sponsor-bonus] -->|pedido indicado| W
+    W{¿pedido = primer pedido del miembro<br/>y cobro hace ≤ 14 días?}
+    W -- no --> X[no revierte nada]
+    W -- sí --> T[Member, Builder de todos los niveles,<br/>Fast Start y Boost del alta]
+    T --> E{estado de cada ganancia}
+    E -- Pending / OnHold --> P[Cancel en sitio con marca signup-reversal]
+    E -- Paid --> R{ReverseId > 0?}
+    R -- sí, tipo de reverso activo --> N[contra-asiento negativo del tipo ReverseId, Pending]
+    R -- sí, tipo de reverso apagado --> S[sin contra-asiento, anotado en Skipped]
+    R -- no --> M[contra-asiento negativo del mismo tipo, sin pedido]
+    E -- Cancelled --> Z[nada]
 ```
 
-- **Cancelación inmediata** (`MLMConquerorGlobalEdition.SignupAPI/Features/Membership/Commands/CancelMembership/CancelMembershipHandler.cs:49-79`): solo si la fecha efectiva es hoy o antes. Busca la suscripción de alta (`ChangeReason = New` con `LastOrderId`), su pedido y la ventana `(now - Order.OrderDate) <= 14 días` (`:91-114`). Una cancelación con fecha futura no revierte hasta que la ejecuta el job.
-- **Cancelación programada** (`MLMConquerorGlobalEdition.SignupAPI/Jobs/ProcessScheduledCancellationsJob.cs:144-174`): la misma regla en lote, con actor `system` y nota "Scheduled cancellation within 14-day window." (registro en `MLMConquerorGlobalEdition.SignupAPI/Program.cs:446-450`, `0 1 * * *` en hora de Nueva York, `TimeZone = HoraNuevaYork.Zona`; vencen las cancelaciones con fecha de hoy o antes en Nueva York; antes 01:00 UTC).
-- `TryReverseAsync` (`SponsorBonusService.cs:159-231`): toma **todos** los tipos `IsSponsorBonus` (activos o no, `:167-171`), así que revierte Member Bonus **y** Builder del pedido. Pending → `Cancel(nota)` (`:191-196`). Paid → si el tipo tiene `ReverseId`, el tipo de reverso está activo y no hay ya un reverso de ese tipo para el pedido, agrega la fila negativa (`:198-229`). La nota por defecto es "Cancellation within 14-day window." (`:185-187`). No guarda; guarda el handler o el job.
+- **Pedido del alta:** el primero del miembro por `OrderDate`, `CreationDate` e `Id` (`SignupCommissionReversal.cs:84-88`), no el `LastOrderId` de la suscripción (lo pisa cada renovación; un cambio de nivel crea otra suscripción). Si el disparador trae un pedido y no es ese, no hace nada.
+- **Ventana:** 14 días completos desde el **cobro** (`WindowDays`, `:58`; `IsWithinWindow`, `:77`). El cobro es la activación `Pending → Active` de la suscripción; si no hay rastro, el primer pago cobrado del pedido que no creó el webhook; si tampoco, `OrderDate` (`ChargedAtAsync`, `:95-116`).
+- **Qué revierte y cómo:** ver [comisiones-general.md §6.6](comisiones-general.md). Las filas canceladas o contra-asentadas llevan `[signup-reversal]` en `Notes`; el contra-asiento cita `earning {Id}`. Idempotente.
+- **No guarda:** guarda el disparador junto con la cancelación o el cambio de estado.
+
+Disparadores:
+
+| Disparador | Archivo:línea | Actor y nota |
+|---|---|---|
+| Cancelación inmediata (efecto hoy o antes) | `MLMConquerorGlobalEdition.SignupAPI/Features/Membership/Commands/CancelMembership/CancelMembershipHandler.cs:76-77` | El miembro; `Reason` del pedido o la nota por defecto "Signup reversal within 14 days of the charge." |
+| Cancelación programada que vence | `MLMConquerorGlobalEdition.SignupAPI/Jobs/ProcessScheduledCancellationsJob.cs:144-146` (job `0 1 * * *` NY, `MLMConquerorGlobalEdition.SignupAPI/Program.cs:450-454`) | `system`; "Scheduled cancellation within 14-day window." |
+| Devolución total desde el admin | `MLMConquerorGlobalEdition.Billing/Features/Refund/RefundHandler.cs:133-135` | Usuario del admin; solo si el pedido es el del alta |
+| Devolución o contracargo total de la pasarela | `MLMConquerorGlobalEdition.SharedAPICenter/Features/ProcessRefundWebhook/ProcessRefundWebhookHandler.cs:103-105` | Actor del webhook; "Refund or chargeback of the signup order within 14 days of the charge." |
+| Suspensión o terminación desde el admin | `MLMConquerorGlobalEdition.AdminAPI/Features/Members/UpdateMemberStatus/UpdateMemberStatusHandler.cs:159-164` | Usuario del admin; volver a Active no devuelve nada |
+| Ruta manual | `MLMConquerorGlobalEdition.CommissionEngine/Features/ReverseSponsorBonus/ReverseSponsorBonusHandler.cs:47-48` | Usuario del token; `Reason` o "Cancellation within 14-day chargeback window." |
+
+`SponsorBonusService.TryReverseAsync` (`SponsorBonusService.cs:43-50`) sigue en la interfaz y delega en `SignupCommissionReversal.ReverseOrderAsync` (sin mirar la ventana), pero ningún disparador lo llama ya: todos usan `ReverseAsync`, que comprueba pedido y ventana.
 
 ## 2. Partes que lo componen
 
 | Pieza | Proyecto | Archivo | Papel |
 |---|---|---|---|
-| `SignupActivationService.ActivateAsync` | SignupAPI | `MLMConquerorGlobalEdition.SignupAPI/Services/SignupActivationService.cs:36` (llama en `:96`) | Punto único de activación del alta: marca el pedido `Completed`, el miembro `Active`, la suscripción, y llama a Sponsor y Fast Start |
-| `CompleteSignupHandler` | SignupAPI | `MLMConquerorGlobalEdition.SignupAPI/Features/Signups/Commands/CompleteSignup/CompleteSignupHandler.cs:440-461` | Alta pagada al momento (tarjeta, token…); activa dentro de una transacción |
-| `ConfirmCryptoPaymentHandler` | SignupAPI | `.../ConfirmCryptoPayment/ConfirmCryptoPaymentHandler.cs:137` | Alta con cripto confirmada por un aprobador |
-| `EntraxSignupSettlement` | SignupAPI | `MLMConquerorGlobalEdition.SignupAPI/Services/Entrax/EntraxSignupSettlement.cs:276` | Alta pagada por QR de Entrax |
-| `SponsorBonusService` | SignupAPI | `MLMConquerorGlobalEdition.SignupAPI/Services/SponsorBonusService.cs` (registro `Program.cs:114`) | Cálculo y reverso de producción |
+| `BonoDePatrocinio` | Repository | `MLMConquerorGlobalEdition.Repository/Services/Commissions/BonoDePatrocinio.cs` | Regla única del Member y del Builder: tipos, promos, diferencial, asiento |
+| `PedidosDeAlta` | Repository | `MLMConquerorGlobalEdition.Repository/Queries/PedidosDeAlta.cs` | Qué pedido es el de alta (barrido y ruta manual) |
+| `CaminosVigentes` | Repository | `MLMConquerorGlobalEdition.Repository/Queries/CaminosVigentes.cs` | Camino del nodo vigente del árbol (línea del Builder) |
+| `SignupCommissionReversal` | Repository | `MLMConquerorGlobalEdition.Repository/Services/Commissions/SignupCommissionReversal.cs` | Reverso único del alta |
+| `SignupActivationService.ActivateAsync` | SignupAPI | `MLMConquerorGlobalEdition.SignupAPI/Services/SignupActivationService.cs:39` (llama en `:114`) | Punto único de activación del alta: marca el pedido `Completed`, el miembro `Active`, la suscripción, y llama a Sponsor y Fast Start |
+| `CompleteSignupHandler` | SignupAPI | `MLMConquerorGlobalEdition.SignupAPI/Features/Signups/Commands/CompleteSignup/CompleteSignupHandler.cs:492` | Alta pagada al momento (tarjeta, token…); activa dentro de una transacción |
+| `ConfirmCryptoPaymentHandler` | SignupAPI | `.../ConfirmCryptoPayment/ConfirmCryptoPaymentHandler.cs:137` (`ActivatePendingSignupAsync`) | Alta con cripto confirmada por un aprobador |
+| `EntraxSignupSettlement` | SignupAPI | `MLMConquerorGlobalEdition.SignupAPI/Services/Entrax/EntraxSignupSettlement.cs:276` (`ActivatePendingSignupAsync`) | Alta pagada por QR de Entrax |
+| `SponsorBonusService` | SignupAPI | `MLMConquerorGlobalEdition.SignupAPI/Services/SponsorBonusService.cs` (registro `Program.cs:114`) | Delega en `BonoDePatrocinio` y en `SignupCommissionReversal` |
 | `BuilderBonusSweepJob` | SignupAPI | `MLMConquerorGlobalEdition.SignupAPI/Jobs/BuilderBonusSweepJob.cs` | Red de seguridad cada 10 min |
-| `CancelMembershipHandler`, `ProcessScheduledCancellationsJob` | SignupAPI | ver §1.3 | Disparan el reverso |
-| `CalculateSponsorBonusHandler` | CommissionEngine | `MLMConquerorGlobalEdition.CommissionEngine/Features/CalculateSponsorBonus/CalculateSponsorBonusHandler.cs` | Cálculo manual |
-| `ReverseSponsorBonusHandler` | CommissionEngine | `MLMConquerorGlobalEdition.CommissionEngine/Features/ReverseSponsorBonus/ReverseSponsorBonusHandler.cs` | Reverso manual |
+| Disparadores del reverso | SignupAPI, Billing, SharedAPICenter, AdminAPI | ver §1.3 | Llaman a `SignupCommissionReversal` |
+| `CalculateSponsorBonusHandler` | CommissionEngine | `MLMConquerorGlobalEdition.CommissionEngine/Features/CalculateSponsorBonus/CalculateSponsorBonusHandler.cs` | Cálculo manual con la regla única |
+| `ReverseSponsorBonusHandler` | CommissionEngine | `MLMConquerorGlobalEdition.CommissionEngine/Features/ReverseSponsorBonus/ReverseSponsorBonusHandler.cs` | Reverso manual con la lógica única |
 | `OrderMembershipLevelQueries` | Repository | `MLMConquerorGlobalEdition.Repository/Queries/OrderMembershipLevelQueries.cs` | Nivel del pedido (el más alto) |
 | Payout | Billing | `MLMConquerorGlobalEdition.Billing/Services/Payout/PayoutOrchestrator.cs` | Paga la ganancia cuando vence (ver general §6.5) |
 
-Quién dispara: el pago confirmado del alta. Quién calcula: SignupAPI. Quién paga: Billing (manual desde admin; el automático está apagado).
+Quién dispara: el pago confirmado del alta. Quién calcula: SignupAPI con la regla de Repository. Quién paga: Billing (manual desde admin; el automático está desregistrado a propósito).
 
 ### 2.1 `CalculateSponsorBonusHandler` (manual)
 
@@ -110,13 +141,14 @@ Quién dispara: el pago confirmado del alta. Quién calcula: SignupAPI. Quién p
 |---|---|---|
 | Pedido `Completed` del miembro indicado | `:33-37` | Si no, falla `ORDER_NOT_FOUND` (`:39-42`) |
 | Perfil del nuevo miembro | `:44-46` | Si no, falla `MEMBER_NOT_FOUND` (`:48-50`) |
-| Sin patrocinador | `:52-60` | Éxito con 0 registros y motivo |
-| Nivel del pedido ≤ 1 | `:65-78` | Éxito con 0 y "Lifestyle Ambassador signup does not trigger a Member Bonus." |
-| Tipo `IsActive && IsSponsorBonus && LevelNo = nivel` | `:80-82` | Si no hay, falla `NO_SPONSOR_BONUS_TYPE` (`:84-87`) |
-| Ya existe `(SourceOrderId, tipo, sponsor)` | `:89-105` | Éxito con 0 y "already recorded" (idempotente) |
-| Monto base = `ActiveAmount` (= `Amount`) o `Total × Percentage / 100` | `:108-109` | |
-| Promo corporativa activa con `SponsorBonusMultiplier > 1` en la **fecha de creación del pedido** (la de inicio más reciente) | `:116-122` | Monto × multiplicador; nota "N× Sponsor Bonus — promo '…' (id)" (`:124-129`) |
-| Crea la ganancia `Pending` | `:131-149` | `CreatedBy` = usuario del token |
+| Calificación del Builder armada en el handler (el motor no la registra) | `:56` | — |
+| `BonoDePatrocinio.CalcularPedidoAsync` con `comprobarQueEsAlta: true` | `:57-59` | Member Bonus de categoría 1 y Builder, mismas promos que el alta |
+| Sin tipos activos para el nivel | `:61-64` | Falla `NO_SPONSOR_BONUS_TYPE` |
+| Sin patrocinador, Lifestyle o pedido que no es el de alta | `:66-67` | Éxito con 0 y el motivo en `SkippedReasons` |
+| Nada nuevo y el Member Bonus ya estaba | `:68-69` | Éxito con 0 y "already recorded" (idempotente) |
+| Guarda si creó algo | `:71-72` | `CreatedBy` = usuario del token |
+
+Desde 98bd329 la ruta manual paga también el Builder que falte del pedido (antes solo el Member Bonus).
 
 ### 2.2 `ReverseSponsorBonusHandler` (manual)
 
@@ -124,25 +156,26 @@ Quién dispara: el pago confirmado del alta. Quién calcula: SignupAPI. Quién p
 
 | Paso | Línea | Resultado |
 |---|---|---|
-| Pedido existe | `:32-38` | Si no, falla `ORDER_NOT_FOUND` |
-| `(now - OrderDate) > 14 días` | `:40-51` | Éxito con 0 y "outside the 14-day reversal window" |
-| Tipos `IsSponsorBonus` | `:53-67` | Si no hay, éxito con 0 |
-| **Una** ganancia del pedido y miembro cancelado de esos tipos (`FirstOrDefault`) | `:69-86` | Si no hay, éxito con 0 |
-| Nota = `Reason` o "Cancellation within 14-day chargeback window." | `:88-90` | |
-| Pending → `Cancel` | `:95-100` | |
-| Paid → `ReverseId = 0` falla `NO_REVERSE_TYPE`; tipo de reverso inactivo o inexistente falla `REVERSE_TYPE_NOT_FOUND` | `:101-116` | |
-| Si no existe reverso previo, crea fila negativa `Pending` | `:119-141` | Nota "Reversal of sponsor bonus (earning {id}) — …" |
-| Cancelled → no hace nada | `:148` (comentario) | |
+| Pedido existe | `:38-41` | Si no, falla `ORDER_NOT_FOUND` |
+| Nota = `Reason` o "Cancellation within 14-day chargeback window." | `:43-45` | |
+| `SignupCommissionReversal.ReverseAsync` con el pedido indicado | `:47-48` | |
+| No es el pedido de alta del miembro | `:53-56` | Éxito con 0 y el motivo |
+| Fuera de los 14 días del cobro | `:57-60` | Éxito con 0 y la fecha del cobro |
+| Dentro de la ventana | `:61-68` | Guarda; `RecordsCreated` = contra-asientos, `TotalAmountCalculated` = su suma (negativa); en `SkippedReasons`, cuántas se cancelaron en sitio y los tipos de reverso apagados |
+
+Ya no existen `NO_REVERSE_TYPE` ni `REVERSE_TYPE_NOT_FOUND`: un tipo sin `ReverseId` recibe el contra-asiento del mismo tipo y un tipo de reverso apagado se informa en `SkippedReasons`.
 
 ## 3. API
 
 | Método | Ruta | Controlador:línea | Autorización | Cuerpo |
 |---|---|---|---|---|
-| POST | `/api/v1/commissions/calculate/sponsor-bonus` | `MLMConquerorGlobalEdition.CommissionEngine/Controllers/CommissionsController.cs:165` | JWT + rol SuperAdmin o Admin (`:48`) | `{ "newMemberId": "...", "orderId": "..." }` (`SponsorBonusRequest`, `:198`) |
-| POST | `/api/v1/commissions/reverse/sponsor-bonus` | `CommissionsController.cs:182` | JWT + SuperAdmin o Admin | `{ "cancelledMemberId": "...", "signupOrderId": "...", "reason": "..." }` (`:199`) |
+| POST | `/api/v1/commissions/calculate/sponsor-bonus` | `MLMConquerorGlobalEdition.CommissionEngine/Controllers/CommissionsController.cs:166-167` | JWT + rol SuperAdmin o Admin (`:48`) | `{ "newMemberId": "...", "orderId": "..." }` (`SponsorBonusRequest`, `:199`) |
+| POST | `/api/v1/commissions/reverse/sponsor-bonus` | `CommissionsController.cs:183-184` | JWT + SuperAdmin o Admin | `{ "cancelledMemberId": "...", "signupOrderId": "...", "reason": "..." }` (`:200`) |
 | POST | `/api/v1/members/{memberId}/membership/cancel` | `MLMConquerorGlobalEdition.SignupAPI/Controllers/MembershipController.cs:59` | Autenticado y dueño de la cuenta | — (dispara el reverso) |
-| POST | `/api/v1/signups/{signupId}/complete` | `MLMConquerorGlobalEdition.SignupAPI/Controllers/SignupsController.cs:126-127` | Anónimo | Dispara el cálculo si el pago queda confirmado |
-| POST | `/api/v1/signups/{signupId}/confirm-crypto-payment` | `SignupsController.cs:167-168` | `AppRoles.CryptoPaymentApprovers` | Dispara el cálculo |
+| POST | `/api/v1/signups/{signupId}/complete` | `MLMConquerorGlobalEdition.SignupAPI/Controllers/SignupsController.cs:129` | Anónimo | Dispara el cálculo si el pago queda confirmado |
+| POST | `/api/v1/signups/{signupId}/confirm-crypto-payment` | `SignupsController.cs:173` | `AppRoles.CryptoPaymentApprovers` | Dispara el cálculo |
+
+Las rutas de devolución del admin, del webhook de la pasarela y de cambio de estado del miembro también disparan el reverso (§1.3).
 
 Respuesta de las rutas del motor: `ApiResponse<CalculationResultResponse>` con `CommissionType = "SponsorBonus"` o `"SponsorBonusReversal"`, `RecordsCreated`, `TotalAmountCalculated` y `SkippedReasons`. Los fallos salen como 400 con el código.
 
@@ -152,28 +185,29 @@ Para ver el resultado: `GET /api/v1/admin/commissions` (grid), `GET /api/v1/admi
 
 | Tabla | Lee / escribe | Columnas clave |
 |---|---|---|
-| `Orders` | Lee | `Id`, `MemberId`, `Status` (debe ser `Completed` = 4), `TotalAmount`, `OrderDate` (ventana de 14 días), `CreationDate` (ancla de promo en barrido y motor), `OrderNo` |
-| `OrderDetails` + `Products` | Lee | `Products.MembershipLevelId` de los productos del pedido: el máximo da el nivel. Local: Lifestyle Ambassador = 1, VIP = 2, Elite = 3, Turbo = 4 |
+| `Orders` | Lee | `Id`, `MemberId`, `Status` (debe ser `Completed` = 4 para el barrido y la ruta manual), `TotalAmount`, `OrderDate` (ancla de la promo y orden del pedido de alta), `CreationDate` (ventana del barrido y desempate), `OrderNo` |
+| `OrderDetails` + `Products` | Lee | `Products.MembershipLevelId` de los productos del pedido: el máximo da el nivel y su presencia define el pedido de alta. Local: Lifestyle Ambassador = 1, VIP = 2, Elite = 3, Turbo = 4 |
 | `MemberProfiles` | Lee | `MemberId`, `SponsorMemberId` (beneficiario), `FirstName`, `LastName` (nota) |
+| `GenealogyTree` | Lee | `HierarchyPath` del nodo vigente del patrocinador (línea del Builder) |
 | `CommissionTypes` | Lee | Ids 1-3: `IsActive`, `IsSponsorBonus = 1`, `CommissionCategoryId = 1`, `LevelNo` (2/3/4), `Amount`, `AmountPromo`, `Percentage`, `PaymentDelayDays`, `ReverseId` (29/30/31). Reversos 29-31: `IsActive`, `PaymentDelayDays` |
 | `CommissionEarnings` | Lee y escribe | `BeneficiaryMemberId`, `SourceMemberId`, `SourceOrderId`, `CommissionTypeId`, `Amount`, `Status`, `EarnedDate`, `PaymentDate`, `PeriodDate`, `Notes`, `CreatedBy`. Índice único `(SourceOrderId, CommissionTypeId)` (`MLMConquerorGlobalEdition.Repository/Configurations/CommissionEarningConfiguration.cs:20-21`) |
-| `CorporatePromos` | Lee | `IsActive`, `StartDate`, `EndDate`, `SponsorBonusMultiplier` (`MLMConquerorGlobalEdition.Domain/Entities/Events/CorporatePromo.cs:20`), `Title` |
-| `ProductCommissionPromos` | Lee (solo el alta) | `ProductId`, `CorporatePromoId`, `TriggerSponsorBonus` (`MLMConquerorGlobalEdition.Domain/Entities/Orders/ProductCommissionPromo.cs:15`) |
-| `MembershipSubscriptions` | Lee (reverso) | `ChangeReason = New`, `LastOrderId` (pedido de alta) |
+| `CorporatePromos` | Lee | `IsActive`, `StartDate`, `EndDate`, `SponsorBonusMultiplier`, `BuilderBonusMultiplier`, `Title` |
+| `ProductCommissionPromos` | Lee (las tres vías) | `ProductId`, `CorporatePromoId`, `TriggerSponsorBonus`, `TriggerBuilderBonus`, `TriggerBuilderBonusTurbo` |
+| `MembershipStatusHistories`, `PaymentHistories` | Lee (reverso) | Fecha del cobro del alta |
 
-Datos en la base local (29-nov): Member Bonus Elite 108 364 Pending y 9 893 Paid; VIP 3 Pending (2 son altas manuales de prueba de 120 y 500) y 1 Paid; Turbo 9 Paid. Ningún reverso (tipos 29-31) ni Member Bonus cancelado.
+Datos en la base local (consulta del 29-nov, antes de las correcciones): Member Bonus Elite 108 364 Pending y 9 893 Paid; VIP 3 Pending (2 son altas manuales de prueba de 120 y 500) y 1 Paid; Turbo 9 Paid. Ningún reverso (tipos 29-31) ni Member Bonus cancelado.
 
 ## 5. Procesos recurrentes
 
 | Proceso | Horario | Registro | Idempotencia |
 |---|---|---|---|
-| Cálculo en el alta | En línea, al confirmar el pago | `SignupActivationService.cs:96` | Comprueba `(pedido, tipo, sponsor)` antes de agregar; además el reclamo atómico del pedido (`SignupOrderClaim`) impide activar dos veces; y el índice único `(SourceOrderId, CommissionTypeId)` es la última red |
-| `builder-bonus-sweep` | `*/10 * * * *` (zona America/New_York), cola `signups` | `MLMConquerorGlobalEdition.SignupAPI/Program.cs:464-468` | Conjunto de existentes por `(pedido, tipo, beneficiario)` incluido lo cancelado; no se solapa |
-| `process-scheduled-cancellations` | `0 1 * * *` (01:00 NY), cola `signups` | `MLMConquerorGlobalEdition.SignupAPI/Program.cs:446-450` | El reverso de Paid comprueba que no exista ya; un Cancelled no se vuelve a tocar |
+| Cálculo en el alta | En línea, al confirmar el pago | `SignupActivationService.cs:114` | Comprueba `(pedido, tipo, beneficiario)` antes de agregar; además el reclamo atómico del pedido (`SignupOrderClaim`) impide activar dos veces; y el índice único `(SourceOrderId, CommissionTypeId)` es la última red |
+| `builder-bonus-sweep` | `*/10 * * * *` (zona America/New_York), cola `signups` | `MLMConquerorGlobalEdition.SignupAPI/Program.cs:468-472` | Conjunto de existentes por `(pedido, tipo, beneficiario)` incluido lo cancelado; no se solapa |
+| `process-scheduled-cancellations` | `0 1 * * *` (01:00 NY), cola `signups` | `MLMConquerorGlobalEdition.SignupAPI/Program.cs:450-454` | El reverso es idempotente (lo cancelado no se toca; el contra-asiento no se repite) |
 
 No usa `CommissionPeriodRuns`: no es un bono por periodo.
 
-El barrido solo mira pedidos `Completed`. Los pedidos de renovación de Billing terminan en `Paid` (2), no en `Completed` (en local: 39 406 en `Paid`, 40 534 `Processing`, 78 234 `Cancelled`, ninguno `Completed` ni con Sponsor Bonus), por eso hoy el barrido no paga Member Bonus por renovaciones aunque el pedido de renovación lleve un producto con nivel. Si algún día una renovación quedara en `Completed`, el barrido le pagaría Member Bonus (ver §11).
+`builder-bonus-sweep` aparece con `JobLoadException` en el Hangfire local: otro servicio que comparte la base toma el turno del planificador y no conoce la clase del SignupAPI. Se arregla con el patrón de `IDailyResidualJob` (interfaz en Repository y cola explícita) y limpiando el registro envenenado tras desplegar (ver [comisiones-general.md §11](comisiones-general.md)). Mientras tanto, el cálculo en el alta no depende del barrido.
 
 ## 6. Reglas de negocio y parámetros
 
@@ -181,48 +215,51 @@ El barrido solo mira pedidos `Completed`. Los pedidos de renovación de Billing 
 |---|---|---|---|
 | Encendido | `CommissionTypes.IsActive` de los tipos 1, 2, 3 | Activos | Pantalla `/admin/config/commission-types` |
 | Monto por nivel | `CommissionTypes.Amount` | VIP 20, Elite 40, Turbo 40 | Pantalla de tipos (aplica a altas futuras; no recalcula las existentes) |
-| Monto en promo de producto (alta) | `CommissionTypes.AmountPromo` + `ProductCommissionPromos.TriggerSponsorBonus` + `CorporatePromos` vigente ahora | `AmountPromo` NULL en los tres; ninguna `ProductCommissionPromo` en local | Pantalla de tipos y `/admin/events/promos/{PromoId}/commissions` |
-| Multiplicador de promo (barrido y motor) | `CorporatePromos.SponsorBonusMultiplier` (> 1) en la fecha de creación del pedido | Una promo activa en local, sin multiplicador | Admin de promos corporativas |
+| Monto en promo de producto | `CommissionTypes.AmountPromo` + `ProductCommissionPromos.TriggerSponsorBonus` + `CorporatePromos` vigente en `Orders.OrderDate` | `AmountPromo` NULL en los tres; ninguna `ProductCommissionPromo` en local | Pantalla de tipos y `/admin/events/promos/{PromoId}/commissions` |
+| Multiplicador de promo | `CorporatePromos.SponsorBonusMultiplier` (> 1) en `Orders.OrderDate`, si la promo no tiene regla de producto para el pedido | Una promo activa en local, sin multiplicador | Admin de promos corporativas |
 | Porcentaje alternativo | `CommissionTypes.Percentage` (si el monto es nulo) | 0 | Pantalla de tipos |
 | Demora de pago | `CommissionTypes.PaymentDelayDays` | 4 | Pantalla de tipos |
-| Qué tipo corresponde a cada nivel | `CommissionTypes.LevelNo` = `MembershipLevels.Id` | 2/3/4 | Pantalla de tipos (con cuidado: §6.1) |
-| Turbo paga solo su fila | Código: `builderLevels = new[] { membershipLevelId }` | Turbo = $40, no Elite + Turbo | `SponsorBonusService.cs:55` y `BuilderBonusSweepJob.cs:270` (los dos sitios) |
-| Nivel mínimo | Código: `membershipLevelId <= 1` no paga | Lifestyle no paga | `SponsorBonusService.cs:35`; `CalculateSponsorBonusHandler.cs:67`; barrido `EligibleLevelIds = [2,3,4]` (`BuilderBonusSweepJob.cs:28`) |
+| Qué tipo corresponde a cada nivel | Categoría 1 y `CommissionTypes.LevelNo` = `MembershipLevels.Id` | 2/3/4 | Pantalla de tipos (con cuidado: §6.1) |
+| Turbo paga solo su fila | Código: los tipos se filtran por `LevelNo == nivel` | Turbo = $40, no Elite + Turbo | `BonoDePatrocinio.cs:100` y `:118` (un solo sitio para las tres vías) |
+| Niveles que pagan | `BonoDePatrocinio.NivelesQuePagan = [2, 3, 4]` | Lifestyle no paga | `BonoDePatrocinio.cs:51` (el barrido repite `EligibleLevelIds`, `BuilderBonusSweepJob.cs:28`, para la consulta de niveles) |
+| Solo el pedido de alta | `PedidosDeAlta` (barrido y ruta manual) | Primer pedido con membresía | `PedidosDeAlta.cs:21-33` |
 | Ventana del barrido | Constante `LookbackDays` | 7 días | `BuilderBonusSweepJob.cs:27` |
-| Ventana del reverso | Literal `14` (días desde `Orders.OrderDate`) | 14 | Tres sitios: `CancelMembershipHandler.cs:110`, `ProcessScheduledCancellationsJob.cs:169`, `ReverseSponsorBonusHandler.cs:40` |
+| Ventana del reverso | `SignupCommissionReversal.WindowDays`, contada desde el cobro | 14 | Un solo sitio: `SignupCommissionReversal.cs:58` |
 | Tipo de reverso | `CommissionTypes.ReverseId` del tipo original | 1→29, 2→30, 3→31 | Pantalla de tipos |
-| Encendido del reverso de pagados | `CommissionTypes.IsActive` de 29-31 | Activos | Pantalla de tipos |
+| Encendido del contra-asiento de pagados | `CommissionTypes.IsActive` de 29-31 | Activos | Pantalla de tipos |
 
 ### 6.1 Advertencias de configuración
 
-- El alta elige el Member Bonus por `CommissionCategoryId = 1` y `LevelNo` (`SponsorBonusService.cs:78-79`). Mover un tipo de categoría o cambiar su `LevelNo` cambia quién cobra qué.
-- La ruta manual del motor **no** filtra por categoría (`CalculateSponsorBonusHandler.cs:80-82`): con los datos actuales, para Elite hay varios tipos activos `IsSponsorBonus` con `LevelNo = 3` (2, 34 y 47-65) y la consulta usa `FirstOrDefault` sin orden. Ver §11.
-- Si se activa una promo de producto con `TriggerSponsorBonus = true` y el tipo tiene `AmountPromo` nulo, el alta calcula 0 y **no paga**; el barrido, 10 minutos después, paga el monto estándar (`Amount × multiplicador`). Poner siempre `AmountPromo` cuando se use ese mecanismo.
-- `ProductCommissions.TriggerSponsorBonus` (la configuración de comisiones por producto sin promo) **no** la consulta el Sponsor Bonus; solo la usa el Fast Start (`CalculateFastStartBonusHandler.cs:40`). Desactivar el Sponsor Bonus para un producto concreto no es posible hoy por esa vía.
-- `ProductCommissionPromos.TriggerSponsorBonusTurbo` no la lee ningún cálculo.
+- Las tres vías eligen el Member Bonus por `CommissionCategoryId = 1` y `LevelNo` (`BonoDePatrocinio.cs:99-102`). Mover un tipo de categoría o cambiar su `LevelNo` cambia quién cobra qué.
+- Con promo de producto y `AmountPromo` nulo o 0 se paga el monto estándar (nunca 0), en las tres vías por igual.
+- `ProductCommissions.TriggerSponsorBonus` (la configuración de comisiones por producto sin promo) **no** la consulta el Sponsor Bonus; solo la usa el Fast Start. Desactivar el Sponsor Bonus para un producto concreto no es posible hoy por esa vía.
+- La descripción sembrada del tipo 3 dice "combined $80" (`MLMConquerorGlobalEdition.Repository/Configurations/CommissionTypeSeedConfiguration.cs:169-176`); la regla vigente paga $40. Se puede corregir el texto en la base desde la pantalla de tipos; cambiar el seed requiere migración (§11).
 
-### 6.2 Montos según la vía
+### 6.2 Monto
 
-| Vía | Fórmula | Ancla de la promo |
-|---|---|---|
-| Alta (`SponsorBonusService`) | promo de producto activa y `TriggerSponsorBonus` ? `AmountPromo` : `Amount`; si nulo, `Percentage × total` | `now` (momento de activación) |
-| Barrido (`BuilderBonusSweepJob`) | `Amount × SponsorBonusMultiplier` (si > 1); si `Amount` nulo o 0 el tipo ni se carga | `Orders.CreationDate` |
-| Motor manual (`CalculateSponsorBonusHandler`) | (`Amount` o `Percentage × total`) × `SponsorBonusMultiplier` (si > 1) | `Orders.CreationDate` |
+| Caso | Monto |
+|---|---|
+| Sin promo que cubra `OrderDate` | `Amount`; si es nulo, `Percentage × total / 100` |
+| Promo con regla de producto para un producto del pedido y `TriggerSponsorBonus` | `AmountPromo` si es > 0; si no, el estándar. Nota "monto de promo '…' (id)" |
+| Promo sin esa regla y `SponsorBonusMultiplier > 1` | Estándar × multiplicador. Nota "N× promo '…' (id)" |
+| Varias promos cubren la fecha | Gana la de inicio más reciente que afecte al pedido |
 
-Gana la vía que escribe primero (las otras ven la fila y no hacen nada). En condiciones normales es el alta.
+Código: `BonoDePatrocinio.Monto` (`:58-79`) y `PromosAsync` (`:169-220`). Igual en alta, barrido y ruta manual: da lo mismo qué vía escriba primero.
 
 ## 7. Dónde revisar si hay un error
 
 | Síntoma | Dónde mirar |
 |---|---|
-| El patrocinador no recibió el bono | 1) `SELECT SponsorMemberId FROM MemberProfiles WHERE MemberId = @nuevo`; 2) `SELECT Id, Status, CreationDate FROM Orders WHERE Id = @pedido` (debe ser 4); 3) nivel: `SELECT p.MembershipLevelId FROM OrderDetails d JOIN Products p ON p.Id = d.ProductId WHERE d.OrderId = @pedido`; 4) `IsActive` y `Amount` de los tipos 1-3; 5) si el pedido tiene más de 7 días, el barrido ya no lo recupera |
-| El bono apareció 10 minutos después y no en el alta | `CreatedBy` empieza por `builder-bonus-sweep`: el alta no lo escribió (falló el alta, o la promo de producto dio monto 0). Revisar logs del SignupAPI de ese momento |
-| Monto distinto del esperado | `Notes` de la ganancia (anota la promo en barrido y motor); `CorporatePromos` vigentes en la fecha; `ProductCommissionPromos` del producto; `Amount`/`AmountPromo` del tipo en ese momento |
-| Un Turbo cobró $40 y se esperaba $80 | Es la regla vigente desde el 28-nov (commit 737007c): Turbo paga solo la fila de Turbo. Prueba `Un_alta_Turbo_paga_solo_el_Sponsor_Bonus_de_Turbo_y_no_tambien_el_de_Elite` |
-| La ruta manual devuelve `NO_SPONSOR_BONUS_TYPE` | No hay tipo activo con `IsSponsorBonus` y ese `LevelNo` |
+| El patrocinador no recibió el bono | 1) `SELECT SponsorMemberId FROM MemberProfiles WHERE MemberId = @nuevo`; 2) `SELECT Id, Status, OrderDate, CreationDate FROM Orders WHERE MemberId = @nuevo ORDER BY OrderDate` (debe ser el primero con membresía y estar en 4); 3) nivel: `SELECT p.MembershipLevelId FROM OrderDetails d JOIN Products p ON p.Id = d.ProductId WHERE d.OrderId = @pedido`; 4) `IsActive`, `CommissionCategoryId` y `Amount` de los tipos 1-3; 5) si el pedido tiene más de 7 días, el barrido ya no lo recupera |
+| El bono apareció 10 minutos después y no en el alta | `CreatedBy` empieza por `builder-bonus-sweep`: el alta no lo escribió (falló el alta). Revisar logs del SignupAPI de ese momento |
+| El barrido no recupera un pedido | ¿Es el pedido de alta (`PedidosDeAlta`)? ¿`Completed` y creado hace ≤ 7 días? ¿El recurrente `builder-bonus-sweep` tiene `JobLoadException` en Hangfire (§5)? |
+| Monto distinto del esperado | `Notes` de la ganancia (anota la promo); `CorporatePromos` vigentes en `Orders.OrderDate`; `ProductCommissionPromos` del producto; `Amount`/`AmountPromo` del tipo en ese momento |
+| Un Turbo cobró $40 y se esperaba $80 | Es la regla vigente desde el 28-nov (commit 737007c): Turbo paga solo la fila de Turbo. La descripción sembrada del tipo 3 aún habla de $80 (§6.1) |
+| La ruta manual devuelve `NO_SPONSOR_BONUS_TYPE` | No hay tipo activo `IsSponsorBonus` con ese `LevelNo` |
 | La ruta manual devuelve `ORDER_NOT_FOUND` | El pedido no es `Completed` o no es del miembro indicado |
-| Se canceló la membresía y el bono no se revirtió | `Orders.OrderDate` del pedido de alta (> 14 días no revierte); la suscripción de alta debe tener `ChangeReason = New` y `LastOrderId`; si la cancelación es programada, se ejecuta en el job de las 01:00 NY; si fue por devolución, contracargo o desde admin, no revierte |
-| Se revirtió pero no apareció la fila negativa | La ganancia estaba `Pending` (se cancela en sitio, no hay fila negativa); o `ReverseId = 0`; o el tipo de reverso está inactivo (SignupAPI lo salta sin error; el motor devuelve `REVERSE_TYPE_NOT_FOUND`) |
+| La ruta manual dice "is not the member's signup order" | El pedido es una renovación u otro pedido posterior: no paga Member Bonus |
+| No se revirtió | El cobro del alta fue hace más de 14 días (`MembershipStatusHistories` Pending→Active, primer pago cobrado u `OrderDate`); el pedido devuelto no es el primero del miembro; la devolución fue parcial; si la cancelación es programada, se ejecuta en el job de las 01:00 NY |
+| Se revirtió pero no apareció la fila negativa | La ganancia estaba `Pending` u `OnHold` (se cancela en sitio con `[signup-reversal]` en `Notes`); o el tipo de reverso está inactivo (la ruta manual lo informa en `SkippedReasons`) |
 | "Duplicate key" en `IX_CommissionEarnings_SourceOrderId_CommissionTypeId` | Dos vías intentaron la misma fila a la vez; la segunda falla. En el barrido se registra y sigue con el siguiente pedido |
 
 Consulta de diagnóstico:
@@ -232,7 +269,7 @@ SELECT e.Id, e.CommissionTypeId, t.Name, e.BeneficiaryMemberId, e.SourceMemberId
        e.Amount, e.Status, e.EarnedDate, e.PaymentDate, e.CreatedBy, e.Notes
 FROM CommissionEarnings e JOIN CommissionTypes t ON t.Id = e.CommissionTypeId
 WHERE e.SourceOrderId = @pedido
-  AND (t.IsSponsorBonus = 1 OR t.CommissionCategoryId = 5)   -- bono y sus reversos
+   OR (e.SourceMemberId = @nuevo AND e.Notes LIKE '%signup-reversal%')   -- contra-asientos sin pedido
 ORDER BY t.CommissionCategoryId, e.CommissionTypeId;
 ```
 
@@ -243,48 +280,58 @@ ORDER BY t.CommissionCategoryId, e.CommissionTypeId;
 | Monto de VIP, Elite o Turbo | `CommissionTypes.Amount` de 1, 2, 3 (pantalla de tipos) | — |
 | Días hasta que es pagable | `CommissionTypes.PaymentDelayDays` | — |
 | Apagar el Sponsor Bonus | `IsActive = 0` en 1, 2, 3 | — |
-| Que Turbo vuelva a pagar Elite + Turbo | `SponsorBonusService.cs:55` y `BuilderBonusSweepJob.cs:270` | `SponsorBonusServiceTests`, `BuilderBonusSoloCalificadosTests` (`En_el_barrido_un_alta_Turbo_paga_solo_las_filas_de_Turbo`) |
-| Ventana de 14 días | Los tres sitios de §6 | `CancelMembershipHandlerTests`, `ReverseSponsorBonusHandlerTests`, `SponsorBonusServiceTests` |
+| Que Turbo vuelva a pagar Elite + Turbo | `BonoDePatrocinio.Calcular` (`:99-102`) | `SponsorBonusServiceTests`, `BuilderBonusSoloCalificadosTests`, `BonoDePatrocinioReglaUnicaTests` |
+| Cómo aplica la promo (las tres vías) | `BonoDePatrocinio.Monto` y `PromosAsync` | `BonoDePatrocinioReglaUnicaTests`, `SponsorBonusReglaUnicaTests`, `CalculateSponsorBonusHandlerTests` |
+| Qué pedido es el de alta | `PedidosDeAlta.cs` (también lo usa `SignupMembershipLevel`) | `BonoDePatrocinioReglaUnicaTests` (`El_barrido_no_paga_Sponsor_Bonus_por_una_renovacion`), `SponsorBonusReglaUnicaTests` |
 | Ventana del barrido (7 días) | `BuilderBonusSweepJob.cs:27` | `BuilderBonusSoloCalificadosTests` |
-| Cómo aplica la promo en el alta | `SponsorBonusService.cs:40`, `:71`, `:82-83`, `:243-262` | `SponsorBonusServiceTests`, `CorporatePromosHandlerTests` |
-| Cómo aplica la promo en el barrido | `BuilderBonusSweepJob.cs:71-81`, `:201-208`, `:278-284` | `BuilderBonusSoloCalificadosTests` |
-| Lógica de la ruta manual | `CalculateSponsorBonusHandler.cs` / `ReverseSponsorBonusHandler.cs` | `CalculateSponsorBonusHandlerTests`, `ReverseSponsorBonusHandlerTests`, `RolesDeCalculoTests` |
-| Que devoluciones o contracargos reviertan el bono | `MLMConquerorGlobalEdition.Billing/Features/Refund/RefundHandler.cs` y `MLMConquerorGlobalEdition.Repository/Services/Billing/RefundedMembershipOrders.cs` (llamar a la lógica de reverso) | Billing.Tests de devolución; nuevas pruebas |
-| Regla del nivel del pedido | `OrderMembershipLevelQueries.cs:37-48` (la comparten cinco sitios) | `SponsorBonusServiceTests` (`..._LifestyleInsertedFirst_...`, `..._VipInsertedFirst_...`), `CalculateSponsorBonusHandlerTests` |
+| Ventana de 14 días o qué revierte | `SignupCommissionReversal.cs` | `SignupCommissionReversalTests` y las pruebas de cada disparador (§9) |
+| Regla del nivel del pedido | `OrderMembershipLevelQueries.cs:37` (la comparten varios sitios) | `SponsorBonusServiceTests` (`..._LifestyleInsertedFirst_...`, `..._VipInsertedFirst_...`), `CalculateSponsorBonusHandlerTests` |
 
 ## 9. Pruebas existentes
 
 | Proyecto / archivo | Qué cubre |
 |---|---|
-| `MLMConquerorGlobalEdition.Signups.Tests/Services/SponsorBonusServiceTests.cs` | Sin sponsor (nulo y vacío), Lifestyle no paga, nivel más alto con dos productos en ambos órdenes, Turbo paga solo Turbo (`:151`), sin tipo, idempotencia, monto fijo y por porcentaje, reverso: sin tipos, sin ganancia, Pending se cancela, Paid crea negativo, reverso ya existente, ya cancelado |
+| `MLMConquerorGlobalEdition.Signups.Tests/Services/SponsorBonusServiceTests.cs` | Sin sponsor (nulo y vacío), Lifestyle no paga, nivel más alto con dos productos en ambos órdenes, Turbo paga solo Turbo, sin tipo, idempotencia, monto fijo y por porcentaje, delegación del reverso |
+| `MLMConquerorGlobalEdition.Signups.Tests/Services/BonoDePatrocinioReglaUnicaTests.cs` | Promo de producto con `AmountPromo` nulo paga el estándar, multiplicador en el alta, promo anclada en la fecha del pedido, el barrido usa la promo como el alta, el barrido no paga renovaciones, línea del nodo vigente |
 | `MLMConquerorGlobalEdition.Signups.Tests/Services/BuilderBonusSoloCalificadosTests.cs` | Builder solo a calificados y el barrido con la misma regla, Turbo en el barrido |
-| `MLMConquerorGlobalEdition.Signups.Tests/Features/Membership/CancelMembershipHandlerTests.cs` | Llama a `TryReverseAsync` dentro de 14 días (`:164`) y no fuera (`:199`) |
+| `MLMConquerorGlobalEdition.Signups.Tests/Services/SignupCommissionReversalTests.cs` | Pendientes de Member y Builder se cancelan, pagado con y sin `ReverseId`, idempotencia, reverso anterior, tipo de reverso apagado, Fast Start, Boost (conserva o revierte entero), fuera y dentro de los 14 días, ventana desde la activación y desde el pago, pedido que no es el del alta, no toca otros miembros |
+| `MLMConquerorGlobalEdition.Signups.Tests/Features/Membership/CancelMembershipHandlerTests.cs` | La cancelación inmediata revierte dentro de la ventana y no fuera |
+| `MLMConquerorGlobalEdition.Signups.Tests/Jobs/CancelacionProgramadaRevierteComisionesDelAltaTests.cs` | La cancelación programada revierte |
+| `MLMConquerorGlobalEdition.Signups.Tests/Webhooks/DevolucionDeLaPasarelaRevierteComisionesDelAltaTests.cs` | Devolución o contracargo de la pasarela |
+| `MLMConquerorGlobalEdition.Billing.Tests/Features/DevolucionRevierteComisionesDelAltaTests.cs` | Devolución total desde el admin |
+| `MLMConquerorGlobalEdition.AdminAPI.Tests/Features/Members/SuspensionYTerminacionRevierteComisionesDelAltaTests.cs` | Suspensión y terminación desde el admin |
 | `MLMConquerorGlobalEdition.Signups.Tests/Features/Signups/*` y `Entrax/*` | Que el alta (tarjeta, token, cripto, Entrax) llama a `ComputeAsync` una sola vez por pedido (con mock) |
-| `MLMConquerorGlobalEdition.CommissionEngine.Tests/Features/CalculateSponsorBonusHandlerTests.cs` | Pedido inexistente, sin sponsor, Lifestyle, VIP válido, nivel con dos productos, idempotencia, promos ×3, ×5 y ×1, sin tipo |
-| `MLMConquerorGlobalEdition.CommissionEngine.Tests/Features/ReverseSponsorBonusHandlerTests.cs` | Pedido inexistente, fuera de ventana, Pending se cancela, Paid sin `ReverseId`, Paid con reverso, sin ganancia |
+| `MLMConquerorGlobalEdition.CommissionEngine.Tests/Features/CalculateSponsorBonusHandlerTests.cs` | Pedido inexistente, sin sponsor, Lifestyle, VIP válido, nivel con dos productos, idempotencia, promos, sin tipo |
+| `MLMConquerorGlobalEdition.CommissionEngine.Tests/Features/SponsorBonusReglaUnicaTests.cs` | Con un Builder del mismo nivel paga el Member Bonus de categoría 1, promo anclada en la fecha del pedido, `AmountPromo` y su caso nulo, un pedido de renovación no paga |
+| `MLMConquerorGlobalEdition.CommissionEngine.Tests/Features/ReverseSponsorBonusHandlerTests.cs` | Ruta manual con la lógica única: pedido inexistente, fuera de ventana, pendiente, pagado, pedido que no es el del alta |
 | `MLMConquerorGlobalEdition.CommissionEngine.Tests/RolesDeCalculoTests.cs` | Roles de las rutas de cálculo y reverso |
 
-Todas usan EF InMemory (no validan el índice único ni el orden real de SQL Server).
+Casi todas usan EF InMemory (no validan el índice único ni el orden real de SQL Server).
 
 ```bash
-dotnet test MLMConquerorGlobalEdition.Signups.Tests --filter "FullyQualifiedName~SponsorBonus|FullyQualifiedName~BuilderBonus|FullyQualifiedName~CancelMembership"
+dotnet test MLMConquerorGlobalEdition.Signups.Tests --filter "FullyQualifiedName~SponsorBonus|FullyQualifiedName~BonoDePatrocinio|FullyQualifiedName~BuilderBonus|FullyQualifiedName~SignupCommissionReversal|FullyQualifiedName~CancelMembership|FullyQualifiedName~RevierteComisionesDelAlta"
 dotnet test MLMConquerorGlobalEdition.CommissionEngine.Tests --filter "FullyQualifiedName~SponsorBonus|FullyQualifiedName~RolesDeCalculo"
+dotnet test MLMConquerorGlobalEdition.Billing.Tests --filter "FullyQualifiedName~RevierteComisionesDelAlta"
+dotnet test MLMConquerorGlobalEdition.AdminAPI.Tests --filter "FullyQualifiedName~RevierteComisionesDelAlta"
 ```
 
-El emulador `MLMConquerorGlobalEdition.EmulacionRecompra` no ejercita el Sponsor Bonus (cubre Fast Start, Boost, Rank Achievement y los barridos por periodo). Para verificar a mano en local: completar un alta de prueba y consultar `CommissionEarnings` por `SourceOrderId`, o llamar a `POST /api/v1/commissions/calculate/sponsor-bonus` con un pedido `Completed` que aún no tenga bono.
+El emulador `MLMConquerorGlobalEdition.EmulacionRecompra` no ejercita el Sponsor Bonus (cubre Fast Start, Boost, Rank Achievement y los barridos por periodo). Para verificar a mano en local: completar un alta de prueba y consultar `CommissionEarnings` por `SourceOrderId`, o llamar a `POST /api/v1/commissions/calculate/sponsor-bonus` con un pedido de alta `Completed` que aún no tenga bono.
 
 ## 10. Relación con otros documentos
 
-- Infraestructura común, payout y estados: [comisiones-general.md](comisiones-general.md).
-- Builder Bonus (mismo servicio y mismo barrido) y Fast Start (llamado justo después en la activación): [comisiones-fast-start.md](comisiones-fast-start.md).
+- Infraestructura común, payout, estados y reverso único del alta: [comisiones-general.md](comisiones-general.md) (§6.6).
+- Builder Bonus (misma regla y mismo barrido) y Fast Start (llamado justo después en la activación): [comisiones-fast-start.md](comisiones-fast-start.md).
+- Alta y su activación: [signup.md](signup.md).
 
 ## 11. Dudas y riesgos encontrados
 
-1. **La ruta manual de cálculo puede pagar un Builder en lugar del Member Bonus.** `CalculateSponsorBonusHandler.cs:80-82` busca `IsSponsorBonus && LevelNo = nivel` sin filtrar `CommissionCategoryId = 1` y con `FirstOrDefault` sin `OrderBy`. Con los datos actuales hay varios candidatos por nivel (Elite: 2, 34, 47-65). Las pruebas no lo detectan porque solo siembran el tipo de Member Bonus. Hoy la ruta no se usa en ningún flujo automático.
-2. **La ruta manual de reverso revierte una sola ganancia cualquiera** del pedido (`ReverseSponsorBonusHandler.cs:69-73`, `FirstOrDefault` entre Member y Builder), no todas. La versión de SignupAPI sí las recorre todas.
-3. **Tres maneras de aplicar promociones** (§6.2) con anclas distintas (`now` frente a `CreationDate`) y fórmulas distintas (`AmountPromo` frente a multiplicador). El resultado depende de qué vía escriba primero; con `AmountPromo` nulo el alta no paga y el barrido paga el estándar.
-4. **Devoluciones y contracargos no revierten el bono**; tampoco la suspensión o terminación desde el admin. Solo la cancelación de membresía por el miembro o la programada (§1.3).
-5. **La ventana de 14 días se cuenta desde `Orders.OrderDate`**, que es cuando se creó el pedido, no cuando se cobró. En cripto o Entrax la activación puede llegar días después, así que la ventana real del miembro es más corta. No verificado si es lo que el plan quiere.
-6. **El reverso busca la suscripción de alta por `ChangeReason = New`** (`CancelMembershipHandler.cs:95-99`). No verifiqué si una subida o bajada de nivel dentro de los 14 días cambia `ChangeReason` o `LastOrderId` y deja el reverso sin encontrar el pedido.
-7. **El barrido depende de que las renovaciones nunca queden en `Completed`** (§5). Es una suposición implícita, no una regla escrita en el código.
-8. Comentarios desactualizados: `CalculateSponsorBonusHandler.cs:62` dice "Turbo=$80" y la descripción del tipo 3 en el seed habla de "combined $80"; la regla vigente paga $40 por un alta Turbo.
+1. **La ruta manual de cálculo podía pagar un Builder en lugar del Member Bonus** (sin filtro de categoría y `FirstOrDefault` sin orden). **CORREGIDO (29-nov-2026, commit 98bd329):** la ruta manual usa `BonoDePatrocinio`, que elige el tipo de categoría 1 del nivel (el de menor Id); prueba `Con_un_Builder_del_mismo_nivel_paga_el_Member_Bonus_de_categoria_1`.
+2. **La ruta manual de reverso revertía una sola ganancia cualquiera del pedido.** **CORREGIDO (29-nov-2026, commit 23ce3cb):** usa `SignupCommissionReversal` y revierte todas las comisiones del alta (Member, Builder de todos los niveles, Fast Start y Boost).
+3. **Tres maneras de aplicar promociones** con anclas y fórmulas distintas. **CORREGIDO (29-nov-2026, commit 98bd329):** una sola regla en las tres vías, anclada en `Orders.OrderDate`, con `AmountPromo` (o el estándar si es nulo) y, si no hay regla de producto, el multiplicador (§6.2).
+4. **Devoluciones, contracargos, suspensión y terminación no revertían el bono.** **CORREGIDO (29-nov-2026, commit 23ce3cb):** todos llaman a `SignupCommissionReversal` dentro de los 14 días del cobro (§1.3).
+5. **La ventana de 14 días se contaba desde `Orders.OrderDate`**, no desde el cobro. **CORREGIDO (29-nov-2026, commit 23ce3cb):** se cuenta desde la activación `Pending → Active`, o el primer pago cobrado, o `OrderDate` como último recurso (`ChargedAtAsync`).
+6. **El reverso buscaba la suscripción de alta por `ChangeReason = New` y `LastOrderId`**, que una renovación o un cambio de nivel podían mover. **CORREGIDO (29-nov-2026, commit 23ce3cb):** el pedido del alta es el primero del miembro por fecha, sin depender de la suscripción.
+7. **El barrido dependía de que las renovaciones nunca quedaran en `Completed`.** **CORREGIDO (29-nov-2026, commit 98bd329):** el barrido y la ruta manual solo pagan el pedido de alta (`PedidosDeAlta`); prueba `El_barrido_no_paga_Sponsor_Bonus_por_una_renovacion`.
+8. **Comentarios y descripción desactualizados con "Turbo = $80".** **CORREGIDO en parte (29-nov-2026, commit 98bd329):** los comentarios del código ya dicen $40 (el de `CalculateSponsorBonusHandler` desapareció con la regla única). **Abierto:** la descripción sembrada del tipo 3 sigue diciendo "combined $80" (`CommissionTypeSeedConfiguration.cs:176`); cambiarla en el seed requiere una migración que sobrescribe la fila en todas las bases. Mientras tanto se puede corregir el texto desde la pantalla de tipos.
+9. **Abierto: `builder-bonus-sweep` con `JobLoadException` en el Hangfire local** (§5). Motivo: sigue registrado con la clase del SignupAPI; se arregla con el patrón de `IDailyResidualJob` y limpiando el registro envenenado tras desplegar. El alta sigue pagando en línea.
+10. **Abierto (menor): `SponsorBonusService.TryReverseAsync` ya no lo usa ningún disparador** (solo la interfaz, `SponsorBonusServiceTests` y los mocks de `CancelMembershipHandlerTests`). No mira la ventana; si alguien lo vuelve a llamar debe decidir la ventana antes. Se puede quitar cuando se ajusten esas pruebas.
