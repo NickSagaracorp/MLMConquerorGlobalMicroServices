@@ -405,6 +405,18 @@ public class IdiomaDelAltaTests
                 .Should().BeEquivalentTo(LanguageCodeMapper.SupportedCultureNames);
             cut.Find("a.dropdown-item.active").GetAttribute("href")!.Should().Contain(Uri.EscapeDataString(LanguageCodeMapper.ToCultureName(codigoActivo)));
             cut.Find("button").GetAttribute("title").Should().Be(RecursosDelAltaTests.Leer(cultura[..2])["Language.Change"]);
+
+            // Carga completa en cada cambio: con la navegacion mejorada de Blazor el idioma solo cambiaba una vez.
+            enlaces.Should().OnlyContain(a => a.GetAttribute("data-enhance-nav") == "false");
+            // Bandera SVG en cada idioma y en el boton (Windows no dibuja los emojis de bandera), con punto
+            // decimal aunque la cultura use coma.
+            enlaces.Should().OnlyContain(a => a.QuerySelector("svg.lang-flag") != null);
+            cut.Find("button svg.lang-flag").Should().NotBeNull();
+            cut.Markup.Should().NotContain("🇺🇸");
+            cut.FindAll("svg.lang-flag *").SelectMany(e => e.Attributes)
+                .Where(at => at.Name is "x" or "y" or "width" or "height" or "cx" or "cy" or "r")
+                .Should().OnlyContain(at => !at.Value.Contains(','));
+            cut.Markup.Should().Contain("rotate(-56.3)").And.Contain("5.25");
         }
         finally { CultureInfo.CurrentUICulture = antes; }
     }

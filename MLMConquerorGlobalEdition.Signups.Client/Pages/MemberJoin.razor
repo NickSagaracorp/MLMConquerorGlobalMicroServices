@@ -23,15 +23,24 @@
         <div class="d-flex align-items-center gap-2">
             @if (!string.IsNullOrEmpty(_country))
             {
-                <button type="button" class="btn btn-sm btn-outline-light d-flex align-items-center gap-1"
+                <button type="button" class="btn btn-sm btn-outline-secondary d-flex align-items-center gap-1"
                         disabled="@Locked" @onclick="() => { _showCountryModal = true; _countrySearch = string.Empty; }"
                         style="font-size:0.8rem;">
-                    <span>@(_countryData.FirstOrDefault(x => x.NameEn == _country)?.FlagEmoji ?? "🌐")</span>
+                    @{ var paisActual = _countryData.FirstOrDefault(x => x.NameEn == _country); }
+                    @if (paisActual is not null)
+                    {
+                        <img src="https://flagcdn.com/w40/@(paisActual.Iso2.ToLowerInvariant()).png" alt="" width="20" height="14"
+                             style="object-fit:cover;border-radius:2px;" onerror="this.style.display='none'" />
+                    }
+                    else
+                    {
+                        <i class="ri-global-line"></i>
+                    }
                     <span>@_country</span>
                     <i class="ri-arrow-down-s-line"></i>
                 </button>
             }
-            <LanguageSwitcher ButtonCssClass="text-white" />
+            <LanguageSwitcher ButtonCssClass="text-body" />
             <div class="d-flex align-items-center gap-1 secure-badge">
                 <span>@L["Signup.SecureEnrollment"]</span>
                 <i class="ri-lock-2-line fs-5"></i>
@@ -828,7 +837,8 @@
                                             class="btn w-100 text-start d-flex align-items-center gap-2 py-2 px-3 @(_country == ct.NameEn ? "btn-primary" : "btn-outline-secondary")"
                                             style="font-size:0.875rem; border-radius:0.5rem;"
                                             @onclick="() => OnCountryModalSelect(ct)">
-                                        <span style="font-size:1.2rem;">@ct.FlagEmoji</span>
+                                        <img src="https://flagcdn.com/w40/@(ct.Iso2.ToLowerInvariant()).png" alt="" width="24" height="16"
+                                             style="object-fit:cover;border-radius:2px;" onerror="this.style.display='none'" />
                                         <span class="text-truncate">@ct.NameEn</span>
                                     </button>
                                 </div>
@@ -1147,6 +1157,12 @@
             catch { }
         }
         // Products are NOT loaded here — they load after country selection via OnCountryModalSelect.
+
+        // El pais ya elegido en esta pestana (cambiar de idioma recarga la pagina): se restaura y el modal no
+        // vuelve a abrirse encima del selector de idioma.
+        var recordado = await PaisRecordado.LeerAsync(JS);
+        var pais = _countryData.FirstOrDefault(x => string.Equals(x.Iso2, recordado, StringComparison.OrdinalIgnoreCase));
+        if (pais is not null) await OnCountryModalSelect(pais);
     }
 
     protected override async Task OnAfterRenderAsync(bool firstRender)
@@ -1196,6 +1212,7 @@
         }
         _showCountryModal = false;
         _countrySearch    = string.Empty;
+        await PaisRecordado.GuardarAsync(JS, ct.Iso2);
         await ReloadProductsAsync();
     }
 

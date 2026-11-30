@@ -54,7 +54,8 @@ html, body {
     top: 0;
     left: 0;
     right: 0;
-    z-index: 1040;
+    /* Encima de los modales del alta (z-index 2000/2001): el selector de idioma se usa aunque el modal de pais este abierto. */
+    z-index: 2050;
     backdrop-filter: saturate(180%) blur(8px);
     -webkit-backdrop-filter: saturate(180%) blur(8px);
 }

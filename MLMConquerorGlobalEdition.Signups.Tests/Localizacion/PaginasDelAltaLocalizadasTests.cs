@@ -255,6 +255,44 @@ public class PaginasDelAltaLocalizadasTests
         }
     }
 
+    // ── Cambiar de idioma no pierde el pais ni deja el modal encima del selector ──
+
+    [Theory]
+    [InlineData("Signup")]
+    [InlineData("MemberJoin")]
+    public Task El_pais_elegido_se_guarda_en_la_pestana(string pagina)
+        => pagina == "Signup" ? GuardaElPais<Signup>() : GuardaElPais<MemberJoin>();
+
+    private static async Task GuardaElPais<TPagina>() where TPagina : IComponent
+    {
+        using var ctx = NuevoContexto();
+        var cut = ctx.Render<TPagina>();
+        await cut.WaitForStateAsync(() => cut.FindAll(".modal-body button").Count > 0);
+
+        await cut.InvokeAsync(() => cut.Find(".modal-body button").Click());
+
+        cut.WaitForAssertion(() => ctx.JSInterop.VerifyInvoke("sessionStorage.setItem")
+            .Arguments.Should().Equal("signup.pais", "US"));
+    }
+
+    [Theory]
+    [InlineData("Signup")]
+    [InlineData("MemberJoin")]
+    public Task Tras_recargar_por_el_idioma_el_pais_se_restaura_y_el_modal_no_vuelve(string pagina)
+        => pagina == "Signup" ? RestauraElPais<Signup>() : RestauraElPais<MemberJoin>();
+
+    private static async Task RestauraElPais<TPagina>() where TPagina : IComponent
+    {
+        using var ctx = NuevoContexto();
+        ctx.JSInterop.Setup<string?>("sessionStorage.getItem", "signup.pais").SetResult("RU");
+
+        var cut = ctx.Render<TPagina>();
+
+        await cut.WaitForStateAsync(() => cut.Markup.Contains("pricing-sidebar"));
+        cut.FindAll(".modal-body .country-item, .modal-body button.btn").Should().BeEmpty("el modal de pais no vuelve a abrirse");
+        cut.Markup.Should().Contain("Russia");
+    }
+
     public static IEnumerable<object[]> PaginasPorIdioma =>
         from idioma in RecursosDelAltaTests.Idiomas
         from pagina in new[] { "Signup", "MemberJoin" }

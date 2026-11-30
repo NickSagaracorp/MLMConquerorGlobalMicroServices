@@ -1,0 +1,90 @@
+@*
+    Bandera de un idioma de la aplicacion, en SVG dentro del marcado. No usa los emojis de bandera porque
+    Windows no los dibuja (salen las letras "US", "ES"...), ni archivos ni CDN: se pinta igual en el alta,
+    en los portales y sin red. Codigos de la aplicacion: en, es, pt, fr, de, zh, it, kr, ge.
+*@
+
+<svg class="lang-flag @CssClass" width="@Ancho" height="@Alto" viewBox="0 0 30 20" aria-hidden="true" focusable="false"
+     style="flex-shrink:0;border-radius:2px;box-shadow:0 0 0 1px rgba(0,0,0,.15);vertical-align:middle;">
+    @((MarkupString)Dibujo(Codigo))
+</svg>
+
+@code {
+    /// <summary>Codigo de idioma de la aplicacion (en, es, pt, fr, de, zh, it, kr, ge).</summary>
+    [Parameter, EditorRequired] public string Codigo { get; set; } = "en";
+
+    /// <summary>Ancho en pixeles; el alto sale de la proporcion 3:2.</summary>
+    [Parameter] public int Ancho { get; set; } = 21;
+
+    [Parameter] public string? CssClass { get; set; }
+
+    private int Alto => (int)Math.Round(Ancho * 2 / 3.0);
+
+    private static string Dibujo(string? codigo) => (codigo ?? "").ToLowerInvariant() switch
+    {
+        "es" => Espana,
+        "pt" => Portugal,
+        "fr" => Tricolor("#0055A4", "#FFFFFF", "#EF4135"),
+        "de" => "<rect width='30' height='20' fill='#FFCE00'/><rect width='30' height='13.34' fill='#DD0000'/><rect width='30' height='6.67' fill='#000000'/>",
+        "zh" => China,
+        "it" => Tricolor("#009246", "#FFFFFF", "#CE2B37"),
+        "kr" => Corea,
+        "ge" => Georgia,
+        _    => EstadosUnidos,
+    };
+
+    private static string Tricolor(string a, string b, string c) =>
+        $"<rect width='10' height='20' fill='{a}'/><rect x='10' width='10' height='20' fill='{b}'/><rect x='20' width='10' height='20' fill='{c}'/>";
+
+    private const string Espana =
+        "<rect width='30' height='20' fill='#AA151B'/><rect y='5' width='30' height='10' fill='#F1BF00'/>";
+
+    private const string Portugal =
+        "<rect width='30' height='20' fill='#FF0000'/><rect width='12' height='20' fill='#006600'/>" +
+        "<circle cx='12' cy='10' r='4.2' fill='none' stroke='#FFCC00' stroke-width='1.3'/>" +
+        "<path d='M10.2 7.6h3.6v3.2a1.8 1.8 0 0 1-3.6 0z' fill='#FF0000' stroke='#FFFFFF' stroke-width='.6'/>";
+
+    // Estrella de cinco puntas de radio 1 centrada en el origen.
+    private const string Estrella = "0,-1 0.588,0.809 -0.951,-0.309 0.951,-0.309 -0.588,0.809";
+
+    private static readonly string China =
+        "<rect width='30' height='20' fill='#EE1C25'/>" +
+        $"<polygon points='{Estrella}' fill='#FFFF00' transform='translate(5,5) scale(3)'/>" +
+        $"<polygon points='{Estrella}' fill='#FFFF00' transform='translate(10,2) rotate(23) scale(1)'/>" +
+        $"<polygon points='{Estrella}' fill='#FFFF00' transform='translate(12,4) rotate(46) scale(1)'/>" +
+        $"<polygon points='{Estrella}' fill='#FFFF00' transform='translate(12,7) rotate(70) scale(1)'/>" +
+        $"<polygon points='{Estrella}' fill='#FFFF00' transform='translate(10,9) rotate(21) scale(1)'/>";
+
+    private static string Trigrama(double x, double y, double angulo) =>
+        System.FormattableString.Invariant($"<g transform='translate({x},{y}) rotate({angulo})' fill='#000000'>") +
+        "<rect x='-2' y='-1.3' width='4' height='.6'/><rect x='-2' y='-.3' width='4' height='.6'/><rect x='-2' y='.7' width='4' height='.6'/></g>";
+
+    private static readonly string Corea =
+        "<rect width='30' height='20' fill='#FFFFFF'/>" +
+        "<circle cx='15' cy='10' r='5' fill='#003478'/>" +
+        "<path d='M10,10 A5,5 0 0,1 20,10 A2.5,2.5 0 0,1 15,10 A2.5,2.5 0 0,0 10,10 Z' fill='#C60C30'/>" +
+        Trigrama(7, 4, -56.3) + Trigrama(23, 4, 56.3) + Trigrama(7, 16, 56.3) + Trigrama(23, 16, -56.3);
+
+    private static string Crucecita(double x, double y) =>
+        System.FormattableString.Invariant($"<rect x='{x - 1.5}' y='{y - 0.5}' width='3' height='1' fill='#FF0000'/><rect x='{x - 0.5}' y='{y - 1.5}' width='1' height='3' fill='#FF0000'/>");
+
+    private static readonly string Georgia =
+        "<rect width='30' height='20' fill='#FFFFFF'/>" +
+        "<rect y='8.5' width='30' height='3' fill='#FF0000'/><rect x='13.5' width='3' height='20' fill='#FF0000'/>" +
+        Crucecita(6.75, 4.25) + Crucecita(23.25, 4.25) + Crucecita(6.75, 15.75) + Crucecita(23.25, 15.75);
+
+    private static readonly string EstadosUnidos = DibujarEstadosUnidos();
+
+    private static string DibujarEstadosUnidos()
+    {
+        const double franja = 20.0 / 13;
+        var sb = new System.Text.StringBuilder("<rect width='30' height='20' fill='#FFFFFF'/>");
+        for (var i = 0; i < 13; i += 2)
+            sb.Append(System.FormattableString.Invariant($"<rect y='{i * franja:0.###}' width='30' height='{franja:0.###}' fill='#B22234'/>"));
+        sb.Append(System.FormattableString.Invariant($"<rect width='12' height='{7 * franja:0.###}' fill='#3C3B6E'/>"));
+        for (var fila = 0; fila < 5; fila++)
+            for (var col = 0; col < 6; col++)
+                sb.Append(System.FormattableString.Invariant($"<circle cx='{1 + col * 2:0.##}' cy='{1.1 + fila * 2:0.##}' r='.4' fill='#FFFFFF'/>"));
+        return sb.ToString();
+    }
+}

@@ -34,7 +34,7 @@
                     <button type="button"
                             class="btn w-100 text-start d-flex align-items-center gap-2 @(isActive ? "btn-primary" : "btn-outline-secondary")"
                             @onclick="() => SelectAsync(lang.Code)">
-                        <span class="fs-5">@lang.Flag</span>
+                        <BanderaDeIdioma Codigo="@lang.Code" Ancho="27" />
                         <span class="flex-grow-1">@L[$"Lang.{lang.Code}"]</span>
                         @if (isActive)
                         {

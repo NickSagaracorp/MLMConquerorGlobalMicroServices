@@ -33,7 +33,16 @@
                 <button type="button" class="btn btn-sm btn-outline-light d-flex align-items-center gap-1"
                         disabled="@Locked" @onclick="() => { _showCountryModal = true; _countrySearch = string.Empty; }"
                         style="font-size:0.8rem;">
-                    <span>@(_countryData.FirstOrDefault(x => x.NameEn == _country)?.FlagEmoji ?? "🌐")</span>
+                    @{ var paisActual = _countryData.FirstOrDefault(x => x.NameEn == _country); }
+                    @if (paisActual is not null)
+                    {
+                        <img src="https://flagcdn.com/w40/@(paisActual.Iso2.ToLowerInvariant()).png" alt="" width="20" height="14"
+                             style="object-fit:cover;border-radius:2px;" onerror="this.style.display='none'" />
+                    }
+                    else
+                    {
+                        <i class="ri-global-line"></i>
+                    }
                     <span>@_country</span>
                     <i class="ri-arrow-down-s-line"></i>
                 </button>
@@ -1420,6 +1429,12 @@
             catch { }
         }
         // Products are NOT loaded here — they load after country selection via OnCountryModalSelect.
+
+        // El pais ya elegido en esta pestana (cambiar de idioma recarga la pagina): se restaura y el modal no
+        // vuelve a abrirse encima del selector de idioma.
+        var recordado = await PaisRecordado.LeerAsync(JS);
+        var pais = _countryData.FirstOrDefault(x => string.Equals(x.Iso2, recordado, StringComparison.OrdinalIgnoreCase));
+        if (pais is not null) await OnCountryModalSelect(pais);
     }
 
     protected override async Task OnAfterRenderAsync(bool firstRender)
@@ -1469,6 +1484,7 @@
         }
         _showCountryModal = false;
         _countrySearch    = string.Empty;
+        await PaisRecordado.GuardarAsync(JS, ct.Iso2);
         await ReloadProductsAsync();
     }
 

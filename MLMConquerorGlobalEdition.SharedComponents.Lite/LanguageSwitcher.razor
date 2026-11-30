@@ -15,13 +15,19 @@
     llaman por GET a /culture del anfitrion, que escribe la cookie de idioma y vuelve a la pagina, asi que
     funciona sin circuito y sin esperar a que cargue WebAssembly. El desplegable es el de Bootstrap
     (data-bs-toggle), que el anfitrion debe cargar.
+
+    data-enhance-nav="false" en cada enlace: obliga a una carga COMPLETA de la pagina. Sin el, Blazor atrapa
+    el clic y hace una navegacion mejorada (fetch): la cookie se escribe, pero una pagina interactiva que ya
+    corre en WebAssembly conserva su instancia con el idioma anterior, y el cambio solo funcionaba una vez.
+
+    Las banderas son SVG (BanderaDeIdioma): Windows no dibuja los emojis de bandera.
 *@
 
 <div class="dropdown language-switcher">
     <button class="bg-transparent p-0 border-0 d-flex align-items-center @ButtonCssClass"
             type="button" data-bs-toggle="dropdown" aria-expanded="false"
             title="@L["Language.Change"]" aria-label="@L["Language.Change"]">
-        <i class="ri-global-line fs-5"></i>
+        <BanderaDeIdioma Codigo="@_currentAppCode" />
         <span class="ms-1 d-none d-lg-inline small fw-medium">@_currentLabel</span>
     </button>
     <ul class="dropdown-menu dropdown-menu-end border-0 shadow" style="min-width:180px;">
@@ -31,8 +37,8 @@
             var href        = $"/culture?culture={Uri.EscapeDataString(cultureName)}&redirectUri={_redirectUri}";
             <li>
                 <a class="dropdown-item d-flex align-items-center gap-2 @(_currentAppCode == lang.Code ? "active" : "")"
-                   href="@href" hreflang="@cultureName[..2]" lang="@cultureName[..2]">
-                    <span>@lang.Flag</span>
+                   href="@href" hreflang="@cultureName[..2]" lang="@cultureName[..2]" data-enhance-nav="false">
+                    <BanderaDeIdioma Codigo="@lang.Code" />
                     <span>@L[$"Lang.{lang.Code}"]</span>
                 </a>
             </li>
@@ -50,17 +56,7 @@
 
     // Los 9 codigos de la aplicacion; coincide con LanguagePreferenceCard.
     private static readonly List<LangOption> _languages =
-    [
-        new("en", "🇺🇸"),
-        new("es", "🇪🇸"),
-        new("pt", "🇵🇹"),
-        new("fr", "🇫🇷"),
-        new("de", "🇩🇪"),
-        new("zh", "🇨🇳"),
-        new("it", "🇮🇹"),
-        new("kr", "🇰🇷"),
-        new("ge", "🇬🇪"),
-    ];
+        [new("en"), new("es"), new("pt"), new("fr"), new("de"), new("zh"), new("it"), new("kr"), new("ge")];
 
     protected override void OnInitialized()
     {
@@ -72,5 +68,5 @@
         _redirectUri  = Uri.EscapeDataString(localPath);
     }
 
-    private record LangOption(string Code, string Flag);
+    private record LangOption(string Code);
 }
