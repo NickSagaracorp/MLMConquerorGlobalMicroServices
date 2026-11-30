@@ -1,4 +1,7 @@
 using System.Text.Json;
+using Microsoft.AspNetCore.Localization;
+using MLMConquerorGlobalEdition.SharedKernel;
+using MLMConquerorGlobalEdition.SharedComponents.Lite;
 
 namespace MLMConquerorGlobalEdition.Signups.Middleware;
 
@@ -11,6 +14,12 @@ namespace MLMConquerorGlobalEdition.Signups.Middleware;
 /// (<see cref="PublicUrlKey"/>). <c>SignupApiBaseUrl</c> es la que usa el servidor para el prerender
 /// y en un clúster es la interna; solo se usa para el navegador si no hay dirección pública.
 /// </para>
+/// <para>
+/// También lleva el IDIOMA de la petición (clave <see cref="CulturaDelCliente.ConfigurationKey"/>): el que
+/// decidió <c>UseRequestLocalization</c> (cookie de idioma, si no el del navegador, si no inglés). El
+/// WebAssembly no puede leer esa cookie —es <c>HttpOnly</c>— y por eso se la damos aquí; el cliente la
+/// aplica antes de pintar. Como cambia por persona, la respuesta no se comparte entre cachés (<c>Vary</c>).
+/// </para>
 /// </summary>
 public sealed class ClientConfigurationMiddleware
 {
@@ -20,7 +29,7 @@ public sealed class ClientConfigurationMiddleware
     public const string DefaultUrl    = "https://localhost:7005";
 
     private readonly RequestDelegate _next;
-    private readonly byte[] _body;
+    private readonly string _url;
 
     public ClientConfigurationMiddleware(RequestDelegate next, IConfiguration configuration)
     {
@@ -30,8 +39,19 @@ public sealed class ClientConfigurationMiddleware
         if (string.IsNullOrWhiteSpace(url)) url = configuration[ServerUrlKey];
         if (string.IsNullOrWhiteSpace(url)) url = DefaultUrl;
 
-        _body = JsonSerializer.SerializeToUtf8Bytes(
-            new Dictionary<string, string> { [ServerUrlKey] = url.Trim() });
+        _url = url.Trim();
+    }
+
+    /// <summary>El cuerpo de esta petición: la dirección de SignupAPI y el idioma que ya decidió el servidor.</summary>
+    private byte[] Body(HttpContext context)
+    {
+        var uiCulture = context.Features.Get<IRequestCultureFeature>()?.RequestCulture.UICulture.Name;
+        var culture   = LanguageCodeMapper.ToCultureName(LanguageCodeMapper.ToAppCode(uiCulture));
+        return JsonSerializer.SerializeToUtf8Bytes(new Dictionary<string, string>
+        {
+            [ServerUrlKey]                       = _url,
+            [CulturaDelCliente.ConfigurationKey] = culture
+        });
     }
 
     public async Task InvokeAsync(HttpContext context)
@@ -43,9 +63,13 @@ public sealed class ClientConfigurationMiddleware
             context.Response.StatusCode  = StatusCodes.Status200OK;
             context.Response.ContentType = "application/json; charset=utf-8";
             context.Response.Headers.CacheControl = "no-cache";
-            context.Response.ContentLength = _body.Length;
+            // El idioma sale de la cookie y de Accept-Language: ninguna caché compartida debe servir esta
+            // respuesta a otra persona.
+            context.Response.Headers.Vary = "Cookie, Accept-Language";
+            var body = Body(context);
+            context.Response.ContentLength = body.Length;
             if (HttpMethods.IsGet(request.Method))
-                await context.Response.Body.WriteAsync(_body, context.RequestAborted);
+                await context.Response.Body.WriteAsync(body, context.RequestAborted);
             return;
         }
 

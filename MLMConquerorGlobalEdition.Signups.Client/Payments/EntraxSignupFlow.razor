@@ -1,6 +1,10 @@
 @using MLMConquerorGlobalEdition.SharedKernel.Billing
 @using MLMConquerorGlobalEdition.SharedComponents.Lite.Payments
+@using MLMConquerorGlobalEdition.SharedComponents.Lite.Resources
+@using MLMConquerorGlobalEdition.Signups.Client.Localization
+@using Microsoft.Extensions.Localization
 @inject IHttpClientFactory HttpFactory
+@inject IStringLocalizer<LiteResources> L
 @*
     El flujo del alta con rublos por SBP (Entrax), escrito UNA vez para Signup.razor y MemberJoin.razor.
 
@@ -13,7 +17,8 @@
       - OnChooseAnother: la persona prefiere otro método; la página cambia de pestaña.
       - OnError(texto): no se pudo emitir el QR; la página lo enseña en su aviso de error.
 
-    Corre en el WebAssembly del alta: solo inyecta IHttpClientFactory, que ya usan las dos páginas.
+    Corre en el WebAssembly del alta: solo inyecta IHttpClientFactory, que ya usan las dos páginas, y el
+    localizador de los textos del alta (los pasos del QR y los errores salen en el idioma de la persona).
 *@
 
 @if (_payment is not null)
@@ -23,6 +28,22 @@
             <EntraxQrPayment Payment="_payment"
                              CheckStatus="CheckStatusAsync"
                              Busy="_busy"
+                             Culture="@(Culture ?? System.Globalization.CultureInfo.CurrentCulture)"
+                             TitleText="@L["Signup.Sbp.Title"]"
+                             ScanText="@L["Signup.Sbp.Scan"]"
+                             QrAltText="@L["Signup.Sbp.QrAlt"]"
+                             OpenLinkText="@L["Signup.Sbp.OpenLink"]"
+                             AmountText="@L["Signup.Sbp.Amount"]"
+                             ExpiresInText="@L["Signup.Sbp.ExpiresIn"]"
+                             ClosingText="@L["Signup.Sbp.Closing"]"
+                             WaitingText="@L["Signup.Sbp.Waiting"]"
+                             PaidText="@L["Signup.Sbp.Paid"]"
+                             SupersededText="@L["Signup.Sbp.Superseded"]"
+                             ExpiredText="@L["Signup.Sbp.Expired"]"
+                             FailedText="@L["Signup.Sbp.Failed"]"
+                             ReviewText="@L["Signup.Sbp.Review"]"
+                             NewQrText="@L["Signup.Sbp.NewQr"]"
+                             OtherMethodText="@L["Signup.Sbp.OtherMethod"]"
                              OnPaid="HandlePaidAsync"
                              OnRetry="RetryAsync"
                              OnChooseAnother="ChooseAnotherAsync" />
@@ -46,6 +67,9 @@ else
 
     [Parameter] public string ClientName { get; set; } = DefaultClientName;
 
+    /// <summary>Cultura de los importes del QR (miles y decimales). Por defecto la de la persona (la actual).</summary>
+    [Parameter] public System.Globalization.CultureInfo? Culture { get; set; }
+
     /// <summary>El alta quedó activa. <c>true</c> = el servidor dijo que ya estaba pagada al pedir el QR.</summary>
     [Parameter] public EventCallback<bool> OnCompleted { get; set; }
 
@@ -60,8 +84,8 @@ else
     /// <summary>No se pudo emitir el QR; lleva el texto para el aviso de la página.</summary>
     [Parameter] public EventCallback<string> OnError { get; set; }
 
-    /// <summary>Texto si el fallo es de conexión; <c>{0}</c> es el detalle.</summary>
-    [Parameter] public string ConnectionErrorText { get; set; } = "Connection error: {0}";
+    /// <summary>Texto si el fallo es de conexión; <c>{0}</c> es el detalle. Por defecto el de los recursos.</summary>
+    [Parameter] public string? ConnectionErrorText { get; set; }
 
     private EntraxSignupPaymentDto? _payment;
     private bool _busy;
@@ -99,7 +123,9 @@ else
 
                 // Incluye EntraxStartOutcome.QrAlreadyActive e InProgress: sin QR y sin más reintentos.
                 default:
-                    await OnError.InvokeAsync(result.Error ?? "Could not create the SBP payment.");
+                    // El código manda sobre el texto: la persona lo lee en su idioma.
+                    await OnError.InvokeAsync(SignupMessages.FromApi(
+                        L, result.ErrorCode, result.Error, fallbackKey: "Signup.Error.SBP_GENERIC"));
                     break;
             }
         }
@@ -107,7 +133,7 @@ else
         {
             // Sin filtro: este flujo no recibe token, así que un OperationCanceledException solo puede ser el
             // timeout del HttpClient (TaskCanceledException), que no es motivo para la barra de error de Blazor.
-            await OnError.InvokeAsync(string.Format(ConnectionErrorText, ex.Message));
+            await OnError.InvokeAsync(string.Format(ConnectionErrorText ?? L["Signup.Error.Connection"].Value, ex.Message));
         }
         finally
         {

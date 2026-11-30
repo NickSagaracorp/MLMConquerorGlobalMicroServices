@@ -25,6 +25,24 @@
           "AngleSharp": "[1.5.0, 2.0.0)"
         }
       },
+      "AWSSDK.Core": {
+        "type": "Transitive",
+        "resolved": "3.7.501.1",
+        "contentHash": "VZR0LRAawpn5FQwXNPzhOO8DHhfffhBSvcSZT1d0ctcZ+kmsz3tzTArZnTQ9Haf/TNEqNLzKupHfjV2ndWAL4A=="
+      },
+      "AWSSDK.SecretsManager": {
+        "type": "Transitive",
+        "resolved": "3.7.504.43",
+        "contentHash": "vfp5mlD52kkrQxhdG7oSqEbAem3nEUqQ+9fPxMbuCZ9CanEEUxk3vqGizQ8mjWU6XHCLA1ZJbL7tbmwNYPu+aQ==",
+        "dependencies": {
+          "AWSSDK.Core": "[3.7.501.1, 4.0.0)"
+        }
+      },
+      "FluentValidation": {
+        "type": "Transitive",
+        "resolved": "11.10.0",
+        "contentHash": "qsJGSJDdZ8qiG+lVJ70PZfJHcEdq8UQZ/tZDXoj78/iHKG6lVKtMJsD11zyyv/IPc7rwqGqnFoFLTNzpo3IPYg=="
+      },
       "HtmlSanitizer": {
         "type": "Transitive",
         "resolved": "9.2.1039",
@@ -33,6 +51,19 @@
           "AngleSharp": "1.7.2",
           "AngleSharp.Css": "1.0.2"
         }
+      },
+      "MediatR": {
+        "type": "Transitive",
+        "resolved": "12.4.1",
+        "contentHash": "0tLxCgEC5+r1OCuumR3sWyiVa+BMv3AgiU4+pz8xqTc+2q1WbUEXFOr7Orm96oZ9r9FsldgUtWvB2o7b9jDOaw==",
+        "dependencies": {
+          "MediatR.Contracts": "[2.0.1, 3.0.0)"
+        }
+      },
+      "MediatR.Contracts": {
+        "type": "Transitive",
+        "resolved": "2.0.1",
+        "contentHash": "FYv95bNT4UwcNA+G/J1oX5OpRiSUxteXaUt2BJbRSdRNiIUNbggJF69wy6mnk2wYToaanpdXZdCwVylt96MpwQ=="
       },
       "Microsoft.Bcl.Cryptography": {
         "type": "Transitive",
@@ -67,6 +98,19 @@
         "dependencies": {
           "Microsoft.Bcl.Cryptography": "10.0.2",
           "Microsoft.IdentityModel.Logging": "8.22.0"
+        }
+      },
+      "Pipelines.Sockets.Unofficial": {
+        "type": "Transitive",
+        "resolved": "2.2.8",
+        "contentHash": "zG2FApP5zxSx6OcdJQLbZDk2AVlN2BNQD6MorwIfV6gVj0RRxWPEp2LXAxqDGZqeNV1Zp0BNPcNaey/GXmTdvQ=="
+      },
+      "StackExchange.Redis": {
+        "type": "Transitive",
+        "resolved": "2.7.27",
+        "contentHash": "Uqc2OQHglqj9/FfGQ6RkKFkZfHySfZlfmbCl+hc+u2I/IqunfelQ7QJi7ZhvAJxUtu80pildVX6NPLdDaUffOw==",
+        "dependencies": {
+          "Pipelines.Sockets.Unofficial": "2.2.8"
         }
       },
       "Syncfusion.Blazor.Buttons": {
@@ -271,6 +315,17 @@
         "type": "Project",
         "dependencies": {
           "HtmlSanitizer": "[9.2.1039, )"
+        }
+      },
+      "mlmconquerorglobaledition.sharedkernel.server": {
+        "type": "Project",
+        "dependencies": {
+          "AWSSDK.SecretsManager": "[3.7.504.43, )",
+          "FluentValidation": "[11.10.0, )",
+          "MLMConquerorGlobalEdition.SharedKernel": "[1.0.0, )",
+          "MediatR": "[12.4.1, )",
+          "StackExchange.Redis": "[2.7.27, )",
+          "System.IdentityModel.Tokens.Jwt": "[8.22.0, )"
         }
       }
     }

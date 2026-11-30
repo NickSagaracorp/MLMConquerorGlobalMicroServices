@@ -71,12 +71,12 @@
                 </p>
             }
             <p class="fw-semibold mb-1 entrax-amount">
-                @string.Format(CultureInfo.InvariantCulture, AmountText,
-                    Payment.AmountRub.ToString("N2", CultureInfo.InvariantCulture),
-                    Payment.AmountUsd.ToString("N2", CultureInfo.InvariantCulture))
+                @string.Format(Culture, AmountText,
+                    Payment.AmountRub.ToString("N2", Culture),
+                    Payment.AmountUsd.ToString("N2", Culture))
             </p>
             <p class="small text-muted mb-1 entrax-countdown">
-                @string.Format(CultureInfo.InvariantCulture, ExpiresInText, FormatRemaining(Remaining))
+                @string.Format(Culture, ExpiresInText, FormatRemaining(Remaining))
             </p>
             <p class="small text-muted mb-0">
                 <span class="spinner-border spinner-border-sm me-1" aria-hidden="true"></span>@WaitingText
@@ -116,6 +116,12 @@
 
     /// <summary>La página está pidiendo un QR nuevo: los botones se deshabilitan.</summary>
     [Parameter] public bool Busy { get; set; }
+
+    /// <summary>
+    /// Cultura con la que se dan formato a los importes. Por defecto la invariante (la de siempre, la que
+    /// esperan las pruebas); el alta pasa la de la persona para que los miles y decimales sean los suyos.
+    /// </summary>
+    [Parameter] public CultureInfo Culture { get; set; } = CultureInfo.InvariantCulture;
 
     /// <summary>Cada cuánto se pregunta; nunca menos de <see cref="MinPollInterval"/>.</summary>
     [Parameter] public TimeSpan PollInterval { get; set; } = MinPollInterval;

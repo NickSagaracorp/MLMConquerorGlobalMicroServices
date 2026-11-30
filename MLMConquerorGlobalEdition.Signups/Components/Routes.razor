@@ -1,9 +1,12 @@
+@using Microsoft.Extensions.Localization
+@using MLMConquerorGlobalEdition.SharedComponents.Lite.Resources
+@inject IStringLocalizer<LiteResources> L
 <Router AppAssembly="typeof(Program).Assembly"
         AdditionalAssemblies="new[] { typeof(MLMConquerorGlobalEdition.Signups.Client._Imports).Assembly }">
     <Found Context="routeData">
         <RouteView RouteData="routeData" />
     </Found>
     <NotFound>
-        <p>Page not found.</p>
+        <p>@L["Signup.NotFound"]</p>
     </NotFound>
 </Router>

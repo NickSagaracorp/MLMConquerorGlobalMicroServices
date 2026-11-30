@@ -20,6 +20,10 @@ builder.Services.AddRazorComponents()
 // (Signups.Client/Program.cs), en el navegador, donde está el número de tarjeta y donde se queda.
 builder.Services.AddScoped<ICardTokenizationService, ServerSideCardTokenizationGuard>();
 
+// Textos del alta en nueve idiomas (IStringLocalizer<LiteResources>): el servidor prepinta las paginas con
+// la cultura de la peticion y el WebAssembly las vuelve interactivas con la misma.
+builder.Services.AddLocalization();
+
 // HTTP client to call SignupAPI
 builder.Services.AddHttpClient("SignupsInternal", client =>
 {
@@ -68,6 +72,9 @@ app.UseForwardedHeaders();
 // El appsettings.json del cliente WebAssembly sale de la configuración del servidor (la dirección
 // pública de SignupAPI), no de un archivo fijo: la misma imagen sirve en Docker local y en EKS.
 // Delante de los estáticos, que si no servirían el archivo de Signups.Client/wwwroot.
+// El idioma de la peticion (cookie de idioma -> idioma del navegador si es uno de los nueve -> ingles) se
+// decide ANTES: el appsettings.json del cliente lo lleva dentro y las paginas se prepintan con el.
+app.UseRequestLocalization(IdiomaDeLaPagina.Opciones());
 app.UseClientConfiguration();
 
 app.UseStaticFiles();
@@ -84,6 +91,9 @@ app.MapRazorComponents<App>()
     .AddInteractiveServerRenderMode()
     .AddInteractiveWebAssemblyRenderMode()
     .AddAdditionalAssemblies(typeof(MLMConquerorGlobalEdition.Signups.Client._Imports).Assembly);
+
+// Selector de idioma: escribe la cookie y vuelve a la pagina (el mismo endpoint de los portales).
+app.MapCultureEndpoint();
 
 app.MapGet("/health", () => Results.Ok(new { status = "healthy", timestamp = DateTime.UtcNow }));
 

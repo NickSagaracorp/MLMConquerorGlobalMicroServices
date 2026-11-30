@@ -1,7 +1,16 @@
 using Microsoft.AspNetCore.Components.WebAssembly.Hosting;
+using MLMConquerorGlobalEdition.SharedComponents.Lite;
 using MLMConquerorGlobalEdition.SharedKernel.Billing;
 
 var builder = WebAssemblyHostBuilder.CreateDefault(args);
+
+// ── IDIOMA ─────────────────────────────────────────────────────────────────────────────────────
+// Los nueve idiomas de la aplicacion. El servidor ya decidio el de esta peticion (cookie de idioma, si no
+// el del navegador si es uno de los nueve, si no ingles) y lo escribe en el appsettings.json que sirve
+// (ClientConfigurationMiddleware, clave "Culture"): el navegador no puede leer la cookie porque es HttpOnly.
+// Se aplica ANTES de construir el host para que el primer pintado ya salga en ese idioma.
+CulturaDelCliente.Aplicar(builder.Configuration[CulturaDelCliente.ConfigurationKey]);
+builder.Services.AddLocalization();
 
 // Named client used by Signup.razor and MemberJoin.razor via IHttpClientFactory.
 // En el navegador se llama directo a SignupAPI. La URL publica la sirve el servidor de Signups

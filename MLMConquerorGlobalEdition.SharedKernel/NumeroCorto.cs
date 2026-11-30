@@ -36,6 +36,20 @@ public static class NumeroCorto
     public static string Monto(decimal valor) =>
         (valor < 0 ? "-$" : "$") + Math.Abs(valor).ToString("N2", Cultura);
 
+    /// <summary>
+    /// Monto en dolares con el formato de la cultura de la pantalla: el simbolo es siempre "$" (la moneda no
+    /// cambia con el idioma) pero los separadores y el lugar del simbolo son los de la cultura
+    /// ($1,234.50 en ingles; 1.234,50 $ en espanol). Sin cultura, la actual.
+    /// </summary>
+    public static string MontoEnCultura(decimal valor, CultureInfo? cultura = null)
+    {
+        var c = cultura ?? CultureInfo.CurrentCulture;
+        var formato = (NumberFormatInfo)c.NumberFormat.Clone();
+        formato.CurrencySymbol = "$";
+        // Espacio duro: el simbolo nunca se queda solo en otra linea ("1.234,50" / "$").
+        return valor.ToString("C2", formato).Replace(' ', ' ');
+    }
+
     /// <summary>Monto que no pasa de <paramref name="maxCaracteres"/>: completo si cabe, abreviado si no.</summary>
     public static string Monto(decimal valor, int maxCaracteres) => Ajustar(valor, "$", Monto(valor), maxCaracteres);
 

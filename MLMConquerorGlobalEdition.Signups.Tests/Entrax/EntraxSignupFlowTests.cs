@@ -46,9 +46,12 @@ public class EntraxSignupFlowTests : BunitContext
     {
         var http = new Fabrica(responder);
         Services.AddSingleton<IHttpClientFactory>(http);
+        // Los textos del flujo salen de los recursos del alta (IStringLocalizer<LiteResources>).
+        Services.AddLocalization();
         var avisos = new Avisos([], [], [0], [0]);
         var cut = Render<EntraxSignupFlow>(p => p
             .Add(c => c.SignupId, signupId)
+            .Add(c => c.Culture, System.Globalization.CultureInfo.GetCultureInfo("en-US"))
             .AddChildContent("<form id='formulario'>formulario del alta</form>")
             .Add(c => c.OnCompleted, EventCallback.Factory.Create<bool>(this, v => avisos.Completadas.Add(v)))
             .Add(c => c.OnError, EventCallback.Factory.Create<string>(this, t => avisos.Errores.Add(t)))
@@ -115,7 +118,9 @@ public class EntraxSignupFlowTests : BunitContext
 
         await cut.InvokeAsync(() => cut.Instance.StartAsync());
 
-        avisos.Errores.Should().Equal("No se pudo crear el pago SBP.");
+        // El codigo manda sobre el texto del servidor: la persona lo lee en SU idioma (aqui, el de la cultura de
+        // la prueba: ingles). El texto del servidor solo se enseña si el codigo no tiene traduccion.
+        avisos.Errores.Should().Equal("We could not create the SBP payment right now. Please try again or choose another payment method.");
         cut.Find("#formulario").Should().NotBeNull();
     }
 

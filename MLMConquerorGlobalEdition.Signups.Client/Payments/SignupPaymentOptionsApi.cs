@@ -55,14 +55,16 @@ public static class SignupPaymentTabs
     /// <summary>Antes de leer las opciones del servidor: nunca la tarjeta.</summary>
     public const string Initial = Token;
 
-    public const string CardDisabledError   = "Card payments are not available right now. Please choose another payment method.";
-    public const string EntraxDisabledError = "Payment in rubles (SBP) is not available for your country.";
-    public const string UnknownTabError     = "Please choose a payment method.";
+    // Son CODIGOS de error (los mismos de SignupAPI), no textos: la pantalla los traduce con
+    // SignupMessages.FromApi, asi que el aviso sale en el idioma de la persona.
+    public const string CardDisabledError   = "CARD_PAYMENTS_DISABLED";
+    public const string EntraxDisabledError = "ENTRAX_NOT_AVAILABLE";
+    public const string UnknownTabError     = "PAYMENT_METHOD_NOT_SUPPORTED";
 
     public static string Default(bool cardEnabled) => cardEnabled ? Card : Token;
 
     /// <summary>
-    /// Por qué no se puede pagar con esta pestaña, o null si se puede. Se mira ANTES de crear el alta: con la
+    /// Por qué no se puede pagar con esta pestaña (un código de error a traducir), o null si se puede. Se mira ANTES de crear el alta: con la
     /// tarjeta apagada no se crea un alta que luego no se puede pagar así.
     /// </summary>
     public static string? Problem(string? tab, bool cardEnabled, bool entraxOffered) => tab switch

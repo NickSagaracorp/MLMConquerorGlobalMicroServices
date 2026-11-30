@@ -1,0 +1,253 @@
+<?xml version="1.0" encoding="utf-8"?>
+<root>
+  <resheader name="resmimetype"><value>text/microsoft-resx</value></resheader>
+  <resheader name="version"><value>2.0</value></resheader>
+  <data name="Signup.SecureEnrollment" xml:space="preserve"><value>უსაფრთხო რეგისტრაცია</value></data>
+  <data name="Signup.PageTitle" xml:space="preserve"><value>MLM Conqueror — რეგისტრაცია</value></data>
+  <data name="Signup.Sponsor.YourSponsor" xml:space="preserve"><value>თქვენი სპონსორი</value></data>
+  <data name="Signup.Sponsor.InvitedBy" xml:space="preserve"><value>მომწვევი</value></data>
+  <data name="Signup.Sponsor.Verified" xml:space="preserve"><value>დადასტურებულია</value></data>
+  <data name="Signup.Done.ThankYou" xml:space="preserve"><value>გმადლობთ, {0}!</value></data>
+  <data name="Signup.Done.CryptoRegisteredAmbassador" xml:space="preserve"><value>თქვენი რეგისტრაცია დაფიქსირდა და გუნდში თქვენი პოზიცია უზრუნველყოფილია.</value></data>
+  <data name="Signup.Done.CryptoRegisteredMember" xml:space="preserve"><value>თქვენი რეგისტრაცია დაფიქსირდა.</value></data>
+  <data name="Signup.Done.CryptoActivates" xml:space="preserve"><value>თქვენი წევრობა გააქტიურდება, როგორც კი კრიპტო გადარიცხვას დავადასტურებთ.</value></data>
+  <data name="Signup.Done.CryptoEmail" xml:space="preserve"><value>დასრულებისთანავე გამოგიგზავნით წერილს მისამართზე {0}.</value></data>
+  <data name="Signup.Done.Welcome" xml:space="preserve"><value>კეთილი იყოს თქვენი მობრძანება, {0}!</value></data>
+  <data name="Signup.Done.AlreadyPaid" xml:space="preserve"><value>ეს რეგისტრაცია უკვე გადახდილია, ამიტომ დამატებით არაფრის გადახდა არ გჭირდებათ.</value></data>
+  <data name="Signup.Done.AmbassadorActive" xml:space="preserve"><value>თქვენი ანგარიში აქტიურია. დასაწყებად გახსენით თქვენი BizCenter.</value></data>
+  <data name="Signup.Done.GoBizCenter" xml:space="preserve"><value>გადადით BizCenter-ში</value></data>
+  <data name="Signup.Done.MemberActive" xml:space="preserve"><value>თქვენი წევრობა აქტიურია. ისარგებლეთ ექსკლუზიური უპირატესობებით.</value></data>
+  <data name="Signup.Done.AccessAccount" xml:space="preserve"><value>ჩემს ანგარიშზე შესვლა</value></data>
+  <data name="Signup.Loading.Plans" xml:space="preserve"><value>{0}-ისთვის ხელმისაწვდომი გეგმები იტვირთება…</value></data>
+  <data name="Signup.Enrollment.Title" xml:space="preserve"><value>რეგისტრაცია</value></data>
+  <data name="Signup.Enrollment.Subtitle" xml:space="preserve"><value>თქვენ რეგისტრირდებით როგორც Lifestyle ამბასადორი.</value></data>
+  <data name="Signup.Enrollment.Included" xml:space="preserve"><value>შედის</value></data>
+  <data name="Signup.Enrollment.OneTimeFee" xml:space="preserve"><value>ერთჯერადი სარეგისტრაციო გადასახადი</value></data>
+  <data name="Signup.Locked.Note" xml:space="preserve"><value>თქვენი ანგარიშის მონაცემები შენახულია; მათი შესაცვლელად დაიწყეთ ახალი რეგისტრაცია.</value></data>
+  <data name="Signup.Membership.Title" xml:space="preserve"><value>აირჩიეთ თქვენი წევრობა</value></data>
+  <data name="Signup.Membership.SubtitleAmbassador" xml:space="preserve"><value>აირჩიეთ გეგმა, რომელიც ხსნის ყველა თქვენს უპირატესობას.</value></data>
+  <data name="Signup.Membership.SubtitleMember" xml:space="preserve"><value>აირჩიეთ გეგმა, რომელიც თქვენს მოგზაურობის სტილს შეესაბამება.</value></data>
+  <data name="Signup.Membership.LoadingOptions" xml:space="preserve"><value>პარამეტრები იტვირთება…</value></data>
+  <data name="Signup.Membership.Selected" xml:space="preserve"><value>არჩეულია</value></data>
+  <data name="Signup.Membership.SetupPlusFirstMonth" xml:space="preserve"><value>{0} რეგისტრაცია + {1} პირველი თვე</value></data>
+  <data name="Signup.Membership.FirstMonthOnly" xml:space="preserve"><value>{0} პირველი თვე</value></data>
+  <data name="Signup.Membership.ThenMonthly" xml:space="preserve"><value>შემდეგ {0} / თვე</value></data>
+  <data name="Signup.Membership.PriceToday" xml:space="preserve"><value>დღეს {0}</value></data>
+  <data name="Signup.Membership.ContinueWithout" xml:space="preserve"><value>გაგრძელება წევრობის გეგმის გარეშე</value></data>
+  <data name="Signup.Personal.TitleAmbassador" xml:space="preserve"><value>პირადი / ბიზნეს ინფორმაცია</value></data>
+  <data name="Signup.Personal.TitleMember" xml:space="preserve"><value>პირადი ინფორმაცია</value></data>
+  <data name="Signup.Personal.Subtitle" xml:space="preserve"><value>თქვენი მონაცემები რჩება კონფიდენციალური და დაცული.</value></data>
+  <data name="Signup.Field.FirstName" xml:space="preserve"><value>სახელი</value></data>
+  <data name="Signup.Field.LastName" xml:space="preserve"><value>გვარი</value></data>
+  <data name="Signup.Field.DateOfBirth" xml:space="preserve"><value>დაბადების თარიღი</value></data>
+  <data name="Signup.Field.Ssn" xml:space="preserve"><value>SSN (სოციალური დაცვის ნომერი)</value></data>
+  <data name="Signup.Business.Question" xml:space="preserve"><value>რეგისტრირდებით როგორც ბიზნესი?</value></data>
+  <data name="Signup.Business.Hint" xml:space="preserve"><value>ჩართეთ კომპანიის მონაცემების დასამატებლად.</value></data>
+  <data name="Signup.Common.Yes" xml:space="preserve"><value>დიახ</value></data>
+  <data name="Signup.Common.No" xml:space="preserve"><value>არა</value></data>
+  <data name="Signup.Field.BusinessName" xml:space="preserve"><value>ბიზნესის დასახელება</value></data>
+  <data name="Signup.Field.Ein" xml:space="preserve"><value>EIN (საგადასახადო ნომერი)</value></data>
+  <data name="Signup.Contact.Title" xml:space="preserve"><value>საკონტაქტო ინფორმაცია</value></data>
+  <data name="Signup.Contact.Subtitle" xml:space="preserve"><value>გამოიყენეთ მოქმედი ელფოსტა და ტელეფონის ნომერი.</value></data>
+  <data name="Signup.Field.CellPhone" xml:space="preserve"><value>მობილური ტელეფონი</value></data>
+  <data name="Signup.Search.Placeholder" xml:space="preserve"><value>ძიება…</value></data>
+  <data name="Signup.Field.Email" xml:space="preserve"><value>ელფოსტა</value></data>
+  <data name="Signup.Field.ConfirmEmail" xml:space="preserve"><value>ელფოსტის დადასტურება</value></data>
+  <data name="Signup.Field.RepeatEmail" xml:space="preserve"><value>გაიმეორეთ ელფოსტა</value></data>
+  <data name="Signup.Validation.EmailsDoNotMatch" xml:space="preserve"><value>ელფოსტები არ ემთხვევა.</value></data>
+  <data name="Signup.Field.Address" xml:space="preserve"><value>მისამართი</value></data>
+  <data name="Signup.Field.City" xml:space="preserve"><value>ქალაქი</value></data>
+  <data name="Signup.Field.Country" xml:space="preserve"><value>ქვეყანა</value></data>
+  <data name="Signup.Field.SelectCountry" xml:space="preserve"><value>— აირჩიეთ ქვეყანა —</value></data>
+  <data name="Signup.Field.CountryOption" xml:space="preserve"><value>— ქვეყანა —</value></data>
+  <data name="Signup.Field.PostalCode" xml:space="preserve"><value>საფოსტო ინდექსი</value></data>
+  <data name="Signup.Field.SelectState" xml:space="preserve"><value>— შტატი —</value></data>
+  <data name="Signup.Field.StateProvince" xml:space="preserve"><value>შტატი / პროვინცია</value></data>
+  <data name="Signup.Field.State" xml:space="preserve"><value>შტატი</value></data>
+  <data name="Signup.Billing.SameQuestion" xml:space="preserve"><value>იგივე ანგარიშსწორების მისამართი?</value></data>
+  <data name="Signup.Billing.CopyFromAbove" xml:space="preserve"><value>ზემოდან კოპირება</value></data>
+  <data name="Signup.Billing.Address" xml:space="preserve"><value>ანგარიშსწორების მისამართი</value></data>
+  <data name="Signup.Website.Title" xml:space="preserve"><value>თქვენი ვებსაიტი და პაროლი</value></data>
+  <data name="Signup.Website.Subtitle" xml:space="preserve"><value>აირჩიეთ უნიკალური ვებსაიტის სახელი და უსაფრთხო პაროლი.</value></data>
+  <data name="Signup.Website.Url" xml:space="preserve"><value>ვებსაიტის URL</value></data>
+  <data name="Signup.Website.Placeholder" xml:space="preserve"><value>yourname</value></data>
+  <data name="Signup.Website.LettersNumbers" xml:space="preserve"><value>მხოლოდ ასოები და ციფრები.</value></data>
+  <data name="Signup.Website.Checking" xml:space="preserve"><value>მოწმდება…</value></data>
+  <data name="Signup.Website.Available" xml:space="preserve"><value>თავისუფალია</value></data>
+  <data name="Signup.Website.Unavailable" xml:space="preserve"><value>დაკავებულია — სცადეთ სხვა</value></data>
+  <data name="Signup.Website.CouldNotVerify" xml:space="preserve"><value>ვერ მოხერხდა შემოწმება</value></data>
+  <data name="Signup.Password.TitleMember" xml:space="preserve"><value>შექმენით თქვენი პაროლი</value></data>
+  <data name="Signup.Password.SubtitleMember" xml:space="preserve"><value>აირჩიეთ ძლიერი და უსაფრთხო პაროლი.</value></data>
+  <data name="Signup.Field.Password" xml:space="preserve"><value>პაროლი</value></data>
+  <data name="Signup.Field.CreatePassword" xml:space="preserve"><value>შექმენით პაროლი</value></data>
+  <data name="Signup.Field.ConfirmPassword" xml:space="preserve"><value>პაროლის დადასტურება</value></data>
+  <data name="Signup.Field.RepeatPassword" xml:space="preserve"><value>გაიმეორეთ პაროლი</value></data>
+  <data name="Signup.Password.Strength" xml:space="preserve"><value>სიძლიერე: {0}</value></data>
+  <data name="Signup.Password.Weak" xml:space="preserve"><value>სუსტი</value></data>
+  <data name="Signup.Password.Fair" xml:space="preserve"><value>საშუალო</value></data>
+  <data name="Signup.Password.Good" xml:space="preserve"><value>კარგი</value></data>
+  <data name="Signup.Password.Strong" xml:space="preserve"><value>ძლიერი</value></data>
+  <data name="Signup.Validation.PasswordsDoNotMatch" xml:space="preserve"><value>პაროლები არ ემთხვევა.</value></data>
+  <data name="Signup.Password.Generate" xml:space="preserve"><value>გენერირება</value></data>
+  <data name="Signup.Password.Copy" xml:space="preserve"><value>კოპირება</value></data>
+  <data name="Signup.Password.Copied" xml:space="preserve"><value>დაკოპირდა!</value></data>
+  <data name="Signup.Payment.Title" xml:space="preserve"><value>გადახდის ინფორმაცია</value></data>
+  <data name="Signup.Payment.Subtitle" xml:space="preserve"><value>აირჩიეთ გადახდის მეთოდი.</value></data>
+  <data name="Signup.Coupon.Label" xml:space="preserve"><value>კუპონის კოდი</value></data>
+  <data name="Signup.Coupon.Placeholder" xml:space="preserve"><value>შეიყვანეთ კოდი</value></data>
+  <data name="Signup.Coupon.Apply" xml:space="preserve"><value>გამოყენება</value></data>
+  <data name="Signup.Coupon.Enter" xml:space="preserve"><value>შეიყვანეთ კუპონის კოდი.</value></data>
+  <data name="Signup.Coupon.Invalid" xml:space="preserve"><value>კუპონი არასწორია ან ვადაგასულია.</value></data>
+  <data name="Signup.Tab.CreditCard" xml:space="preserve"><value>საკრედიტო ბარათი</value></data>
+  <data name="Signup.Tab.Token" xml:space="preserve"><value>ტოკენი</value></data>
+  <data name="Signup.Tab.Crypto" xml:space="preserve"><value>კრიპტო</value></data>
+  <data name="Signup.Tab.Sbp" xml:space="preserve"><value>რუბლი (SBP)</value></data>
+  <data name="Signup.Card.FirstNameOnCard" xml:space="preserve"><value>სახელი ბარათზე</value></data>
+  <data name="Signup.Card.LastNameOnCard" xml:space="preserve"><value>გვარი ბარათზე</value></data>
+  <data name="Signup.Card.Number" xml:space="preserve"><value>ბარათის ნომერი</value></data>
+  <data name="Signup.Card.Cvv" xml:space="preserve"><value>CVV</value></data>
+  <data name="Signup.Card.Expiration" xml:space="preserve"><value>ვადა</value></data>
+  <data name="Signup.Card.Month" xml:space="preserve"><value>თვე</value></data>
+  <data name="Signup.Card.Year" xml:space="preserve"><value>წელი</value></data>
+  <data name="Signup.Token.HintAmbassador" xml:space="preserve"><value>შეიყვანეთ თქვენი სპონსორის მიერ მოცემული ტოკენი. ტოკენები არ ბრუნდება.</value></data>
+  <data name="Signup.Token.HintMember" xml:space="preserve"><value>შეიყვანეთ თქვენი ამბასადორის მიერ მოცემული ტოკენი. ტოკენები არ ბრუნდება.</value></data>
+  <data name="Signup.Token.Code" xml:space="preserve"><value>ტოკენის კოდი</value></data>
+  <data name="Signup.Token.Validating" xml:space="preserve"><value>მოწმდება…</value></data>
+  <data name="Signup.Token.Covers" xml:space="preserve"><value>ტოკენი მოიცავს:</value></data>
+  <data name="Signup.Token.Valid" xml:space="preserve"><value>ტოკენი ვალიდურია.</value></data>
+  <data name="Signup.Token.NotValid" xml:space="preserve"><value>ეს ტოკენი ამ რეგისტრაციისთვის არ არის ვალიდური.</value></data>
+  <data name="Signup.Token.OnlyCovers" xml:space="preserve"><value>ეს ტოკენი მოიცავს მხოლოდ: {0}. გთხოვთ, შეცვალოთ პროდუქტების არჩევანი.</value></data>
+  <data name="Signup.Token.CouldNotVerify" xml:space="preserve"><value>ტოკენის შემოწმება ვერ მოხერხდა.</value></data>
+  <data name="Signup.Token.CoversFullPayment" xml:space="preserve"><value>ტოკენი დაფარავს სრულ გადახდას — თანხა არ ჩამოგეჭრებათ</value></data>
+  <data name="Signup.Crypto.NoteAmbassador" xml:space="preserve"><value>გუნდში თქვენი ადგილი დაუყოვნებლივ ინახება. წევრობა გააქტიურდება გადარიცხვის დადასტურების შემდეგ — ჩვეულებრივ ერთი სამუშაო დღის განმავლობაში.</value></data>
+  <data name="Signup.Crypto.NoteMember" xml:space="preserve"><value>წევრობა გააქტიურდება გადარიცხვის დადასტურების შემდეგ — ჩვეულებრივ ერთი სამუშაო დღის განმავლობაში.</value></data>
+  <data name="Signup.Crypto.Unavailable" xml:space="preserve"><value>კრიპტო გადახდები ამჟამად მიუწვდომელია. გთხოვთ, აირჩიოთ გადახდის სხვა მეთოდი.</value></data>
+  <data name="Signup.Crypto.Currency" xml:space="preserve"><value>ვალუტა</value></data>
+  <data name="Signup.Crypto.SendTo" xml:space="preserve"><value>გადახდა გადარიცხეთ {0}-ით შემდეგ მისამართზე:</value></data>
+  <data name="Signup.Crypto.Network" xml:space="preserve"><value>ქსელი: {0}</value></data>
+  <data name="Signup.Sbp.NoteAmbassador" xml:space="preserve"><value>გადაიხადეთ რუბლით რუსეთის სწრაფი გადახდების სისტემით (SBP). „ახლავე გაწევრიანება“-ზე დაჭერის შემდეგ გაჩვენებთ QR კოდს {0}-ის მიმდინარე კურსით რუბლებში გადაყვანილი თანხისთვის. თქვენი ანგარიში გააქტიურდება გადახდის მიღებისთანავე.</value></data>
+  <data name="Signup.Sbp.NoteMember" xml:space="preserve"><value>გადაიხადეთ რუბლით რუსეთის სწრაფი გადახდების სისტემით (SBP). „ახლავე გაწევრიანება“-ზე დაჭერის შემდეგ გაჩვენებთ QR კოდს {0}-ის მიმდინარე კურსით რუბლებში გადაყვანილი თანხისთვის. თქვენი წევრობა გააქტიურდება გადახდის მიღებისთანავე.</value></data>
+  <data name="Signup.Captcha.Placeholder" xml:space="preserve"><value>reCAPTCHA-ს გადამოწმება (კონფიგურაცია მოსახდენია)</value></data>
+  <data name="Signup.Terms.Ambassador" xml:space="preserve"><value>წავიკითხე და ვეთანხმები {0}-ს, {1}-სა და {2}-ს. ვადასტურებ, რომ მინიმუმ 18 წლის ვარ.</value></data>
+  <data name="Signup.Terms.AmbassadorAgreement" xml:space="preserve"><value>დამოუკიდებელი Lifestyle ამბასადორის ხელშეკრულება</value></data>
+  <data name="Signup.Terms.Policies" xml:space="preserve"><value>პოლიტიკა და პროცედურები</value></data>
+  <data name="Signup.Terms.CompensationPlan" xml:space="preserve"><value>კომპენსაციის გეგმა</value></data>
+  <data name="Signup.Terms.Member" xml:space="preserve"><value>წავიკითხე და ვეთანხმები {0}-ს, {1}-სა და {2}-ს.</value></data>
+  <data name="Signup.Terms.MemberAgreement" xml:space="preserve"><value>წევრის ხელშეკრულება</value></data>
+  <data name="Signup.Terms.PrivacyPolicy" xml:space="preserve"><value>კონფიდენციალურობის პოლიტიკა</value></data>
+  <data name="Signup.Terms.TermsOfService" xml:space="preserve"><value>მომსახურების პირობები</value></data>
+  <data name="Signup.Join.Button" xml:space="preserve"><value>ახლავე გაწევრიანება — {0}</value></data>
+  <data name="Signup.Join.SecureCheckout" xml:space="preserve"><value>256-ბიტიანი დაშიფვრა · უსაფრთხო გადახდა</value></data>
+  <data name="Signup.Summary.Title" xml:space="preserve"><value>შეკვეთის შეჯამება</value></data>
+  <data name="Signup.Summary.EnrollmentFee" xml:space="preserve"><value>სარეგისტრაციო გადასახადი</value></data>
+  <data name="Signup.Summary.FirstMonth" xml:space="preserve"><value>პირველი თვე</value></data>
+  <data name="Signup.Summary.MonthlyRecurring" xml:space="preserve"><value>ყოველთვიური განმეორებადი</value></data>
+  <data name="Signup.Summary.PerMonth" xml:space="preserve"><value>{0}/თვე</value></data>
+  <data name="Signup.Summary.NoMembership" xml:space="preserve"><value>წევრობა არჩეული არ არის</value></data>
+  <data name="Signup.Summary.DueToday" xml:space="preserve"><value>დღეს გადასახდელი</value></data>
+  <data name="Signup.Summary.SecureCheckout" xml:space="preserve"><value>უსაფრთხო, დაშიფრული გადახდა.</value></data>
+  <data name="Signup.Summary.CancelAnytime" xml:space="preserve"><value>საწყისი პერიოდის შემდეგ ნებისმიერ დროს შეგიძლიათ გაუქმება.</value></data>
+  <data name="Signup.CountryModal.Title" xml:space="preserve"><value>აირჩიეთ თქვენი ქვეყანა</value></data>
+  <data name="Signup.CountryModal.Subtitle" xml:space="preserve"><value>აირჩიეთ ქვეყანა, რომელშიც რეგისტრირდებით.</value></data>
+  <data name="Signup.CountryModal.SearchPlaceholder" xml:space="preserve"><value>ქვეყნის ძიება…</value></data>
+  <data name="Signup.CountryModal.NoResults" xml:space="preserve"><value>„{0}“-ის შესაბამისი ქვეყანა ვერ მოიძებნა.</value></data>
+  <data name="Signup.CountryModal.BillingTitle" xml:space="preserve"><value>აირჩიეთ ანგარიშსწორების ქვეყანა</value></data>
+  <data name="Signup.CountryModal.BillingSubtitle" xml:space="preserve"><value>აირჩიეთ თქვენი ანგარიშსწორების მისამართის ქვეყანა.</value></data>
+  <data name="Signup.NoMembership.Title" xml:space="preserve"><value>წევრობა არჩეული არ არის</value></data>
+  <data name="Signup.NoMembership.Choosing" xml:space="preserve"><value>თქვენ ირჩევთ რეგისტრაციას {0}.</value></data>
+  <data name="Signup.NoMembership.WithoutPlan" xml:space="preserve"><value>წევრობის გეგმის გარეშე</value></data>
+  <data name="Signup.NoMembership.Warning" xml:space="preserve"><value>{0} წევრობის დონის გარეშე რეგისტრაციის შემთხვევაში, სანამ წევრობას არ გაააქტიურებთ, {1}.</value></data>
+  <data name="Signup.NoMembership.Important" xml:space="preserve"><value>მნიშვნელოვანი:</value></data>
+  <data name="Signup.NoMembership.Ineligible" xml:space="preserve"><value>კომისიების მიღების უფლება არ გექნებათ</value></data>
+  <data name="Signup.NoMembership.AddLater" xml:space="preserve"><value>წევრობის დამატება ყოველთვის შეგიძლიათ მოგვიანებით თქვენი BizCenter-იდან.</value></data>
+  <data name="Signup.NoMembership.GoBack" xml:space="preserve"><value>უკან — გეგმის არჩევა</value></data>
+  <data name="Signup.NoMembership.Continue" xml:space="preserve"><value>გაგრძელება წევრობის გარეშე</value></data>
+  <data name="Signup.Footer.FollowUs" xml:space="preserve"><value>გამოგვყევით</value></data>
+  <data name="Signup.Footer.HongKong" xml:space="preserve"><value>ჰონგ-კონგი</value></data>
+  <data name="Signup.Footer.UnitedStates" xml:space="preserve"><value>ამერიკის შეერთებული შტატები</value></data>
+  <data name="Signup.Footer.Dubai" xml:space="preserve"><value>დუბაი</value></data>
+  <data name="Signup.Footer.UnitedKingdom" xml:space="preserve"><value>გაერთიანებული სამეფო</value></data>
+  <data name="Signup.Footer.France" xml:space="preserve"><value>საფრანგეთი</value></data>
+  <data name="Signup.Footer.Support" xml:space="preserve"><value>მხარდაჭერა</value></data>
+  <data name="Signup.Footer.Copyright" xml:space="preserve"><value>©2013–2025 MLM Conqueror. ყველა უფლება დაცულია.</value></data>
+  <data name="Signup.Footer.TermsOfUse" xml:space="preserve"><value>გამოყენების პირობები</value></data>
+  <data name="Signup.Footer.CookieSettings" xml:space="preserve"><value>ქუქი-ფაილების პარამეტრები</value></data>
+  <data name="Signup.Footer.IncomeDisclosure" xml:space="preserve"><value>შემოსავლის გამჟღავნება</value></data>
+  <data name="Signup.Validation.NamesRequired" xml:space="preserve"><value>სახელი და გვარი სავალდებულოა.</value></data>
+  <data name="Signup.Validation.EmailRequired" xml:space="preserve"><value>ელფოსტა სავალდებულოა.</value></data>
+  <data name="Signup.Validation.EmailsMustMatch" xml:space="preserve"><value>ელფოსტის მისამართები არ ემთხვევა.</value></data>
+  <data name="Signup.Validation.SelectPlan" xml:space="preserve"><value>გთხოვთ, აირჩიოთ წევრობის გეგმა.</value></data>
+  <data name="Signup.Validation.MustBe18" xml:space="preserve"><value>უნდა იყოთ მინიმუმ 18 წლის.</value></data>
+  <data name="Signup.Validation.PasswordRequired" xml:space="preserve"><value>პაროლი სავალდებულოა.</value></data>
+  <data name="Signup.Validation.SsnRequired" xml:space="preserve"><value>SSN სავალდებულოა აშშ-ის რეზიდენტებისთვის.</value></data>
+  <data name="Signup.Error.Generic" xml:space="preserve"><value>რეგისტრაცია ვერ მოხერხდა. გთხოვთ, შეამოწმოთ თქვენი მონაცემები.</value></data>
+  <data name="Signup.Error.ProductSelectionFailed" xml:space="preserve"><value>პროდუქტების არჩევა ვერ მოხერხდა.</value></data>
+  <data name="Signup.Error.CouldNotComplete" xml:space="preserve"><value>რეგისტრაციის დასრულება ვერ მოხერხდა.</value></data>
+  <data name="Signup.Error.Connection" xml:space="preserve"><value>კავშირის შეცდომა: {0}</value></data>
+  <data name="Signup.Error.TOO_MANY_REQUESTS" xml:space="preserve"><value>ძალიან ბევრი მცდელობა. გთხოვთ, მოიცადოთ და სცადოთ თავიდან.</value></data>
+  <data name="Signup.Error.CardGateway" xml:space="preserve"><value>ვერ მოხერხდა თქვენი ბარათის გადამოწმება გადახდის გეითვეიზე: {0}</value></data>
+  <data name="Signup.Error.ValidationPrefix" xml:space="preserve"><value>გთხოვთ, შეამოწმოთ თქვენი მონაცემები.</value></data>
+  <data name="Signup.Error.SIGNUP_BLOCKED" xml:space="preserve"><value>ამჟამად თქვენი რეგისტრაციის დამუშავება ვერ ხერხდება. გთხოვთ, დაუკავშირდეთ მხარდაჭერას.</value></data>
+  <data name="Signup.Error.EMAIL_TAKEN" xml:space="preserve"><value>ეს ელფოსტა უკვე რეგისტრირებულია.</value></data>
+  <data name="Signup.Error.UNDERAGE" xml:space="preserve"><value>უნდა იყოთ მინიმუმ 18 წლის.</value></data>
+  <data name="Signup.Error.DUPLICATE_REPLICATE_SITE" xml:space="preserve"><value>ეს ვებსაიტის მისამართი უკვე დაკავებულია. გთხოვთ, აირჩიოთ სხვა.</value></data>
+  <data name="Signup.Error.SLUG_TAKEN" xml:space="preserve"><value>ეს ვებსაიტის მისამართი უკვე დაკავებულია. გთხოვთ, აირჩიოთ სხვა.</value></data>
+  <data name="Signup.Error.SIGNUP_EMAIL_BUSY" xml:space="preserve"><value>ამ ელფოსტით სხვა რეგისტრაცია მიმდინარეობს. გთხოვთ, სცადოთ ცოტა ხანში.</value></data>
+  <data name="Signup.Error.SIGNUP_SPONSOR_BUSY" xml:space="preserve"><value>ამ სპონსორის ქვეშ სხვა რეგისტრაცია მიმდინარეობს. გთხოვთ, სცადოთ ცოტა ხანში.</value></data>
+  <data name="Signup.Error.SIGNUP_SPONSOR_NOT_READY" xml:space="preserve"><value>რეგისტრაციის დასრულება ამჟამად ვერ მოხერხდა. გთხოვთ, სცადოთ მოგვიანებით ან დაუკავშირდეთ მხარდაჭერას.</value></data>
+  <data name="Signup.Error.CORPORATE_SPONSOR_NOT_CONFIGURED" xml:space="preserve"><value>სპონსორის გარეშე რეგისტრაცია ამჟამად მიუწვდომელია. გამოიყენეთ თქვენი სპონსორის ბმული ან დაუკავშირდით მხარდაჭერას.</value></data>
+  <data name="Signup.Error.SPONSOR_NOT_FOUND" xml:space="preserve"><value>ეს სპონსორი ვერ მოიძებნა. გთხოვთ, შეამოწმოთ თქვენთვის მოცემული ბმული.</value></data>
+  <data name="Signup.Error.CARD_GATEWAY_NOT_CHARGING" xml:space="preserve"><value>ბარათით გადახდა ამჟამად მიუწვდომელია. გთხოვთ, აირჩიოთ გადახდის სხვა მეთოდი.</value></data>
+  <data name="Signup.Error.CARD_PAYMENTS_DISABLED" xml:space="preserve"><value>ბარათით გადახდა ამჟამად მიუწვდომელია. გთხოვთ, აირჩიოთ გადახდის სხვა მეთოდი.</value></data>
+  <data name="Signup.Error.CARD_DECLINED" xml:space="preserve"><value>თქვენი ბარათი უარყოფილია. გთხოვთ, შეამოწმოთ ბარათის მონაცემები ან გამოიყენოთ გადახდის სხვა მეთოდი.</value></data>
+  <data name="Signup.Error.DISCOUNT_CODES_DISABLED" xml:space="preserve"><value>ფასდაკლების კოდები ამჟამად მიუწვდომელია.</value></data>
+  <data name="Signup.Error.PAYMENT_METHOD_NOT_SUPPORTED" xml:space="preserve"><value>გთხოვთ, აირჩიოთ გადახდის მეთოდი.</value></data>
+  <data name="Signup.Error.TOKEN_BUSY" xml:space="preserve"><value>თქვენი ტოკენი ამჟამად გამოიყენება. გთხოვთ, სცადოთ ცოტა ხანში.</value></data>
+  <data name="Signup.Error.TOKEN_NOT_VALID" xml:space="preserve"><value>ეს ტოკენი ამ რეგისტრაციისთვის არ არის ვალიდური.</value></data>
+  <data name="Signup.Error.TOKEN_PRODUCT_MISMATCH" xml:space="preserve"><value>ეს ტოკენი არჩეულ პროდუქტებს არ მოიცავს. გთხოვთ, შეცვალოთ არჩევანი.</value></data>
+  <data name="Signup.Error.SIGNUP_NOT_FOUND" xml:space="preserve"><value>ეს რეგისტრაცია ვერ მოიძებნა. გთხოვთ, დაიწყოთ თავიდან.</value></data>
+  <data name="Signup.Error.NO_PRODUCTS_SELECTED" xml:space="preserve"><value>რეგისტრაციის დასრულებამდე აირჩიეთ მინიმუმ ერთი პროდუქტი.</value></data>
+  <data name="Signup.Error.NO_VALID_PRODUCTS" xml:space="preserve"><value>არჩეული პროდუქტებიდან არცერთი არ არის ხელმისაწვდომი. გთხოვთ, აირჩიოთ სხვა ვარიანტი.</value></data>
+  <data name="Signup.Error.PRODUCT_NOT_ALLOWED_IN_COUNTRY" xml:space="preserve"><value>არჩეული პროდუქტებიდან ერთი თქვენს ქვეყანაში მიუწვდომელია.</value></data>
+  <data name="Signup.Error.MEMBERSHIP_LEVEL_NOT_FOUND" xml:space="preserve"><value>არჩეული წევრობა მიუწვდომელია. გთხოვთ, აირჩიოთ სხვა გეგმა.</value></data>
+  <data name="Signup.Error.ORDER_ALREADY_SETTLED" xml:space="preserve"><value>ეს რეგისტრაცია უკვე გადახდილია, ამიტომ დამატებით არაფრის გადახდა არ გჭირდებათ.</value></data>
+  <data name="Signup.Error.IDENTITY_CREATE_FAILED" xml:space="preserve"><value>თქვენი ანგარიშის შექმნა ვერ მოხერხდა. გთხოვთ, შეამოწმოთ მონაცემები და სცადოთ თავიდან.</value></data>
+  <data name="Signup.Error.ENTRAX_NOT_AVAILABLE" xml:space="preserve"><value>რუბლით (SBP) გადახდა თქვენს ქვეყანაში მიუწვდომელია.</value></data>
+  <data name="Signup.Error.ENTRAX_UNAVAILABLE" xml:space="preserve"><value>SBP გადახდის შექმნა ამჟამად ვერ მოხერხდა. გთხოვთ, სცადოთ თავიდან ან აირჩიოთ გადახდის სხვა მეთოდი.</value></data>
+  <data name="Signup.Error.ENTRAX_IN_PROGRESS" xml:space="preserve"><value>თქვენი SBP გადახდა ჯერ კიდევ მზადდება. გთხოვთ, სცადოთ ცოტა ხანში.</value></data>
+  <data name="Signup.Error.ENTRAX_QR_ALREADY_ACTIVE" xml:space="preserve"><value>ამ რეგისტრაციისთვის სხვა ფანჯარაში უკვე აქტიური QR კოდი არსებობს.</value></data>
+  <data name="Signup.Error.ENTRAX_PAYMENT_CONFIRMING" xml:space="preserve"><value>ამ რეგისტრაციის SBP გადახდა მოწმდება; გთხოვთ, რამდენიმე წუთი მოიცადოთ და სცადოთ თავიდან.</value></data>
+  <data name="Signup.Error.ENTRAX_NOTHING_TO_PAY" xml:space="preserve"><value>ამ რეგისტრაციისთვის გადასახდელი არაფერია.</value></data>
+  <data name="Signup.Error.ENTRAX_PAYMENT_NOT_FOUND" xml:space="preserve"><value>ეს გადახდა ვერ მოიძებნა.</value></data>
+  <data name="Signup.Error.SBP_GENERIC" xml:space="preserve"><value>SBP გადახდის შექმნა ვერ მოხერხდა.</value></data>
+  <data name="Signup.Card.Error.Number" xml:space="preserve"><value>შეიყვანეთ ბარათის მოქმედი ნომერი (13-დან 19 ციფრამდე).</value></data>
+  <data name="Signup.Card.Error.Month" xml:space="preserve"><value>აირჩიეთ ბარათის ვადის თვე.</value></data>
+  <data name="Signup.Card.Error.Year" xml:space="preserve"><value>აირჩიეთ ბარათის ვადის წელი.</value></data>
+  <data name="Signup.Card.Error.Cvv" xml:space="preserve"><value>შეიყვანეთ ბარათის 3 ან 4-ციფრიანი უსაფრთხოების კოდი.</value></data>
+  <data name="Signup.Sbp.Title" xml:space="preserve"><value>გადაიხადეთ რუბლით SBP-ით</value></data>
+  <data name="Signup.Sbp.Scan" xml:space="preserve"><value>დაასკანერეთ QR კოდი თქვენი ბანკის აპლიკაციით ან გახსენით ბმული ტელეფონზე.</value></data>
+  <data name="Signup.Sbp.QrAlt" xml:space="preserve"><value>SBP გადახდის QR კოდი</value></data>
+  <data name="Signup.Sbp.OpenLink" xml:space="preserve"><value>გადახდის ბმულის გახსნა</value></data>
+  <data name="Signup.Sbp.Amount" xml:space="preserve"><value>გადასახდელი თანხა: {0} RUB (USD {1})</value></data>
+  <data name="Signup.Sbp.ExpiresIn" xml:space="preserve"><value>ამ QR კოდის ვადა იწურება {0}-ში.</value></data>
+  <data name="Signup.Sbp.Closing" xml:space="preserve"><value>ამ QR კოდის ვადა გავიდა; ბანკთან ვადასტურებთ — ნუ გადაიხდით. ამას რამდენიმე წუთი შეიძლება დასჭირდეს.</value></data>
+  <data name="Signup.Sbp.Waiting" xml:space="preserve"><value>ველოდებით თქვენს გადახდას…</value></data>
+  <data name="Signup.Sbp.Paid" xml:space="preserve"><value>გადახდა მიღებულია! თქვენი ანგარიში აქტიურია — შედით სისტემაში დასაწყებად.</value></data>
+  <data name="Signup.Sbp.Superseded" xml:space="preserve"><value>თქვენი რეგისტრაცია უკვე დასრულებულია — შედით სისტემაში დასაწყებად. ეს QR კოდი აღარ არის საჭირო, ნუ გადაიხდით.</value></data>
+  <data name="Signup.Sbp.Expired" xml:space="preserve"><value>ამ QR კოდის ვადა გავიდა, სანამ გადახდას მივიღებდით. თუ უკვე გადაიხადეთ, ხელახლა ნუ გადაიხდით: თქვენი ანგარიში გააქტიურდება, როგორც კი გადახდა ჩვენამდე მოაღწევს.</value></data>
+  <data name="Signup.Sbp.Failed" xml:space="preserve"><value>გადახდა არ განხორციელდა. შეგიძლიათ სცადოთ თავიდან ან აირჩიოთ გადახდის სხვა მეთოდი.</value></data>
+  <data name="Signup.Sbp.Review" xml:space="preserve"><value>თქვენი გადახდა მივიღეთ, მაგრამ ანგარიშის გააქტიურებამდე მისი გადამოწმებაა საჭირო. მხარდაჭერის გუნდი დაგიკავშირდებათ.</value></data>
+  <data name="Signup.Sbp.NewQr" xml:space="preserve"><value>ახალი QR კოდის გენერირება</value></data>
+  <data name="Signup.Sbp.OtherMethod" xml:space="preserve"><value>გადახდის სხვა მეთოდის არჩევა</value></data>
+  <data name="Lang.en" xml:space="preserve"><value>English</value></data>
+  <data name="Lang.es" xml:space="preserve"><value>Español</value></data>
+  <data name="Lang.pt" xml:space="preserve"><value>Português</value></data>
+  <data name="Lang.fr" xml:space="preserve"><value>Français</value></data>
+  <data name="Lang.it" xml:space="preserve"><value>Italiano</value></data>
+  <data name="Lang.de" xml:space="preserve"><value>Deutsch</value></data>
+  <data name="Lang.zh" xml:space="preserve"><value>中文</value></data>
+  <data name="Lang.kr" xml:space="preserve"><value>한국어</value></data>
+  <data name="Lang.ge" xml:space="preserve"><value>ქართული</value></data>
+  <data name="Language.Change" xml:space="preserve"><value>ენის შეცვლა</value></data>
+  <data name="Signup.NotFound" xml:space="preserve"><value>გვერდი ვერ მოიძებნა.</value></data>
+</root>

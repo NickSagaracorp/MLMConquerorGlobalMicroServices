@@ -1,7 +1,7 @@
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Localization;
 
-namespace MLMConquerorGlobalEdition.SharedComponents.Server.Services;
+namespace MLMConquerorGlobalEdition.SharedKernel.Server.Hosting;
 
 /// <summary>
 /// La cookie del idioma (<c>.AspNetCore.Culture</c>), con las mismas opciones en los tres sitios

@@ -91,7 +91,7 @@ Lo que quedó sin corregir tras los commits del 29-nov-2026, con el documento do
 | `CommissionPayoutJob` desregistrado | A propósito: el pago es manual desde el admin | [comisiones-general.md §11, punto 10](comisiones-general.md#11-dudas-y-riesgos-abiertos) |
 | El Boost sigue contando a quien cancela antes del cálculo de la semana | Solo se corrigió el reverso posterior al pago (23ce3cb) | [comisiones-boost.md, R4](comisiones-boost.md#riesgos-encontrados) |
 | Las partes retenidas del Boost llevan `EarnedDate` de la corrida, no del cierre de la semana | Pendiente; afecta recompras entre el cierre y una corrida tardía | [comisiones-boost.md, R7](comisiones-boost.md#riesgos-encontrados) |
-| Front del alta sin localización (textos solo en inglés) | Pendiente | [signup.md §10, punto 15](signup.md#10-riesgos-y-puntos-dudosos-detectados) |
+| Front del alta sin localización (textos solo en inglés) | CORREGIDO (29-nov): nueve idiomas, selector compartido y errores por código; quedan en inglés los nombres y descripciones de productos y países que vienen de la base | [signup.md §10, punto 15](signup.md#10-riesgos-y-puntos-dudosos-detectados) |
 
 Otros abiertos menores (filtros por nombre, restos de reglas repetidas, días del residual no recuperables, etc.) están en la sección de riesgos de cada documento.
 

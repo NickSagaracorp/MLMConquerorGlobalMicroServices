@@ -12,6 +12,7 @@
 @inject NavigationManager Navigation
 @inject IJSRuntime JS
 @inject ICardTokenizationService Tokenizer
+@inject IStringLocalizer<LiteResources> L
 
 <div class="theme-member">
 
@@ -30,8 +31,9 @@
                     <i class="ri-arrow-down-s-line"></i>
                 </button>
             }
+            <LanguageSwitcher ButtonCssClass="text-white" />
             <div class="d-flex align-items-center gap-1 secure-badge">
-                <span>Secure Enrollment</span>
+                <span>@L["Signup.SecureEnrollment"]</span>
                 <i class="ri-lock-2-line fs-5"></i>
             </div>
         </div>
@@ -53,14 +55,14 @@
             }
         </div>
         <div class="sponsor-info">
-            <p class="sponsor-label">Invited by</p>
+            <p class="sponsor-label">@L["Signup.Sponsor.InvitedBy"]</p>
             <p class="sponsor-name">@(_sponsor?.DisplayName ?? SponsorSlug)</p>
             @if (!string.IsNullOrEmpty(_sponsor?.ReplicateSiteSlug))
             {
                 <p class="sponsor-slug">mlmconqueror.com/@_sponsor.ReplicateSiteSlug</p>
             }
         </div>
-        <span class="sponsor-badge"><i class="ri-shield-check-line"></i> Verified</span>
+        <span class="sponsor-badge"><i class="ri-shield-check-line"></i> @L["Signup.Sponsor.Verified"]</span>
     </div>
 }
 
@@ -85,23 +87,23 @@
                     @if (_completedPendingCrypto)
                     {
                         <i class="ri-time-line success-check"></i>
-                        <h3 class="mt-3 mb-2">Thank you, @_completedEmail!</h3>
-                        <p class="text-muted mb-1">Your enrollment is registered.</p>
+                        <h3 class="mt-3 mb-2">@L["Signup.Done.ThankYou", _completedEmail ?? string.Empty]</h3>
+                        <p class="text-muted mb-1">@L["Signup.Done.CryptoRegisteredMember"]</p>
                         <p class="text-muted mb-4">
-                            Your membership activates as soon as we confirm your crypto transfer.
-                            We'll email you at <strong>@_completedEmail</strong> the moment it's done.
+                            @L["Signup.Done.CryptoActivates"]
+                            @LiteText.Slots(L["Signup.Done.CryptoEmail"].Value, LiteText.Strong(_completedEmail))
                         </p>
                     }
                     else
                     {
                         <i class="ri-checkbox-circle-fill success-check"></i>
-                        <h3 class="mt-3 mb-2">Welcome, @_completedEmail!</h3>
+                        <h3 class="mt-3 mb-2">@L["Signup.Done.Welcome", _completedEmail ?? string.Empty]</h3>
                         @if (_alreadyPaid)
                         {
-                            <p class="text-muted mb-1">This enrollment was already paid, so there is nothing else to pay.</p>
+                            <p class="text-muted mb-1">@L["Signup.Done.AlreadyPaid"]</p>
                         }
-                        <p class="text-muted mb-4">Your membership is active. Enjoy your exclusive benefits.</p>
-                        <a href="/login" class="btn btn-enroll px-5">Access My Account</a>
+                        <p class="text-muted mb-4">@L["Signup.Done.MemberActive"]</p>
+                        <a href="/login" class="btn btn-enroll px-5">@L["Signup.Done.AccessAccount"]</a>
                     }
                 </div>
             </div>
@@ -119,7 +121,7 @@
             <div class="section-card">
                 <div class="section-body text-center py-5">
                     <div class="spinner-border text-primary mb-3"></div>
-                    <p class="text-muted">Loading available plans for @_country…</p>
+                    <p class="text-muted">@L["Signup.Loading.Plans", _country]</p>
                 </div>
             </div>
         }
@@ -129,7 +131,7 @@
         @if (Locked)
         {
             <div class="alert alert-info mb-4" role="status">
-                Your account details are saved; to change them start a new signup.
+                @L["Signup.Locked.Note"]
             </div>
         }
 
@@ -138,14 +140,14 @@
             <div class="section-head">
                 <div class="section-icon"><i class="ri-vip-crown-line"></i></div>
                 <div>
-                    <h5 class="mb-0 fw-bold">Select your membership</h5>
-                    <small class="text-muted">Choose the plan that matches your travel lifestyle.</small>
+                    <h5 class="mb-0 fw-bold">@L["Signup.Membership.Title"]</h5>
+                    <small class="text-muted">@L["Signup.Membership.SubtitleMember"]</small>
                 </div>
             </div>
             <div class="section-body">
                 @if (_membershipProducts.Count == 0)
                 {
-                    <p class="text-muted small py-2">Loading options…</p>
+                    <p class="text-muted small py-2">@L["Signup.Membership.LoadingOptions"]</p>
                 }
                 @foreach (var p in _membershipProducts)
                 {
@@ -160,18 +162,18 @@
                                 <div class="flex-1">
                                     <div class="d-flex align-items-center gap-2 flex-wrap mb-1">
                                         <p class="plan-card__title mb-0">@p.Name</p>
-                                        <span class="plan-selected-chip"><i class="ri-check-fill"></i> Selected</span>
+                                        <span class="plan-selected-chip"><i class="ri-check-fill"></i> @L["Signup.Membership.Selected"]</span>
                                     </div>
                                     <p class="plan-card__subtitle">
                                         @if (p.SetupFee > 0)
                                         {
-                                            <span>@NumeroCorto.Monto(p.SetupFee) enrollment + @NumeroCorto.Monto(p.MonthlyFee) First month</span>
+                                            <span>@L["Signup.Membership.SetupPlusFirstMonth", Money(p.SetupFee), Money(p.MonthlyFee)]</span>
                                         }
                                         else
                                         {
-                                            <span>@NumeroCorto.Monto(p.MonthlyFee) First month</span>
+                                            <span>@L["Signup.Membership.FirstMonthOnly", Money(p.MonthlyFee)]</span>
                                         }
-                                        <br /><small>Then @NumeroCorto.Monto(p.MonthlyFee) / month</small>
+                                        <br /><small>@L["Signup.Membership.ThenMonthly", Money(p.MonthlyFee)]</small>
                                     </p>
                                 </div>
                                 @if (!string.IsNullOrEmpty(p.ImageUrl))
@@ -184,7 +186,7 @@
                             {
                                 <div class="plan-card__desc"><HtmlSaneado Html="@p.Description" /></div>
                             }
-                            <span class="price-chip">@NumeroCorto.Monto(p.Price) today</span>
+                            <span class="price-chip">@L["Signup.Membership.PriceToday", Money(p.Price)]</span>
                         </div>
                     </label>
                 }
@@ -192,7 +194,7 @@
                 <div class="text-center mt-3">
                     <button type="button" class="btn btn-link btn-sm text-muted" disabled="@Locked"
                             @onclick="() => _showNoMemberModal = true">
-                        Continue without a membership plan
+                        @L["Signup.Membership.ContinueWithout"]
                     </button>
                 </div>
             </div>
@@ -203,32 +205,32 @@
             <div class="section-head">
                 <div class="section-icon"><i class="ri-user-3-line"></i></div>
                 <div>
-                    <h5 class="mb-0 fw-bold">Personal Information</h5>
-                    <small class="text-muted">Your details stay private and secure.</small>
+                    <h5 class="mb-0 fw-bold">@L["Signup.Personal.TitleMember"]</h5>
+                    <small class="text-muted">@L["Signup.Personal.Subtitle"]</small>
                 </div>
             </div>
             <div class="section-body">
                 <div class="row g-3">
                     <div class="col-md-6">
                         <div class="form-floating">
-                            <input type="text" class="form-control" placeholder="First Name"
+                            <input type="text" class="form-control" placeholder="@L["Signup.Field.FirstName"]"
                                    value="@_firstName" @oninput="e => _firstName = e.Value?.ToString() ?? string.Empty" disabled="@Locked" />
-                            <label>First Name *</label>
+                            <label>@L["Signup.Field.FirstName"] *</label>
                         </div>
                     </div>
                     <div class="col-md-6">
                         <div class="form-floating">
-                            <input type="text" class="form-control" placeholder="Last Name"
+                            <input type="text" class="form-control" placeholder="@L["Signup.Field.LastName"]"
                                    value="@_lastName" @oninput="e => _lastName = e.Value?.ToString() ?? string.Empty" disabled="@Locked" />
-                            <label>Last Name *</label>
+                            <label>@L["Signup.Field.LastName"] *</label>
                         </div>
                     </div>
                     @if (IsUnitedStates(_country))
                     {
                         <div class="col-md-6">
                             <div class="form-floating">
-                                <input type="text" class="form-control" placeholder="SSN" @bind="_ssn" disabled="@Locked" />
-                                <label>SSN *</label>
+                                <input type="text" class="form-control" placeholder="@L["Signup.Field.Ssn"]" @bind="_ssn" disabled="@Locked" />
+                                <label>@L["Signup.Field.Ssn"] *</label>
                             </div>
                         </div>
                     }
@@ -241,8 +243,8 @@
             <div class="section-head">
                 <div class="section-icon"><i class="ri-contacts-book-2-line"></i></div>
                 <div>
-                    <h5 class="mb-0 fw-bold">Contact Info</h5>
-                    <small class="text-muted">Use a valid email and phone number.</small>
+                    <h5 class="mb-0 fw-bold">@L["Signup.Contact.Title"]</h5>
+                    <small class="text-muted">@L["Signup.Contact.Subtitle"]</small>
                 </div>
             </div>
             <div class="section-body">
@@ -260,7 +262,7 @@
                         </div>
                     </div>
                     <div class="col-md-6">
-                        <label class="form-label text-secondary small">Cell Phone</label>
+                        <label class="form-label text-secondary small">@L["Signup.Field.CellPhone"]</label>
                         <div class="input-group country-line">
                             <select class="form-select country-code" @bind="_cellCountryCode" disabled="@Locked">
                                 @foreach (var c in _countryData.Where(x => x.PhoneCode != null))
@@ -276,28 +278,28 @@
                             <input type="email" class="form-control @(_emailMismatch ? "is-invalid" : "")"
                                    placeholder="name@example.com"
                                    value="@_email" @oninput="OnEmailInput" disabled="@Locked" />
-                            <label>Email *</label>
-                            <div class="invalid-feedback">Emails do not match.</div>
+                            <label>@L["Signup.Field.Email"] *</label>
+                            <div class="invalid-feedback">@L["Signup.Validation.EmailsDoNotMatch"]</div>
                         </div>
                     </div>
                     <div class="col-md-6">
                         <div class="form-floating">
                             <input type="email" class="form-control @(_emailMismatch ? "is-invalid" : "")"
-                                   placeholder="Repeat email"
+                                   placeholder="@L["Signup.Field.RepeatEmail"]"
                                    value="@_email2" @oninput="OnEmail2Input" disabled="@Locked" />
-                            <label>Confirm Email *</label>
+                            <label>@L["Signup.Field.ConfirmEmail"] *</label>
                         </div>
                     </div>
                     <div class="col-md-8">
                         <div class="form-floating">
-                            <input type="text" class="form-control" placeholder="Address" @bind="_address" disabled="@Locked" />
-                            <label>Address</label>
+                            <input type="text" class="form-control" placeholder="@L["Signup.Field.Address"]" @bind="_address" disabled="@Locked" />
+                            <label>@L["Signup.Field.Address"]</label>
                         </div>
                     </div>
                     <div class="col-md-4">
                         <div class="form-floating">
-                            <input type="text" class="form-control" placeholder="City" @bind="_city" disabled="@Locked" />
-                            <label>City</label>
+                            <input type="text" class="form-control" placeholder="@L["Signup.Field.City"]" @bind="_city" disabled="@Locked" />
+                            <label>@L["Signup.Field.City"]</label>
                         </div>
                     </div>
                     <div class="col-md-6">
@@ -306,19 +308,19 @@
                                     value="@_country"
                                     disabled="@Locked"
                                     @onchange="OnCountryChange">
-                                <option value="">— Select Country —</option>
+                                <option value="">@L["Signup.Field.SelectCountry"]</option>
                                 @foreach (var ct in _countryData)
                                 {
                                     <option value="@ct.NameEn">@ct.FlagEmoji @ct.NameEn</option>
                                 }
                             </select>
-                            <label>Country *</label>
+                            <label>@L["Signup.Field.Country"] *</label>
                         </div>
                     </div>
                     <div class="col-md-3">
                         <div class="form-floating">
-                            <input type="text" class="form-control" placeholder="Postal Code" @bind="_postalCode" disabled="@Locked" />
-                            <label>Postal Code</label>
+                            <input type="text" class="form-control" placeholder="@L["Signup.Field.PostalCode"]" @bind="_postalCode" disabled="@Locked" />
+                            <label>@L["Signup.Field.PostalCode"]</label>
                         </div>
                     </div>
                     <div class="col-md-3">
@@ -326,7 +328,7 @@
                             @if (CountryHasStates(_countryIso2))
                             {
                                 <select class="form-select" disabled="@Locked" @bind="_province">
-                                    <option value="">— State —</option>
+                                    <option value="">@L["Signup.Field.SelectState"]</option>
                                     @foreach (var pr in GetProvinces(_countryIso2))
                                     {
                                         <option value="@pr">@pr</option>
@@ -335,10 +337,10 @@
                             }
                             else
                             {
-                                <input type="text" class="form-control" placeholder="State / Province"
+                                <input type="text" class="form-control" placeholder="@L["Signup.Field.StateProvince"]"
                                        value="@_province" @oninput="e => _province = e.Value?.ToString() ?? string.Empty" disabled="@Locked" />
                             }
-                            <label>State / Province</label>
+                            <label>@L["Signup.Field.StateProvince"]</label>
                         </div>
                     </div>
                 </div>
@@ -346,19 +348,19 @@
                 <hr class="my-4" />
                 <div class="row g-3 align-items-center">
                     <div class="col-lg-7">
-                        <p class="mb-0 fw-semibold">Same billing address?</p>
+                        <p class="mb-0 fw-semibold">@L["Signup.Billing.SameQuestion"]</p>
                     </div>
                     <div class="col-lg-5">
                         <div class="d-flex gap-4">
                             <div class="form-check">
                                 <input class="form-check-input" type="radio" name="billingSame"
                                        checked="@_billingSame" @onchange="() => _billingSame = true" />
-                                <label class="form-check-label">Yes</label>
+                                <label class="form-check-label">@L["Signup.Common.Yes"]</label>
                             </div>
                             <div class="form-check">
                                 <input class="form-check-input" type="radio" name="billingSame"
                                        checked="@(!_billingSame)" @onchange="() => _billingSame = false" />
-                                <label class="form-check-label">No</label>
+                                <label class="form-check-label">@L["Signup.Common.No"]</label>
                             </div>
                         </div>
                     </div>
@@ -369,19 +371,19 @@
                     <div class="row g-3 mt-2">
                         <div class="col-12 text-end">
                             <button type="button" class="btn btn-sm btn-outline-secondary" @onclick="CopyContactToBilling">
-                                Copy from above
+                                @L["Signup.Billing.CopyFromAbove"]
                             </button>
                         </div>
                         <div class="col-md-8">
                             <div class="form-floating">
-                                <input type="text" class="form-control" placeholder="Billing Address" @bind="_billAddress" />
-                                <label>Billing Address</label>
+                                <input type="text" class="form-control" placeholder="@L["Signup.Billing.Address"]" @bind="_billAddress" />
+                                <label>@L["Signup.Billing.Address"]</label>
                             </div>
                         </div>
                         <div class="col-md-4">
                             <div class="form-floating">
-                                <input type="text" class="form-control" placeholder="City" @bind="_billCity" />
-                                <label>City</label>
+                                <input type="text" class="form-control" placeholder="@L["Signup.Field.City"]" @bind="_billCity" />
+                                <label>@L["Signup.Field.City"]</label>
                             </div>
                         </div>
                         <div class="col-md-6">
@@ -389,19 +391,19 @@
                                 <select class="form-select"
                                         value="@_billCountry"
                                         @onchange="e => { _billCountry = e.Value?.ToString() ?? string.Empty; _billCountryIso2 = _countryData.FirstOrDefault(x => x.NameEn == _billCountry)?.Iso2 ?? string.Empty; if (!CountryHasStates(_billCountryIso2)) _billProvince = string.Empty; }">
-                                    <option value="">— Country —</option>
+                                    <option value="">@L["Signup.Field.CountryOption"]</option>
                                     @foreach (var ct in _countryData)
                                     {
                                         <option value="@ct.NameEn">@ct.FlagEmoji @ct.NameEn</option>
                                     }
                                 </select>
-                                <label>Country</label>
+                                <label>@L["Signup.Field.Country"]</label>
                             </div>
                         </div>
                         <div class="col-md-3">
                             <div class="form-floating">
-                                <input type="text" class="form-control" placeholder="Postal Code" @bind="_billPostal" />
-                                <label>Postal Code</label>
+                                <input type="text" class="form-control" placeholder="@L["Signup.Field.PostalCode"]" @bind="_billPostal" />
+                                <label>@L["Signup.Field.PostalCode"]</label>
                             </div>
                         </div>
                         <div class="col-md-3">
@@ -409,7 +411,7 @@
                                 @if (CountryHasStates(_billCountryIso2))
                                 {
                                     <select class="form-select" @bind="_billProvince">
-                                        <option value="">— State —</option>
+                                        <option value="">@L["Signup.Field.SelectState"]</option>
                                         @foreach (var pr in GetProvinces(_billCountryIso2))
                                         {
                                             <option value="@pr">@pr</option>
@@ -418,10 +420,10 @@
                                 }
                                 else
                                 {
-                                    <input type="text" class="form-control" placeholder="State"
+                                    <input type="text" class="form-control" placeholder="@L["Signup.Field.State"]"
                                            value="@_billProvince" @oninput="e => _billProvince = e.Value?.ToString() ?? string.Empty" />
                                 }
-                                <label>State</label>
+                                <label>@L["Signup.Field.State"]</label>
                             </div>
                         </div>
                     </div>
@@ -434,17 +436,17 @@
             <div class="section-head">
                 <div class="section-icon"><i class="ri-lock-password-line"></i></div>
                 <div>
-                    <h5 class="mb-0 fw-bold">Create your Password</h5>
-                    <small class="text-muted">Choose a strong, secure password.</small>
+                    <h5 class="mb-0 fw-bold">@L["Signup.Password.TitleMember"]</h5>
+                    <small class="text-muted">@L["Signup.Password.SubtitleMember"]</small>
                 </div>
             </div>
             <div class="section-body">
                 <div class="row g-3">
                     <div class="col-md-6">
-                        <label class="form-label text-secondary small">Password *</label>
+                        <label class="form-label text-secondary small">@L["Signup.Field.Password"] *</label>
                         <div class="input-group">
                             <input type="@(_showPwd ? "text" : "password")" class="form-control"
-                                   placeholder="Create a password"
+                                   placeholder="@L["Signup.Field.CreatePassword"]"
                                    value="@_password" @oninput="OnPasswordInput" disabled="@Locked" />
                             <button class="btn btn-outline-secondary" type="button" @onclick="() => _showPwd = !_showPwd">
                                 <i class="@(_showPwd ? "ri-eye-off-line" : "ri-eye-line")"></i>
@@ -454,27 +456,27 @@
                             <div class="progress" style="height:6px">
                                 <div class="progress-bar @PwdStrengthClass" style="width:@(PwdStrengthPct)%"></div>
                             </div>
-                            <small class="text-muted">Strength: @PwdStrengthLabel</small>
+                            <small class="text-muted">@L["Signup.Password.Strength", PwdStrengthLabel]</small>
                         </div>
                     </div>
                     <div class="col-md-6">
-                        <label class="form-label text-secondary small">Confirm Password *</label>
+                        <label class="form-label text-secondary small">@L["Signup.Field.ConfirmPassword"] *</label>
                         <div class="input-group">
                             <input type="@(_showPwd2 ? "text" : "password")"
                                    class="form-control @(PasswordMismatch ? "is-invalid" : "")"
-                                   placeholder="Repeat password"
+                                   placeholder="@L["Signup.Field.RepeatPassword"]"
                                    value="@_password2" @oninput="OnPassword2Input" disabled="@Locked" />
                             <button class="btn btn-outline-secondary" type="button" @onclick="() => _showPwd2 = !_showPwd2">
                                 <i class="@(_showPwd2 ? "ri-eye-off-line" : "ri-eye-line")"></i>
                             </button>
-                            <div class="invalid-feedback">Passwords do not match.</div>
+                            <div class="invalid-feedback">@L["Signup.Validation.PasswordsDoNotMatch"]</div>
                         </div>
                         <div class="d-flex gap-2 mt-2">
                             <button type="button" class="btn btn-sm btn-outline-secondary" disabled="@Locked" @onclick="GeneratePassword">
-                                Generate
+                                @L["Signup.Password.Generate"]
                             </button>
                             <button type="button" class="btn btn-sm btn-outline-secondary" @onclick="CopyPassword">
-                                @_copyBtnText
+                                @(_copyBtnText ?? L["Signup.Password.Copy"].Value)
                             </button>
                         </div>
                     </div>
@@ -487,19 +489,19 @@
             <div class="section-head">
                 <div class="section-icon"><i class="ri-bank-card-line"></i></div>
                 <div>
-                    <h5 class="mb-0 fw-bold">Payment Info</h5>
-                    <small class="text-muted">Choose how you'd like to pay.</small>
+                    <h5 class="mb-0 fw-bold">@L["Signup.Payment.Title"]</h5>
+                    <small class="text-muted">@L["Signup.Payment.Subtitle"]</small>
                 </div>
             </div>
             <div class="section-body">
 
                 <div class="row g-3 align-items-end mb-4">
                     <div class="col-md-6">
-                        <label class="form-label text-secondary small">Coupon Code</label>
-                        <input type="text" class="form-control" placeholder="Enter code" @bind="_couponCode" />
+                        <label class="form-label text-secondary small">@L["Signup.Coupon.Label"]</label>
+                        <input type="text" class="form-control" placeholder="@L["Signup.Coupon.Placeholder"]" @bind="_couponCode" />
                     </div>
                     <div class="col-md-3">
-                        <button type="button" class="btn btn-outline-secondary w-100" @onclick="ApplyCoupon">Apply</button>
+                        <button type="button" class="btn btn-outline-secondary w-100" @onclick="ApplyCoupon">@L["Signup.Coupon.Apply"]</button>
                     </div>
                     <div class="col-md-3">
                         <small class="@_couponMsgClass">@_couponMsg</small>
@@ -513,20 +515,20 @@
                         <li class="nav-item">
                             <button class="nav-link @(_paymentTab == SignupPaymentTabs.Card ? "active" : "")" type="button"
                                     @onclick="() => _paymentTab = SignupPaymentTabs.Card">
-                                <i class="ri-bank-card-2-line me-1"></i>Credit Card
+                                <i class="ri-bank-card-2-line me-1"></i>@L["Signup.Tab.CreditCard"]
                             </button>
                         </li>
                     }
                     <li class="nav-item">
                         <button class="nav-link @(_paymentTab == "token" ? "active" : "")" type="button"
                                 @onclick='() => _paymentTab = "token"'>
-                            <i class="ri-key-line me-1"></i>Token
+                            <i class="ri-key-line me-1"></i>@L["Signup.Tab.Token"]
                         </button>
                     </li>
                     <li class="nav-item">
                         <button class="nav-link @(_paymentTab == "crypto" ? "active" : "")" type="button"
                                 @onclick='() => _paymentTab = "crypto"'>
-                            <i class="ri-bit-coin-line me-1"></i>Crypto
+                            <i class="ri-bit-coin-line me-1"></i>@L["Signup.Tab.Crypto"]
                         </button>
                     </li>
                     @if (EntraxOffered)
@@ -534,7 +536,7 @@
                         <li class="nav-item">
                             <button class="nav-link @(_paymentTab == "entrax" ? "active" : "")" type="button"
                                     @onclick='() => _paymentTab = "entrax"'>
-                                <i class="ri-qr-code-line me-1"></i>Rubles (SBP)
+                                <i class="ri-qr-code-line me-1"></i>@L["Signup.Tab.Sbp"]
                             </button>
                         </li>
                     }
@@ -545,18 +547,18 @@
                     <div class="row g-3">
                         <div class="col-md-6">
                             <div class="form-floating">
-                                <input type="text" class="form-control" placeholder="First Name" @bind="_ccFirst" />
-                                <label>First Name on Card</label>
+                                <input type="text" class="form-control" placeholder="@L["Signup.Field.FirstName"]" @bind="_ccFirst" />
+                                <label>@L["Signup.Card.FirstNameOnCard"]</label>
                             </div>
                         </div>
                         <div class="col-md-6">
                             <div class="form-floating">
-                                <input type="text" class="form-control" placeholder="Last Name" @bind="_ccLast" />
-                                <label>Last Name on Card</label>
+                                <input type="text" class="form-control" placeholder="@L["Signup.Field.LastName"]" @bind="_ccLast" />
+                                <label>@L["Signup.Card.LastNameOnCard"]</label>
                             </div>
                         </div>
                         <div class="col-lg-8">
-                            <label class="form-label text-secondary small">Card Number</label>
+                            <label class="form-label text-secondary small">@L["Signup.Card.Number"]</label>
                             <div class="input-group">
                                 <input type="@(_showCcNum ? "text" : "password")" class="form-control"
                                        inputmode="numeric" placeholder="1234 5678 9012 3456"
@@ -568,7 +570,7 @@
                             </div>
                         </div>
                         <div class="col-lg-4">
-                            <label class="form-label text-secondary small">CVV</label>
+                            <label class="form-label text-secondary small">@L["Signup.Card.Cvv"]</label>
                             <div class="input-group">
                                 <input type="@(_showCcv ? "text" : "password")" class="form-control"
                                        inputmode="numeric" placeholder="123" @bind="_ccCvv" />
@@ -578,11 +580,11 @@
                             </div>
                         </div>
                         <div class="col-md-6">
-                            <label class="form-label text-secondary small">Expiration</label>
+                            <label class="form-label text-secondary small">@L["Signup.Card.Expiration"]</label>
                             <div class="row g-2">
                                 <div class="col-6">
                                     <select class="form-select" @bind="_ccExpMonth">
-                                        <option value="0">Month</option>
+                                        <option value="0">@L["Signup.Card.Month"]</option>
                                         @for (int m = 1; m <= 12; m++)
                                         {
                                             var mo = m;
@@ -592,7 +594,7 @@
                                 </div>
                                 <div class="col-6">
                                     <select class="form-select" @bind="_ccExpYear">
-                                        <option value="0">Year</option>
+                                        <option value="0">@L["Signup.Card.Year"]</option>
                                         @for (int y = DateTime.Now.Year; y <= DateTime.Now.Year + 12; y++)
                                         {
                                             var yr = y;
@@ -607,19 +609,19 @@
 
                 @if (_paymentTab == "token")
                 {
-                    <p class="text-muted small mb-2">Enter the token provided by your ambassador. Tokens are non-refundable.</p>
+                    <p class="text-muted small mb-2">@L["Signup.Token.HintMember"]</p>
                     <div class="row g-3">
                         <div class="col-md-6">
                             <div class="form-floating">
                                 <input type="text" class="form-control" placeholder="TOKEN-XXXX"
                                        value="@_payToken" @oninput="OnTokenInput" />
-                                <label>Token Code</label>
+                                <label>@L["Signup.Token.Code"]</label>
                             </div>
                             @if (_tokenStatus == "validating")
                             {
                                 <div class="d-flex align-items-center gap-2 mt-2 small text-muted">
                                     <span class="spinner-border spinner-border-sm"></span>
-                                    <span>Validating…</span>
+                                    <span>@L["Signup.Token.Validating"]</span>
                                 </div>
                             }
                             else if (_tokenStatus == "valid")
@@ -632,7 +634,7 @@
                                     @if (_tokenAllowedProductNames is { Count: > 0 })
                                     {
                                         <div class="d-flex flex-wrap gap-1 mt-1">
-                                            <small class="text-muted me-1">Token covers:</small>
+                                            <small class="text-muted me-1">@L["Signup.Token.Covers"]</small>
                                             @foreach (var name in _tokenAllowedProductNames)
                                             {
                                                 <span class="badge rounded-pill bg-success-subtle text-success border border-success-subtle">@name</span>
@@ -658,9 +660,13 @@
                 @if (_paymentTab == "crypto")
                 {
                     <div class="py-4">
-                        <CryptoDepositPicker Addresses="_cryptoDeposits" @bind-Currency="_cryptoCurrency" InputId="member-crypto">
+                        <CryptoDepositPicker Addresses="_cryptoDeposits" @bind-Currency="_cryptoCurrency" InputId="member-crypto"
+                                             UnavailableText="@L["Signup.Crypto.Unavailable"]"
+                                             CurrencyLabel="@L["Signup.Crypto.Currency"]"
+                                             SendToText="@L["Signup.Crypto.SendTo"]"
+                                             NetworkText="@L["Signup.Crypto.Network"]">
                             <p class="small text-muted mb-0">
-                                Your membership activates once we confirm the transfer — usually within one business day.
+                                @L["Signup.Crypto.NoteMember"]
                             </p>
                         </CryptoDepositPicker>
                     </div>
@@ -670,9 +676,7 @@
                 {
                     <div class="py-4">
                         <p class="small text-muted mb-0">
-                            Pay in rubles through the Russian Fast Payment System (SBP). After you click Join Now we'll show
-                            a QR code for @NumeroCorto.Monto(AmountToday) converted to rubles at the current rate. Your membership
-                            activates as soon as the payment arrives.
+                            @L["Signup.Sbp.NoteMember", Money(AmountToday)]
                         </p>
                     </div>
                 }
@@ -681,16 +685,16 @@
 
                 <div class="captcha-placeholder d-flex align-items-center gap-2 mb-3">
                     <i class="ri-shield-check-line"></i>
-                    <span>reCAPTCHA verification (to be configured)</span>
+                    <span>@L["Signup.Captcha.Placeholder"]</span>
                 </div>
 
                 <div class="form-check mb-3">
                     <input class="form-check-input" type="checkbox" id="agreeTermsMember" @bind="_agreedTerms" />
                     <label class="form-check-label small" for="agreeTermsMember">
-                        I have read and agree to the
-                        <a href="#" target="_blank" rel="noopener">Member Agreement</a>,
-                        <a href="#" target="_blank" rel="noopener">Privacy Policy</a>, and
-                        <a href="#" target="_blank" rel="noopener">Terms of Service</a>.
+                        @LiteText.Slots(L["Signup.Terms.Member"].Value,
+                            LiteText.Link(L["Signup.Terms.MemberAgreement"]),
+                            LiteText.Link(L["Signup.Terms.PrivacyPolicy"]),
+                            LiteText.Link(L["Signup.Terms.TermsOfService"]))
                     </label>
                 </div>
 
@@ -702,19 +706,19 @@
                         {
                             <span class="spinner-border spinner-border-sm me-2"></span>
                         }
-                        Join Now — @NumeroCorto.Monto(AmountToday)
+                        @L["Signup.Join.Button", Money(AmountToday)]
                     </button>
                 </div>
 
                 @if (_paymentTab == "token" && _tokenValid)
                 {
                     <p class="text-center mt-2 mb-0 small slug-ok fw-semibold">
-                        <i class="ri-checkbox-circle-fill me-1"></i>Token will cover full payment — no charge
+                        <i class="ri-checkbox-circle-fill me-1"></i>@L["Signup.Token.CoversFullPayment"]
                     </p>
                 }
 
                 <p class="text-center mt-3 mb-0">
-                    <small class="text-muted"><i class="ri-lock-2-line me-1"></i>256-bit encrypted · Secure checkout</small>
+                    <small class="text-muted"><i class="ri-lock-2-line me-1"></i>@L["Signup.Join.SecureCheckout"]</small>
                 </p>
             </div>
         </div>
@@ -729,7 +733,7 @@
         <div class="pricing-sidebar">
             <div class="pricing-sidebar__head">
                 <i class="ri-receipt-line"></i>
-                Order Summary
+                @L["Signup.Summary.Title"]
             </div>
             <div class="pricing-sidebar__body">
                 @{
@@ -740,39 +744,39 @@
                     @* Lo que se cobra hoy es alta + primera mensualidad (decisión de Nick): el mismo total que suma el pedido. *@
                     <div class="pricing-sidebar__line">
                         <span class="label fw-semibold">@selectedProduct.Name</span>
-                        <span class="amount">@NumeroCorto.Monto(selectedProduct.Price)</span>
+                        <span class="amount">@Money(selectedProduct.Price)</span>
                     </div>
                     @if (selectedProduct.SetupFee > 0)
                     {
                         <div class="pricing-sidebar__line small text-muted">
-                            <span class="label ps-2">Enrollment fee</span>
-                            <span class="amount">@NumeroCorto.Monto(selectedProduct.SetupFee)</span>
+                            <span class="label ps-2">@L["Signup.Summary.EnrollmentFee"]</span>
+                            <span class="amount">@Money(selectedProduct.SetupFee)</span>
                         </div>
                     }
                     <div class="pricing-sidebar__line small text-muted">
-                        <span class="label ps-2">First month</span>
-                        <span class="amount">@NumeroCorto.Monto(selectedProduct.MonthlyFee)</span>
+                        <span class="label ps-2">@L["Signup.Summary.FirstMonth"]</span>
+                        <span class="amount">@Money(selectedProduct.MonthlyFee)</span>
                     </div>
                     <div class="pricing-sidebar__line">
-                        <span class="label">Monthly recurring</span>
-                        <span class="amount">@NumeroCorto.Monto(selectedProduct.MonthlyFee)/mo</span>
+                        <span class="label">@L["Signup.Summary.MonthlyRecurring"]</span>
+                        <span class="amount">@L["Signup.Summary.PerMonth", Money(selectedProduct.MonthlyFee)]</span>
                     </div>
                 }
                 else
                 {
                     <div class="pricing-sidebar__line">
-                        <span class="label text-muted">No membership selected</span>
+                        <span class="label text-muted">@L["Signup.Summary.NoMembership"]</span>
                         <span class="amount">—</span>
                     </div>
                 }
 
                 <div class="pricing-sidebar__total">
-                    <span>Due today</span>
-                    <span class="total-amount">@NumeroCorto.Monto(AmountToday)</span>
+                    <span>@L["Signup.Summary.DueToday"]</span>
+                    <span class="total-amount">@Money(AmountToday)</span>
                 </div>
                 <p class="pricing-sidebar__note">
-                    Secure, encrypted checkout.<br />
-                    Cancel anytime after initial period.
+                    @L["Signup.Summary.SecureCheckout"]<br />
+                    @L["Signup.Summary.CancelAnytime"]
                 </p>
             </div>
         </div>
@@ -789,9 +793,9 @@
                 <div class="modal-header border-0 pb-0">
                     <div class="w-100 text-center">
                         <h5 class="modal-title fw-bold mb-1">
-                            <i class="ri-earth-line me-2 text-primary"></i>Select Your Country
+                            <i class="ri-earth-line me-2 text-primary"></i>@L["Signup.CountryModal.Title"]
                         </h5>
-                        <p class="text-muted small mb-0">Choose the country where you will be enrolling.</p>
+                        <p class="text-muted small mb-0">@L["Signup.CountryModal.Subtitle"]</p>
                     </div>
                     @if (!string.IsNullOrEmpty(_country))
                     {
@@ -801,7 +805,7 @@
                 </div>
                 <div class="modal-body pt-3">
                     <div class="mb-3">
-                        <input class="form-control" placeholder="🔍 Search country…"
+                        <input class="form-control" placeholder="🔍 @L["Signup.CountryModal.SearchPlaceholder"]"
                                @bind="_countrySearch" @bind:event="oninput" />
                     </div>
                     @{
@@ -812,7 +816,7 @@
                     }
                     @if (!filtered.Any())
                     {
-                        <p class="text-center text-muted py-4">No countries found matching "@_countrySearch".</p>
+                        <p class="text-center text-muted py-4">@L["Signup.CountryModal.NoResults", _countrySearch]</p>
                     }
                     else
                     {
@@ -845,24 +849,24 @@
             <div class="modal-content border-0 rounded-4 shadow-lg">
                 <div class="modal-header border-0">
                     <h5 class="modal-title fw-bold text-warning">
-                        <i class="ri-error-warning-line me-2"></i>No Membership Selected
+                        <i class="ri-error-warning-line me-2"></i>@L["Signup.NoMembership.Title"]
                     </h5>
                     <button type="button" class="btn-close" @onclick="() => _showNoMemberModal = false"></button>
                 </div>
                 <div class="modal-body">
-                    <p>You are choosing to enroll <strong>without a membership plan</strong>.</p>
+                    <p>@LiteText.Slots(L["Signup.NoMembership.Choosing"].Value, LiteText.Strong(L["Signup.NoMembership.WithoutPlan"]))</p>
                     <div class="alert alert-warning">
                         <i class="ri-alert-line me-2"></i>
-                        <strong>Important:</strong> Enrolling without a membership level makes you <strong>ineligible to earn commissions</strong> until you activate a membership.
+                        @LiteText.Slots(L["Signup.NoMembership.Warning"].Value, LiteText.Strong(L["Signup.NoMembership.Important"]), LiteText.Strong(L["Signup.NoMembership.Ineligible"]))
                     </div>
-                    <p class="text-muted small">You can always add a membership later from your BizCenter.</p>
+                    <p class="text-muted small">@L["Signup.NoMembership.AddLater"]</p>
                 </div>
                 <div class="modal-footer border-0">
                     <button class="btn btn-secondary" @onclick="() => _showNoMemberModal = false">
-                        Go Back — Choose a Plan
+                        @L["Signup.NoMembership.GoBack"]
                     </button>
                     <button class="btn btn-warning" @onclick="() => { _selectedMembershipProductId = null; _skipMembershipValidation = true; _showNoMemberModal = false; }">
-                        Continue Without Membership
+                        @L["Signup.NoMembership.Continue"]
                     </button>
                 </div>
             </div>
@@ -875,7 +879,7 @@
     <div class="join-footer__grid">
         <div>
             <span class="d-block fw-bold text-white fs-5 mb-3">MLM Conqueror</span>
-            <p style="font-size:.75rem;letter-spacing:.06em;color:var(--footer-dim);margin:0 0 8px">FOLLOW US</p>
+            <p style="font-size:.75rem;letter-spacing:.06em;color:var(--footer-dim);margin:0 0 8px">@L["Signup.Footer.FollowUs"]</p>
             <div class="join-footer__social">
                 <a href="#" aria-label="Facebook"><i class="ri-facebook-fill"></i></a>
                 <a href="#" aria-label="Instagram"><i class="ri-instagram-line"></i></a>
@@ -885,21 +889,21 @@
             </div>
         </div>
         <div>
-            <h6><i class="ri-map-pin-2-fill"></i> Hong Kong</h6>
+            <h6><i class="ri-map-pin-2-fill"></i> @L["Signup.Footer.HongKong"]</h6>
             <address>Suite C, Level 7, World Trust Tower<br />50 Stanley Street, Central</address>
-            <h6 class="mt-3"><i class="ri-map-pin-2-fill"></i> United States</h6>
+            <h6 class="mt-3"><i class="ri-map-pin-2-fill"></i> @L["Signup.Footer.UnitedStates"]</h6>
             <address>300 SE 2nd Street, Suite 600<br />Fort Lauderdale, FL 33301</address>
         </div>
         <div>
-            <h6><i class="ri-map-pin-2-fill"></i> Dubai</h6>
+            <h6><i class="ri-map-pin-2-fill"></i> @L["Signup.Footer.Dubai"]</h6>
             <address>2001-36 Prime Tower, 20th Floor<br />Burj Khalifa Street, Business Bay</address>
-            <h6 class="mt-3"><i class="ri-map-pin-2-fill"></i> United Kingdom</h6>
+            <h6 class="mt-3"><i class="ri-map-pin-2-fill"></i> @L["Signup.Footer.UnitedKingdom"]</h6>
             <address>637 Oxford Road<br />Reading, Berkshire RG30 1HP</address>
         </div>
         <div>
-            <h6><i class="ri-map-pin-2-fill"></i> France</h6>
+            <h6><i class="ri-map-pin-2-fill"></i> @L["Signup.Footer.France"]</h6>
             <address>46 bis Av. du Maine<br />Paris, 75015</address>
-            <h6 class="mt-3"><i class="ri-customer-service-2-fill"></i> Support</h6>
+            <h6 class="mt-3"><i class="ri-customer-service-2-fill"></i> @L["Signup.Footer.Support"]</h6>
             <p style="font-size:.85rem;margin-bottom:4px">
                 <i class="ri-phone-line"></i>
                 <a href="tel:+19543618134">+1 954-361-8134</a>
@@ -911,11 +915,11 @@
         </div>
     </div>
     <div class="join-footer__meta">
-        <p class="join-footer__copy">©2013–2025 MLM Conqueror. All rights reserved.</p>
+        <p class="join-footer__copy">@L["Signup.Footer.Copyright"]</p>
         <ul class="join-footer__links">
-            <li><a href="#">Terms of Use</a></li>
-            <li><a href="#">Cookie Settings</a></li>
-            <li><a href="#">Income Disclosure</a></li>
+            <li><a href="#">@L["Signup.Footer.TermsOfUse"]</a></li>
+            <li><a href="#">@L["Signup.Footer.CookieSettings"]</a></li>
+            <li><a href="#">@L["Signup.Footer.IncomeDisclosure"]</a></li>
         </ul>
     </div>
 </footer>
@@ -971,7 +975,7 @@
     private string _password2   = string.Empty;
     private bool   _showPwd;
     private bool   _showPwd2;
-    private string _copyBtnText = "Copy";
+    private string? _copyBtnText;   // null = el texto "Copiar" del idioma; "Copiado" unos instantes
 
     // ── Payment ───────────────────────────────────────────────────────────────
     // Nunca la tarjeta antes de saber si el servidor la ofrece: se elige al leer payment-options.
@@ -1072,12 +1076,13 @@
     private string PwdStrengthClass => PwdStrengthPct < 30 ? "bg-danger"
                                      : PwdStrengthPct < 60 ? "bg-warning"
                                      : PwdStrengthPct < 80 ? "bg-info"
-                                     :                        "bg-success";
+                                     :                        "bg-success";    private string PwdStrengthLabel => PwdStrengthPct < 30 ? L["Signup.Password.Weak"].Value
+                                     : PwdStrengthPct < 60 ? L["Signup.Password.Fair"].Value
+                                     : PwdStrengthPct < 80 ? L["Signup.Password.Good"].Value
+                                     :                        L["Signup.Password.Strong"].Value;
 
-    private string PwdStrengthLabel => PwdStrengthPct < 30 ? "Weak"
-                                     : PwdStrengthPct < 60 ? "Fair"
-                                     : PwdStrengthPct < 80 ? "Good"
-                                     :                        "Strong";
+    /// <summary>Un monto en dolares con el formato (separadores y posicion del simbolo) del idioma de la pantalla.</summary>
+    private static string Money(decimal value) => NumeroCorto.MontoEnCultura(value);
 
     private decimal AmountToday
     {
@@ -1298,7 +1303,7 @@
             if (body?.Success == true && body.Data is not null)
             {
                 _tokenValid   = body.Data.Valid;
-                _tokenMessage = body.Data.Message;
+                _tokenMessage = SignupMessages.Token(L, body.Data.Valid, body.Data.Message);
                 _tokenAllowedProductNames = body.Data.AllowedProductNames;
                 _tokenStatus  = body.Data.Valid ? "valid" : "invalid";
             }
@@ -1306,7 +1311,7 @@
             {
                 _tokenValid   = false;
                 _tokenStatus  = "invalid";
-                _tokenMessage = body?.Message ?? "Could not verify the token.";
+                _tokenMessage = SignupMessages.FromApi(L, body?.ErrorCode, body?.Message, null, "Signup.Token.CouldNotVerify");
                 _tokenAllowedProductNames = null;
             }
         }
@@ -1316,7 +1321,7 @@
         {
             _tokenValid   = false;
             _tokenStatus  = "invalid";
-            _tokenMessage = "Could not verify the token.";
+            _tokenMessage = L["Signup.Token.CouldNotVerify"];
             _tokenAllowedProductNames = null;
         }
 
@@ -1369,10 +1374,9 @@
     {
         try
         {
-            await JS.InvokeVoidAsync("navigator.clipboard.writeText", _password);
-            _copyBtnText = "Copied!";
+            await JS.InvokeVoidAsync("navigator.clipboard.writeText", _password);            _copyBtnText = L["Signup.Password.Copied"];
             await Task.Delay(1500);
-            _copyBtnText = "Copy";
+            _copyBtnText = null;
         }
         catch { }
     }
@@ -1389,8 +1393,8 @@
     private void ApplyCoupon()
     {
         if (string.IsNullOrWhiteSpace(_couponCode))
-        { _couponMsg = "Enter a coupon code."; _couponMsgClass = "coupon-err"; return; }
-        _couponMsg = "Invalid or expired coupon."; _couponMsgClass = "coupon-err";
+        { _couponMsg = L["Signup.Coupon.Enter"]; _couponMsgClass = "coupon-err"; return; }
+        _couponMsg = L["Signup.Coupon.Invalid"]; _couponMsgClass = "coupon-err";
     }
 
     private static bool IsUnitedStates(string? country) => country is not null &&
@@ -1432,24 +1436,24 @@
         _error = string.Empty;
 
         if (string.IsNullOrWhiteSpace(_firstName) || string.IsNullOrWhiteSpace(_lastName))
-            { _error = "First and last name are required."; return; }
+            { _error = L["Signup.Validation.NamesRequired"]; return; }
         if (string.IsNullOrWhiteSpace(_email))
-            { _error = "Email is required."; return; }
+            { _error = L["Signup.Validation.EmailRequired"]; return; }
         if (!_email.Equals(_email2, StringComparison.OrdinalIgnoreCase))
-            { _error = "Email addresses do not match."; return; }
+            { _error = L["Signup.Validation.EmailsMustMatch"]; return; }
         if (string.IsNullOrEmpty(_selectedMembershipProductId) && !_skipMembershipValidation)
-            { _error = "Please select a membership plan."; return; }
+            { _error = L["Signup.Validation.SelectPlan"]; return; }
         if (string.IsNullOrWhiteSpace(_password))
-            { _error = "Password is required."; return; }
+            { _error = L["Signup.Validation.PasswordRequired"]; return; }
         if (_password != _password2)
-            { _error = "Passwords do not match."; return; }
+            { _error = L["Signup.Validation.PasswordsDoNotMatch"]; return; }
         if (IsUnitedStates(_country) && string.IsNullOrWhiteSpace(_ssn))
-            { _error = "SSN is required for United States residents."; return; }
+            { _error = L["Signup.Validation.SsnRequired"]; return; }
 
         // La pestaña se comprueba ANTES de crear el alta: con la tarjeta apagada (o Entrax fuera del país, o
         // una pestaña desconocida) no se crea un alta que luego no se puede pagar así.
         var tabProblem = SignupPaymentTabs.Problem(_paymentTab, _cardEnabled, EntraxOffered);
-        if (tabProblem is not null) { _error = tabProblem; return; }
+        if (tabProblem is not null) { _error = SignupMessages.FromApi(L, tabProblem, null); return; }
 
         _busy = true;
         try
@@ -1489,11 +1493,10 @@
             if (b1?.Success != true || b1.Data is null)
             {
                 if (string.Equals(b1?.ErrorCode, "SIGNUP_BLOCKED", StringComparison.Ordinal))
-                {
-                    _error = "We can't process your enrollment right now. Please contact support.";
+                {                    _error = L["Signup.Error.SIGNUP_BLOCKED"];
                     return;
                 }
-                _error = b1?.Message ?? b1?.Errors?.FirstOrDefault() ?? "Signup failed. Please check your details.";
+                _error = SignupMessages.FromApi(L, b1?.ErrorCode, b1?.Message, b1?.Errors, "Signup.Error.Generic");
                 return;
             }
             _signupId         = b1.Data.SignupId;
@@ -1510,7 +1513,7 @@
                 if (b2?.ErrorCode == EntraxSignupApi.AlreadySettledCode)
                 { ShowSettled(alreadyPaid: true); return; }
                 if (b2?.Success != true)
-                { _error = b2?.Message ?? "Product selection failed."; return; }
+                { _error = SignupMessages.FromApi(L, b2?.ErrorCode, b2?.Message, b2?.Errors, "Signup.Error.ProductSelectionFailed"); return; }
                 _productsSelected = true;
             }
 
@@ -1532,7 +1535,7 @@
             object payment;
             if (paymentTab == SignupPaymentTabs.Card)
             {
-                var cardProblem = CardPayment.Validate(_ccNumber, _ccExpMonth, _ccExpYear, _ccCvv);
+                var cardProblem = CardPayment.Validate(_ccNumber, _ccExpMonth, _ccExpYear, _ccCvv, p => SignupMessages.CardProblem(L, p));
                 if (cardProblem is not null) { _error = cardProblem; return; }
 
                 CreditCardPaymentInfo card;
@@ -1544,7 +1547,7 @@
                 }
                 catch (Exception ex)
                 {
-                    _error = $"We could not verify your card with the payment gateway: {ex.Message}";
+                    _error = L["Signup.Error.CardGateway", ex.Message];
                     return;
                 }
 
@@ -1559,7 +1562,7 @@
                     SignupPaymentTabs.Crypto => new { PaymentMethod = "Crypto", CryptoCurrency = _cryptoCurrency },
                     _                        => null
                 };
-                if (other is null) { _error = SignupPaymentTabs.UnknownTabError; return; }
+                if (other is null) { _error = SignupMessages.FromApi(L, SignupPaymentTabs.UnknownTabError, null); return; }
                 payment = other;
             }
 
@@ -1576,12 +1579,12 @@
                 // elige otra pestaña; el alta sigue en Pending para pagar con otro método.
                 _cardEnabled = false;
                 _paymentTab = SignupPaymentTabs.Normalize(_paymentTab, _cardEnabled, EntraxOffered);
-                _error = SignupPaymentTabs.CardDisabledError;
+                _error = SignupMessages.FromApi(L, SignupPaymentTabs.CardDisabledError, null);
             }
             else
-            { _error = b3?.Message ?? b3?.Errors?.FirstOrDefault() ?? "Could not complete enrollment."; }
+            { _error = SignupMessages.FromApi(L, b3?.ErrorCode, b3?.Message, b3?.Errors, "Signup.Error.CouldNotComplete"); }
         }
-        catch (Exception ex) { _error = $"Connection error: {ex.Message}"; }
+        catch (Exception ex) { _error = L["Signup.Error.Connection", ex.Message]; }
         finally { _busy = false; }
     }
 

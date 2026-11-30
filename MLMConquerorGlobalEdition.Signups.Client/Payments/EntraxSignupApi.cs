@@ -27,7 +27,15 @@ public enum EntraxStartOutcome
 }
 
 /// <summary>Resultado de <see cref="EntraxSignupApi.StartAsync"/>.</summary>
-public sealed record EntraxStartResult(EntraxStartOutcome Outcome, EntraxSignupPaymentDto? Payment, string? Error);
+/// <param name="Outcome">Como termino.</param>
+/// <param name="Payment">El QR, si se emitio.</param>
+/// <param name="Error">Texto del fallo EN INGLES (el del servidor o el de respaldo): para registros y pruebas.</param>
+/// <param name="ErrorCode">
+/// Codigo del fallo (el de SignupAPI, o uno propio del cliente). La pantalla lo traduce por codigo: el texto
+/// de <paramref name="Error"/> solo se enseña si el codigo no tiene traduccion.
+/// </param>
+public sealed record EntraxStartResult(
+    EntraxStartOutcome Outcome, EntraxSignupPaymentDto? Payment, string? Error, string? ErrorCode = null);
 
 /// <summary>
 /// Las llamadas del alta con Entrax (rublos por SBP) que comparten Signup.razor y MemberJoin.razor,
@@ -49,6 +57,7 @@ public static class EntraxSignupApi
     public static readonly TimeSpan InProgressDelay = TimeSpan.FromSeconds(2);
 
     private const string GenericError    = "Could not create the SBP payment.";
+    private const string GenericCode     = Localization.SignupMessages.SbpGenericCode;
     private const string QrAlreadyActiveError = "There is already an active QR for this signup in another window.";
     private const string PaymentConfirmingError =
         "An SBP payment for this signup is being confirmed; please wait a few minutes and try again";
@@ -68,7 +77,7 @@ public static class EntraxSignupApi
         int attempts = InProgressAttempts, TimeSpan? retryDelay = null)
     {
         var wait = retryDelay ?? InProgressDelay;
-        EntraxStartResult last = new(EntraxStartOutcome.Failed, null, GenericError);
+        EntraxStartResult last = new(EntraxStartOutcome.Failed, null, GenericError, GenericCode);
 
         for (var attempt = 1; attempt <= Math.Max(1, attempts); attempt++)
         {
@@ -89,6 +98,10 @@ public static class EntraxSignupApi
             $"api/v1/signups/{Uri.EscapeDataString(signupId)}/complete",
             new { PaymentMethod = "Entrax" }, ct);
 
+        // 429 del limitador: no trae cuerpo de ApiResponse y la pantalla dice "demasiados intentos".
+        if (r.StatusCode == System.Net.HttpStatusCode.TooManyRequests)
+            return new(EntraxStartOutcome.Failed, null, GenericError, Localization.SignupMessages.TooManyRequestsCode);
+
         Wrapper<StartData>? b;
         try
         {
@@ -106,11 +119,13 @@ public static class EntraxSignupApi
         var error = b?.Message ?? b?.Errors?.FirstOrDefault() ?? GenericError;
         return b?.ErrorCode switch
         {
-            AlreadySettledCode => new(EntraxStartOutcome.AlreadySettled, null, error),
-            InProgressCode     => new(EntraxStartOutcome.InProgress, null, InProgressError),
-            QrAlreadyActiveCode => new(EntraxStartOutcome.QrAlreadyActive, null, QrAlreadyActiveError),
-            PaymentConfirmingCode => new(EntraxStartOutcome.PaymentConfirming, null, PaymentConfirmingError),
-            _                  => new(EntraxStartOutcome.Failed, null, error)
+            AlreadySettledCode => new(EntraxStartOutcome.AlreadySettled, null, error, AlreadySettledCode),
+            InProgressCode     => new(EntraxStartOutcome.InProgress, null, InProgressError, InProgressCode),
+            QrAlreadyActiveCode => new(EntraxStartOutcome.QrAlreadyActive, null, QrAlreadyActiveError, QrAlreadyActiveCode),
+            PaymentConfirmingCode => new(EntraxStartOutcome.PaymentConfirming, null, PaymentConfirmingError, PaymentConfirmingCode),
+            // Sin cuerpo util (un 502 de un proxy): el texto generico, traducible por su codigo propio.
+            null               => new(EntraxStartOutcome.Failed, null, error, b is null ? GenericCode : null),
+            var code           => new(EntraxStartOutcome.Failed, null, error, code)
         };
     }
 

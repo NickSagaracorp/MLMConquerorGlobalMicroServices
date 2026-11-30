@@ -130,7 +130,9 @@ public class PrecioDelAltaTests
 
         texto.Should().Contain("SetupFee", "el modelo del producto trae el alta");
         texto.Should().Contain("MonthlyFee", "y la mensualidad");
-        texto.Should().Contain("First month", "el desglose nombra la primera mensualidad");
+        // El texto "First month" ya no esta escrito en la pagina: sale de los recursos (nueve idiomas).
+        texto.Should().Contain("Signup.Membership.FirstMonthOnly", "el desglose nombra la primera mensualidad");
+        texto.Should().Contain("Signup.Summary.FirstMonth", "tambien el resumen del pedido");
         texto.Should().NotContain("Monto(p.Price) / month",
             "el total de hoy no es una mensualidad: la mensualidad es MonthlyFee");
         texto.Should().NotContain("Monto(selectedProduct.Price)/mo",

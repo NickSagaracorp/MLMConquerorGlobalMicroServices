@@ -1,22 +1,26 @@
 @inject NavigationManager Nav
-@inject IStringLocalizer<SharedResources> L
+@inject IStringLocalizer<LiteResources> L
 
 @using Microsoft.Extensions.Localization
-@using MLMConquerorGlobalEdition.SharedComponents.Resources
+@using MLMConquerorGlobalEdition.SharedComponents.Lite.Resources
 @using MLMConquerorGlobalEdition.SharedKernel
 
 @*
-    Header language picker. Uses plain anchor links (not @onclick) because the
-    layout is rendered SSR-only — pages may opt into InteractiveServer but the
-    surrounding layout (HeaderArea) is static. Anchors hit the host's /culture
-    endpoint via GET, which sets the RequestLocalization cookie and redirects
-    back. Works without a Blazor circuit.
+    Selector de idioma de la cabecera: UNA sola pieza para los portales (BizCenter y Admin, desde
+    HeaderArea) y para el alta publica. Vive en la biblioteca ligera porque el alta la descarga en el
+    navegador.
+
+    Usa enlaces simples (no @@onclick) porque la cabecera se pinta como marcado estatico: el layout de
+    los portales es solo SSR y las paginas del alta se prepintan antes de volverse interactivas. Los enlaces
+    llaman por GET a /culture del anfitrion, que escribe la cookie de idioma y vuelve a la pagina, asi que
+    funciona sin circuito y sin esperar a que cargue WebAssembly. El desplegable es el de Bootstrap
+    (data-bs-toggle), que el anfitrion debe cargar.
 *@
 
 <div class="dropdown language-switcher">
-    <button class="bg-transparent p-0 border-0 d-flex align-items-center"
+    <button class="bg-transparent p-0 border-0 d-flex align-items-center @ButtonCssClass"
             type="button" data-bs-toggle="dropdown" aria-expanded="false"
-            title="@L["Header.ChangeLanguage"]">
+            title="@L["Language.Change"]" aria-label="@L["Language.Change"]">
         <i class="ri-global-line fs-5"></i>
         <span class="ms-1 d-none d-lg-inline small fw-medium">@_currentLabel</span>
     </button>
@@ -27,7 +31,7 @@
             var href        = $"/culture?culture={Uri.EscapeDataString(cultureName)}&redirectUri={_redirectUri}";
             <li>
                 <a class="dropdown-item d-flex align-items-center gap-2 @(_currentAppCode == lang.Code ? "active" : "")"
-                   href="@href">
+                   href="@href" hreflang="@cultureName[..2]" lang="@cultureName[..2]">
                     <span>@lang.Flag</span>
                     <span>@L[$"Lang.{lang.Code}"]</span>
                 </a>
@@ -37,11 +41,14 @@
 </div>
 
 @code {
+    /// <summary>Clases CSS extra para el boton (p. ej. <c>text-white</c> sobre una cabecera oscura).</summary>
+    [Parameter] public string? ButtonCssClass { get; set; }
+
     private string _currentAppCode = LanguageCodeMapper.DefaultAppCode;
     private string _currentLabel   = LanguageCodeMapper.DefaultAppCode.ToUpperInvariant();
     private string _redirectUri    = "%2F";
 
-    // The 9 supported app codes — matches LanguagePreferenceCard.
+    // Los 9 codigos de la aplicacion; coincide con LanguagePreferenceCard.
     private static readonly List<LangOption> _languages =
     [
         new("en", "🇺🇸"),
@@ -60,7 +67,7 @@
         _currentAppCode = LanguageCodeMapper.ToAppCode(System.Globalization.CultureInfo.CurrentUICulture.Name);
         _currentLabel   = _currentAppCode.ToUpperInvariant();
 
-        // Build the redirect-back URL once at render time (SSR-friendly, no JS).
+        // La direccion de vuelta se calcula una vez al pintar (sin JS).
         var localPath = new Uri(Nav.Uri).PathAndQuery;
         _redirectUri  = Uri.EscapeDataString(localPath);
     }

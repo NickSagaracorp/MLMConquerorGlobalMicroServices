@@ -42,6 +42,15 @@ public sealed record CreditCardPaymentInfo
     public required string Gateway { get; init; }
 }
 
+/// <summary>Que esta mal en la tarjeta tecleada (para que la pantalla lo diga en el idioma de la persona).</summary>
+public enum CardInputProblem
+{
+    InvalidNumber,
+    MissingExpiryMonth,
+    MissingExpiryYear,
+    InvalidCvv
+}
+
 /// <summary>
 /// El único sitio donde se arma el bloque de tarjeta de un alta.
 /// </summary>
@@ -109,21 +118,39 @@ public static class CardPayment
     /// <c>CreditCardCvvPattern</c>: es el mismo contrato, comprobado antes de salir.
     /// </remarks>
     public static string? Validate(string? rawCardNumber, int expiryMonth, int expiryYear, string? cvv)
+        => Validate(rawCardNumber, expiryMonth, expiryYear, cvv, DescribeInEnglish);
+
+    /// <summary>
+    /// Igual que la anterior pero el aviso lo redacta quien llama (la pantalla lo traduce): recibe QUE
+    /// esta mal y devuelve el texto. La comprobacion es una sola; solo cambia el idioma del aviso.
+    /// </summary>
+    public static string? Validate(string? rawCardNumber, int expiryMonth, int expiryYear, string? cvv,
+        Func<CardInputProblem, string> describe)
+    {
+        ArgumentNullException.ThrowIfNull(describe);
+        var problem = Check(rawCardNumber, expiryMonth, expiryYear, cvv);
+        return problem is null ? null : describe(problem.Value);
+    }
+
+    /// <summary>Que le pasa a lo tecleado, o <c>null</c> si esta bien formado.</summary>
+    public static CardInputProblem? Check(string? rawCardNumber, int expiryMonth, int expiryYear, string? cvv)
     {
         var digits = CardBrandDetector.OnlyDigits(rawCardNumber);
-        if (digits.Length is < 13 or > 19)
-            return "Please enter a valid card number (13 to 19 digits).";
-
-        if (expiryMonth is < 1 or > 12)
-            return "Please select the card's expiration month.";
-
-        if (expiryYear < 1)
-            return "Please select the card's expiration year.";
+        if (digits.Length is < 13 or > 19) return CardInputProblem.InvalidNumber;
+        if (expiryMonth is < 1 or > 12)    return CardInputProblem.MissingExpiryMonth;
+        if (expiryYear < 1)                return CardInputProblem.MissingExpiryYear;
 
         var cvvDigits = CardBrandDetector.OnlyDigits(cvv);
-        if (cvvDigits.Length is < 3 or > 4)
-            return "Please enter the card's 3 or 4 digit security code.";
+        if (cvvDigits.Length is < 3 or > 4) return CardInputProblem.InvalidCvv;
 
         return null;
     }
+
+    private static string DescribeInEnglish(CardInputProblem problem) => problem switch
+    {
+        CardInputProblem.InvalidNumber      => "Please enter a valid card number (13 to 19 digits).",
+        CardInputProblem.MissingExpiryMonth => "Please select the card's expiration month.",
+        CardInputProblem.MissingExpiryYear  => "Please select the card's expiration year.",
+        _                                   => "Please enter the card's 3 or 4 digit security code."
+    };
 }

@@ -7,6 +7,14 @@
     <NoDefaultLaunchSettingsFile>true</NoDefaultLaunchSettingsFile>
     <StaticWebAssetProjectMode>Default</StaticWebAssetProjectMode>
     <BlazorDisableThrowNavigationException>true</BlazorDisableThrowNavigationException>
+    <!--
+      Datos de globalizacion (ICU) COMPLETOS: el alta sale en nueve idiomas y el idioma lo decide el servidor
+      (cookie), no el navegador. Por defecto Blazor carga solo el trozo de ICU de la cultura del navegador
+      (EFIGS, CJK o el resto): con un ingles en el navegador y un coreano elegido en el selector, el formato
+      de numeros y monedas del coreano no estaria. El archivo completo son ~1,5 MB sin comprimir (menos de 0,5 MB
+      con Brotli) y se cachea; es el precio de que el formato sea el correcto en los nueve.
+    -->
+    <BlazorWebAssemblyLoadAllGlobalizationData>true</BlazorWebAssemblyLoadAllGlobalizationData>
   </PropertyGroup>
 
   <ItemGroup>

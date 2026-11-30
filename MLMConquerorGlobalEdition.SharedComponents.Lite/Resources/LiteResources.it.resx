@@ -1,0 +1,253 @@
+<?xml version="1.0" encoding="utf-8"?>
+<root>
+  <resheader name="resmimetype"><value>text/microsoft-resx</value></resheader>
+  <resheader name="version"><value>2.0</value></resheader>
+  <data name="Signup.SecureEnrollment" xml:space="preserve"><value>Iscrizione sicura</value></data>
+  <data name="Signup.PageTitle" xml:space="preserve"><value>MLM Conqueror — Iscrizione</value></data>
+  <data name="Signup.Sponsor.YourSponsor" xml:space="preserve"><value>Il tuo sponsor</value></data>
+  <data name="Signup.Sponsor.InvitedBy" xml:space="preserve"><value>Invitato da</value></data>
+  <data name="Signup.Sponsor.Verified" xml:space="preserve"><value>Verificato</value></data>
+  <data name="Signup.Done.ThankYou" xml:space="preserve"><value>Grazie, {0}!</value></data>
+  <data name="Signup.Done.CryptoRegisteredAmbassador" xml:space="preserve"><value>La tua iscrizione è stata registrata e la tua posizione nel team è assicurata.</value></data>
+  <data name="Signup.Done.CryptoRegisteredMember" xml:space="preserve"><value>La tua iscrizione è stata registrata.</value></data>
+  <data name="Signup.Done.CryptoActivates" xml:space="preserve"><value>La tua iscrizione si attiva non appena confermiamo il tuo trasferimento in criptovalute.</value></data>
+  <data name="Signup.Done.CryptoEmail" xml:space="preserve"><value>Ti scriveremo a {0} non appena sarà fatto.</value></data>
+  <data name="Signup.Done.Welcome" xml:space="preserve"><value>Benvenuto, {0}!</value></data>
+  <data name="Signup.Done.AlreadyPaid" xml:space="preserve"><value>Questa iscrizione era già stata pagata, quindi non c’è altro da pagare.</value></data>
+  <data name="Signup.Done.AmbassadorActive" xml:space="preserve"><value>Il tuo account è attivo. Accedi al tuo BizCenter per iniziare.</value></data>
+  <data name="Signup.Done.GoBizCenter" xml:space="preserve"><value>Vai al BizCenter</value></data>
+  <data name="Signup.Done.MemberActive" xml:space="preserve"><value>La tua iscrizione è attiva. Goditi i tuoi vantaggi esclusivi.</value></data>
+  <data name="Signup.Done.AccessAccount" xml:space="preserve"><value>Accedi al mio account</value></data>
+  <data name="Signup.Loading.Plans" xml:space="preserve"><value>Caricamento dei piani disponibili per {0}…</value></data>
+  <data name="Signup.Enrollment.Title" xml:space="preserve"><value>Iscrizione</value></data>
+  <data name="Signup.Enrollment.Subtitle" xml:space="preserve"><value>Ti stai iscrivendo come Ambasciatore Lifestyle.</value></data>
+  <data name="Signup.Enrollment.Included" xml:space="preserve"><value>Incluso</value></data>
+  <data name="Signup.Enrollment.OneTimeFee" xml:space="preserve"><value>Quota di iscrizione una tantum</value></data>
+  <data name="Signup.Locked.Note" xml:space="preserve"><value>I dati del tuo account sono stati salvati; per modificarli avvia una nuova iscrizione.</value></data>
+  <data name="Signup.Membership.Title" xml:space="preserve"><value>Scegli la tua iscrizione</value></data>
+  <data name="Signup.Membership.SubtitleAmbassador" xml:space="preserve"><value>Scegli il piano che sblocca tutti i tuoi vantaggi.</value></data>
+  <data name="Signup.Membership.SubtitleMember" xml:space="preserve"><value>Scegli il piano più adatto al tuo stile di viaggio.</value></data>
+  <data name="Signup.Membership.LoadingOptions" xml:space="preserve"><value>Caricamento delle opzioni…</value></data>
+  <data name="Signup.Membership.Selected" xml:space="preserve"><value>Selezionato</value></data>
+  <data name="Signup.Membership.SetupPlusFirstMonth" xml:space="preserve"><value>{0} di iscrizione + {1} per il primo mese</value></data>
+  <data name="Signup.Membership.FirstMonthOnly" xml:space="preserve"><value>{0} per il primo mese</value></data>
+  <data name="Signup.Membership.ThenMonthly" xml:space="preserve"><value>Poi {0} / mese</value></data>
+  <data name="Signup.Membership.PriceToday" xml:space="preserve"><value>{0} oggi</value></data>
+  <data name="Signup.Membership.ContinueWithout" xml:space="preserve"><value>Continua senza un piano di iscrizione</value></data>
+  <data name="Signup.Personal.TitleAmbassador" xml:space="preserve"><value>Dati personali / aziendali</value></data>
+  <data name="Signup.Personal.TitleMember" xml:space="preserve"><value>Informazioni personali</value></data>
+  <data name="Signup.Personal.Subtitle" xml:space="preserve"><value>I tuoi dati restano privati e al sicuro.</value></data>
+  <data name="Signup.Field.FirstName" xml:space="preserve"><value>Nome</value></data>
+  <data name="Signup.Field.LastName" xml:space="preserve"><value>Cognome</value></data>
+  <data name="Signup.Field.DateOfBirth" xml:space="preserve"><value>Data di nascita</value></data>
+  <data name="Signup.Field.Ssn" xml:space="preserve"><value>SSN (numero di previdenza sociale)</value></data>
+  <data name="Signup.Business.Question" xml:space="preserve"><value>Ti iscrivi come azienda?</value></data>
+  <data name="Signup.Business.Hint" xml:space="preserve"><value>Attiva per aggiungere i dati dell’azienda.</value></data>
+  <data name="Signup.Common.Yes" xml:space="preserve"><value>Sì</value></data>
+  <data name="Signup.Common.No" xml:space="preserve"><value>No</value></data>
+  <data name="Signup.Field.BusinessName" xml:space="preserve"><value>Ragione sociale</value></data>
+  <data name="Signup.Field.Ein" xml:space="preserve"><value>EIN (codice fiscale aziendale)</value></data>
+  <data name="Signup.Contact.Title" xml:space="preserve"><value>Dati di contatto</value></data>
+  <data name="Signup.Contact.Subtitle" xml:space="preserve"><value>Usa un indirizzo e-mail e un numero di telefono validi.</value></data>
+  <data name="Signup.Field.CellPhone" xml:space="preserve"><value>Cellulare</value></data>
+  <data name="Signup.Search.Placeholder" xml:space="preserve"><value>Cerca…</value></data>
+  <data name="Signup.Field.Email" xml:space="preserve"><value>E-mail</value></data>
+  <data name="Signup.Field.ConfirmEmail" xml:space="preserve"><value>Conferma e-mail</value></data>
+  <data name="Signup.Field.RepeatEmail" xml:space="preserve"><value>Ripeti l’e-mail</value></data>
+  <data name="Signup.Validation.EmailsDoNotMatch" xml:space="preserve"><value>Le e-mail non coincidono.</value></data>
+  <data name="Signup.Field.Address" xml:space="preserve"><value>Indirizzo</value></data>
+  <data name="Signup.Field.City" xml:space="preserve"><value>Città</value></data>
+  <data name="Signup.Field.Country" xml:space="preserve"><value>Paese</value></data>
+  <data name="Signup.Field.SelectCountry" xml:space="preserve"><value>— Seleziona il paese —</value></data>
+  <data name="Signup.Field.CountryOption" xml:space="preserve"><value>— Paese —</value></data>
+  <data name="Signup.Field.PostalCode" xml:space="preserve"><value>CAP</value></data>
+  <data name="Signup.Field.SelectState" xml:space="preserve"><value>— Stato —</value></data>
+  <data name="Signup.Field.StateProvince" xml:space="preserve"><value>Stato / Provincia</value></data>
+  <data name="Signup.Field.State" xml:space="preserve"><value>Stato</value></data>
+  <data name="Signup.Billing.SameQuestion" xml:space="preserve"><value>Stesso indirizzo di fatturazione?</value></data>
+  <data name="Signup.Billing.CopyFromAbove" xml:space="preserve"><value>Copia da sopra</value></data>
+  <data name="Signup.Billing.Address" xml:space="preserve"><value>Indirizzo di fatturazione</value></data>
+  <data name="Signup.Website.Title" xml:space="preserve"><value>Il tuo sito web e la password</value></data>
+  <data name="Signup.Website.Subtitle" xml:space="preserve"><value>Scegli un nome di sito web univoco e una password sicura.</value></data>
+  <data name="Signup.Website.Url" xml:space="preserve"><value>URL del sito web</value></data>
+  <data name="Signup.Website.Placeholder" xml:space="preserve"><value>tuonome</value></data>
+  <data name="Signup.Website.LettersNumbers" xml:space="preserve"><value>Solo lettere e numeri.</value></data>
+  <data name="Signup.Website.Checking" xml:space="preserve"><value>Verifica in corso…</value></data>
+  <data name="Signup.Website.Available" xml:space="preserve"><value>Disponibile</value></data>
+  <data name="Signup.Website.Unavailable" xml:space="preserve"><value>Non disponibile — provane un altro</value></data>
+  <data name="Signup.Website.CouldNotVerify" xml:space="preserve"><value>Impossibile verificare</value></data>
+  <data name="Signup.Password.TitleMember" xml:space="preserve"><value>Crea la tua password</value></data>
+  <data name="Signup.Password.SubtitleMember" xml:space="preserve"><value>Scegli una password forte e sicura.</value></data>
+  <data name="Signup.Field.Password" xml:space="preserve"><value>Password</value></data>
+  <data name="Signup.Field.CreatePassword" xml:space="preserve"><value>Crea una password</value></data>
+  <data name="Signup.Field.ConfirmPassword" xml:space="preserve"><value>Conferma password</value></data>
+  <data name="Signup.Field.RepeatPassword" xml:space="preserve"><value>Ripeti la password</value></data>
+  <data name="Signup.Password.Strength" xml:space="preserve"><value>Robustezza: {0}</value></data>
+  <data name="Signup.Password.Weak" xml:space="preserve"><value>Debole</value></data>
+  <data name="Signup.Password.Fair" xml:space="preserve"><value>Discreta</value></data>
+  <data name="Signup.Password.Good" xml:space="preserve"><value>Buona</value></data>
+  <data name="Signup.Password.Strong" xml:space="preserve"><value>Forte</value></data>
+  <data name="Signup.Validation.PasswordsDoNotMatch" xml:space="preserve"><value>Le password non coincidono.</value></data>
+  <data name="Signup.Password.Generate" xml:space="preserve"><value>Genera</value></data>
+  <data name="Signup.Password.Copy" xml:space="preserve"><value>Copia</value></data>
+  <data name="Signup.Password.Copied" xml:space="preserve"><value>Copiato!</value></data>
+  <data name="Signup.Payment.Title" xml:space="preserve"><value>Dati di pagamento</value></data>
+  <data name="Signup.Payment.Subtitle" xml:space="preserve"><value>Scegli come vuoi pagare.</value></data>
+  <data name="Signup.Coupon.Label" xml:space="preserve"><value>Codice coupon</value></data>
+  <data name="Signup.Coupon.Placeholder" xml:space="preserve"><value>Inserisci il codice</value></data>
+  <data name="Signup.Coupon.Apply" xml:space="preserve"><value>Applica</value></data>
+  <data name="Signup.Coupon.Enter" xml:space="preserve"><value>Inserisci un codice coupon.</value></data>
+  <data name="Signup.Coupon.Invalid" xml:space="preserve"><value>Coupon non valido o scaduto.</value></data>
+  <data name="Signup.Tab.CreditCard" xml:space="preserve"><value>Carta di credito</value></data>
+  <data name="Signup.Tab.Token" xml:space="preserve"><value>Token</value></data>
+  <data name="Signup.Tab.Crypto" xml:space="preserve"><value>Cripto</value></data>
+  <data name="Signup.Tab.Sbp" xml:space="preserve"><value>Rubli (SBP)</value></data>
+  <data name="Signup.Card.FirstNameOnCard" xml:space="preserve"><value>Nome sulla carta</value></data>
+  <data name="Signup.Card.LastNameOnCard" xml:space="preserve"><value>Cognome sulla carta</value></data>
+  <data name="Signup.Card.Number" xml:space="preserve"><value>Numero della carta</value></data>
+  <data name="Signup.Card.Cvv" xml:space="preserve"><value>CVV</value></data>
+  <data name="Signup.Card.Expiration" xml:space="preserve"><value>Scadenza</value></data>
+  <data name="Signup.Card.Month" xml:space="preserve"><value>Mese</value></data>
+  <data name="Signup.Card.Year" xml:space="preserve"><value>Anno</value></data>
+  <data name="Signup.Token.HintAmbassador" xml:space="preserve"><value>Inserisci il token fornito dal tuo sponsor. I token non sono rimborsabili.</value></data>
+  <data name="Signup.Token.HintMember" xml:space="preserve"><value>Inserisci il token fornito dal tuo ambasciatore. I token non sono rimborsabili.</value></data>
+  <data name="Signup.Token.Code" xml:space="preserve"><value>Codice del token</value></data>
+  <data name="Signup.Token.Validating" xml:space="preserve"><value>Convalida in corso…</value></data>
+  <data name="Signup.Token.Covers" xml:space="preserve"><value>Il token copre:</value></data>
+  <data name="Signup.Token.Valid" xml:space="preserve"><value>Il token è valido.</value></data>
+  <data name="Signup.Token.NotValid" xml:space="preserve"><value>Questo token non è valido per questa iscrizione.</value></data>
+  <data name="Signup.Token.OnlyCovers" xml:space="preserve"><value>Questo token copre solo: {0}. Modifica la selezione dei prodotti.</value></data>
+  <data name="Signup.Token.CouldNotVerify" xml:space="preserve"><value>Impossibile verificare il token.</value></data>
+  <data name="Signup.Token.CoversFullPayment" xml:space="preserve"><value>Il token coprirà l’intero pagamento — nessun addebito</value></data>
+  <data name="Signup.Crypto.NoteAmbassador" xml:space="preserve"><value>Il tuo posto nel team viene riservato subito. La tua iscrizione si attiva quando confermiamo il trasferimento, di solito entro un giorno lavorativo.</value></data>
+  <data name="Signup.Crypto.NoteMember" xml:space="preserve"><value>La tua iscrizione si attiva quando confermiamo il trasferimento, di solito entro un giorno lavorativo.</value></data>
+  <data name="Signup.Crypto.Unavailable" xml:space="preserve"><value>I pagamenti in cripto non sono al momento disponibili. Scegli un altro metodo di pagamento.</value></data>
+  <data name="Signup.Crypto.Currency" xml:space="preserve"><value>Valuta</value></data>
+  <data name="Signup.Crypto.SendTo" xml:space="preserve"><value>Invia il pagamento in {0} a:</value></data>
+  <data name="Signup.Crypto.Network" xml:space="preserve"><value>Rete: {0}</value></data>
+  <data name="Signup.Sbp.NoteAmbassador" xml:space="preserve"><value>Paga in rubli tramite il Sistema di pagamento rapido russo (SBP). Dopo aver cliccato su «Iscriviti ora» mostreremo un codice QR per {0} convertiti in rubli al cambio attuale. Il tuo account si attiva non appena arriva il pagamento.</value></data>
+  <data name="Signup.Sbp.NoteMember" xml:space="preserve"><value>Paga in rubli tramite il Sistema di pagamento rapido russo (SBP). Dopo aver cliccato su «Iscriviti ora» mostreremo un codice QR per {0} convertiti in rubli al cambio attuale. La tua iscrizione si attiva non appena arriva il pagamento.</value></data>
+  <data name="Signup.Captcha.Placeholder" xml:space="preserve"><value>Verifica reCAPTCHA (da configurare)</value></data>
+  <data name="Signup.Terms.Ambassador" xml:space="preserve"><value>Ho letto e accetto: {0}, {1} e {2}. Confermo di avere almeno 18 anni.</value></data>
+  <data name="Signup.Terms.AmbassadorAgreement" xml:space="preserve"><value>Accordo per Ambasciatori Lifestyle indipendenti</value></data>
+  <data name="Signup.Terms.Policies" xml:space="preserve"><value>Politiche e procedure</value></data>
+  <data name="Signup.Terms.CompensationPlan" xml:space="preserve"><value>Piano di compensazione</value></data>
+  <data name="Signup.Terms.Member" xml:space="preserve"><value>Ho letto e accetto: {0}, {1} e {2}.</value></data>
+  <data name="Signup.Terms.MemberAgreement" xml:space="preserve"><value>Accordo di iscrizione</value></data>
+  <data name="Signup.Terms.PrivacyPolicy" xml:space="preserve"><value>Informativa sulla privacy</value></data>
+  <data name="Signup.Terms.TermsOfService" xml:space="preserve"><value>Termini di servizio</value></data>
+  <data name="Signup.Join.Button" xml:space="preserve"><value>Iscriviti ora — {0}</value></data>
+  <data name="Signup.Join.SecureCheckout" xml:space="preserve"><value>Crittografia a 256 bit · Pagamento sicuro</value></data>
+  <data name="Signup.Summary.Title" xml:space="preserve"><value>Riepilogo dell’ordine</value></data>
+  <data name="Signup.Summary.EnrollmentFee" xml:space="preserve"><value>Quota di iscrizione</value></data>
+  <data name="Signup.Summary.FirstMonth" xml:space="preserve"><value>Primo mese</value></data>
+  <data name="Signup.Summary.MonthlyRecurring" xml:space="preserve"><value>Ricorrente mensile</value></data>
+  <data name="Signup.Summary.PerMonth" xml:space="preserve"><value>{0}/mese</value></data>
+  <data name="Signup.Summary.NoMembership" xml:space="preserve"><value>Nessuna iscrizione selezionata</value></data>
+  <data name="Signup.Summary.DueToday" xml:space="preserve"><value>Da pagare oggi</value></data>
+  <data name="Signup.Summary.SecureCheckout" xml:space="preserve"><value>Pagamento sicuro e crittografato.</value></data>
+  <data name="Signup.Summary.CancelAnytime" xml:space="preserve"><value>Annulla in qualsiasi momento dopo il periodo iniziale.</value></data>
+  <data name="Signup.CountryModal.Title" xml:space="preserve"><value>Seleziona il tuo paese</value></data>
+  <data name="Signup.CountryModal.Subtitle" xml:space="preserve"><value>Scegli il paese in cui ti iscrivi.</value></data>
+  <data name="Signup.CountryModal.SearchPlaceholder" xml:space="preserve"><value>Cerca paese…</value></data>
+  <data name="Signup.CountryModal.NoResults" xml:space="preserve"><value>Nessun paese trovato per «{0}».</value></data>
+  <data name="Signup.CountryModal.BillingTitle" xml:space="preserve"><value>Seleziona il paese di fatturazione</value></data>
+  <data name="Signup.CountryModal.BillingSubtitle" xml:space="preserve"><value>Scegli il paese del tuo indirizzo di fatturazione.</value></data>
+  <data name="Signup.NoMembership.Title" xml:space="preserve"><value>Nessuna iscrizione selezionata</value></data>
+  <data name="Signup.NoMembership.Choosing" xml:space="preserve"><value>Hai scelto di iscriverti {0}.</value></data>
+  <data name="Signup.NoMembership.WithoutPlan" xml:space="preserve"><value>senza un piano di iscrizione</value></data>
+  <data name="Signup.NoMembership.Warning" xml:space="preserve"><value>{0} Iscriversi senza un livello di iscrizione ti rende {1} finché non attivi un’iscrizione.</value></data>
+  <data name="Signup.NoMembership.Important" xml:space="preserve"><value>Importante:</value></data>
+  <data name="Signup.NoMembership.Ineligible" xml:space="preserve"><value>non idoneo a guadagnare commissioni</value></data>
+  <data name="Signup.NoMembership.AddLater" xml:space="preserve"><value>Potrai sempre aggiungere un’iscrizione più tardi dal tuo BizCenter.</value></data>
+  <data name="Signup.NoMembership.GoBack" xml:space="preserve"><value>Indietro — scegli un piano</value></data>
+  <data name="Signup.NoMembership.Continue" xml:space="preserve"><value>Continua senza iscrizione</value></data>
+  <data name="Signup.Footer.FollowUs" xml:space="preserve"><value>SEGUICI</value></data>
+  <data name="Signup.Footer.HongKong" xml:space="preserve"><value>Hong Kong</value></data>
+  <data name="Signup.Footer.UnitedStates" xml:space="preserve"><value>Stati Uniti</value></data>
+  <data name="Signup.Footer.Dubai" xml:space="preserve"><value>Dubai</value></data>
+  <data name="Signup.Footer.UnitedKingdom" xml:space="preserve"><value>Regno Unito</value></data>
+  <data name="Signup.Footer.France" xml:space="preserve"><value>Francia</value></data>
+  <data name="Signup.Footer.Support" xml:space="preserve"><value>Assistenza</value></data>
+  <data name="Signup.Footer.Copyright" xml:space="preserve"><value>©2013–2025 MLM Conqueror. Tutti i diritti riservati.</value></data>
+  <data name="Signup.Footer.TermsOfUse" xml:space="preserve"><value>Termini di utilizzo</value></data>
+  <data name="Signup.Footer.CookieSettings" xml:space="preserve"><value>Impostazioni dei cookie</value></data>
+  <data name="Signup.Footer.IncomeDisclosure" xml:space="preserve"><value>Dichiarazione sui guadagni</value></data>
+  <data name="Signup.Validation.NamesRequired" xml:space="preserve"><value>Nome e cognome sono obbligatori.</value></data>
+  <data name="Signup.Validation.EmailRequired" xml:space="preserve"><value>L’e-mail è obbligatoria.</value></data>
+  <data name="Signup.Validation.EmailsMustMatch" xml:space="preserve"><value>Gli indirizzi e-mail non coincidono.</value></data>
+  <data name="Signup.Validation.SelectPlan" xml:space="preserve"><value>Seleziona un piano di iscrizione.</value></data>
+  <data name="Signup.Validation.MustBe18" xml:space="preserve"><value>Devi avere almeno 18 anni.</value></data>
+  <data name="Signup.Validation.PasswordRequired" xml:space="preserve"><value>La password è obbligatoria.</value></data>
+  <data name="Signup.Validation.SsnRequired" xml:space="preserve"><value>L’SSN è obbligatorio per i residenti negli Stati Uniti.</value></data>
+  <data name="Signup.Error.Generic" xml:space="preserve"><value>Iscrizione non riuscita. Controlla i tuoi dati.</value></data>
+  <data name="Signup.Error.ProductSelectionFailed" xml:space="preserve"><value>Selezione dei prodotti non riuscita.</value></data>
+  <data name="Signup.Error.CouldNotComplete" xml:space="preserve"><value>Impossibile completare l’iscrizione.</value></data>
+  <data name="Signup.Error.Connection" xml:space="preserve"><value>Errore di connessione: {0}</value></data>
+  <data name="Signup.Error.TOO_MANY_REQUESTS" xml:space="preserve"><value>Troppi tentativi. Attendi un momento e riprova.</value></data>
+  <data name="Signup.Error.CardGateway" xml:space="preserve"><value>Non siamo riusciti a verificare la tua carta con il gateway di pagamento: {0}</value></data>
+  <data name="Signup.Error.ValidationPrefix" xml:space="preserve"><value>Controlla i tuoi dati.</value></data>
+  <data name="Signup.Error.SIGNUP_BLOCKED" xml:space="preserve"><value>Al momento non possiamo elaborare la tua iscrizione. Contatta l’assistenza.</value></data>
+  <data name="Signup.Error.EMAIL_TAKEN" xml:space="preserve"><value>Questo indirizzo e-mail è già registrato.</value></data>
+  <data name="Signup.Error.UNDERAGE" xml:space="preserve"><value>Devi avere almeno 18 anni.</value></data>
+  <data name="Signup.Error.DUPLICATE_REPLICATE_SITE" xml:space="preserve"><value>Questo indirizzo web è già in uso. Scegline un altro.</value></data>
+  <data name="Signup.Error.SLUG_TAKEN" xml:space="preserve"><value>Questo indirizzo web è già in uso. Scegline un altro.</value></data>
+  <data name="Signup.Error.SIGNUP_EMAIL_BUSY" xml:space="preserve"><value>È in corso un’altra iscrizione con questo indirizzo e-mail. Riprova tra un momento.</value></data>
+  <data name="Signup.Error.SIGNUP_SPONSOR_BUSY" xml:space="preserve"><value>È in corso un’altra iscrizione sotto questo sponsor. Riprova tra un momento.</value></data>
+  <data name="Signup.Error.SIGNUP_SPONSOR_NOT_READY" xml:space="preserve"><value>Al momento non è stato possibile completare l’iscrizione. Riprova più tardi o contatta l’assistenza.</value></data>
+  <data name="Signup.Error.CORPORATE_SPONSOR_NOT_CONFIGURED" xml:space="preserve"><value>L’iscrizione senza sponsor non è al momento disponibile. Usa il link del tuo sponsor o contatta l’assistenza.</value></data>
+  <data name="Signup.Error.SPONSOR_NOT_FOUND" xml:space="preserve"><value>Non abbiamo trovato questo sponsor. Controlla il link che ti è stato dato.</value></data>
+  <data name="Signup.Error.CARD_GATEWAY_NOT_CHARGING" xml:space="preserve"><value>I pagamenti con carta non sono al momento disponibili. Scegli un altro metodo di pagamento.</value></data>
+  <data name="Signup.Error.CARD_PAYMENTS_DISABLED" xml:space="preserve"><value>I pagamenti con carta non sono al momento disponibili. Scegli un altro metodo di pagamento.</value></data>
+  <data name="Signup.Error.CARD_DECLINED" xml:space="preserve"><value>La tua carta è stata rifiutata. Controlla i dati della carta o usa un altro metodo di pagamento.</value></data>
+  <data name="Signup.Error.DISCOUNT_CODES_DISABLED" xml:space="preserve"><value>I codici sconto non sono al momento disponibili.</value></data>
+  <data name="Signup.Error.PAYMENT_METHOD_NOT_SUPPORTED" xml:space="preserve"><value>Scegli un metodo di pagamento.</value></data>
+  <data name="Signup.Error.TOKEN_BUSY" xml:space="preserve"><value>Il tuo token è in uso in questo momento. Riprova tra un momento.</value></data>
+  <data name="Signup.Error.TOKEN_NOT_VALID" xml:space="preserve"><value>Questo token non è valido per questa iscrizione.</value></data>
+  <data name="Signup.Error.TOKEN_PRODUCT_MISMATCH" xml:space="preserve"><value>Questo token non copre i prodotti selezionati. Modifica la selezione.</value></data>
+  <data name="Signup.Error.SIGNUP_NOT_FOUND" xml:space="preserve"><value>Non abbiamo trovato questa iscrizione. Ricomincia da capo.</value></data>
+  <data name="Signup.Error.NO_PRODUCTS_SELECTED" xml:space="preserve"><value>Seleziona almeno un prodotto prima di completare l’iscrizione.</value></data>
+  <data name="Signup.Error.NO_VALID_PRODUCTS" xml:space="preserve"><value>Nessuno dei prodotti selezionati è disponibile. Scegli un’altra opzione.</value></data>
+  <data name="Signup.Error.PRODUCT_NOT_ALLOWED_IN_COUNTRY" xml:space="preserve"><value>Uno dei prodotti selezionati non è disponibile nel tuo paese.</value></data>
+  <data name="Signup.Error.MEMBERSHIP_LEVEL_NOT_FOUND" xml:space="preserve"><value>L’iscrizione selezionata non è disponibile. Scegli un altro piano.</value></data>
+  <data name="Signup.Error.ORDER_ALREADY_SETTLED" xml:space="preserve"><value>Questa iscrizione era già stata pagata, quindi non c’è altro da pagare.</value></data>
+  <data name="Signup.Error.IDENTITY_CREATE_FAILED" xml:space="preserve"><value>Non siamo riusciti a creare il tuo account. Controlla i tuoi dati e riprova.</value></data>
+  <data name="Signup.Error.ENTRAX_NOT_AVAILABLE" xml:space="preserve"><value>Il pagamento in rubli (SBP) non è disponibile nel tuo paese.</value></data>
+  <data name="Signup.Error.ENTRAX_UNAVAILABLE" xml:space="preserve"><value>Al momento non è stato possibile creare il pagamento SBP. Riprova o scegli un altro metodo di pagamento.</value></data>
+  <data name="Signup.Error.ENTRAX_IN_PROGRESS" xml:space="preserve"><value>Il tuo pagamento SBP è ancora in preparazione. Riprova tra un momento.</value></data>
+  <data name="Signup.Error.ENTRAX_QR_ALREADY_ACTIVE" xml:space="preserve"><value>Esiste già un codice QR attivo per questa iscrizione in un’altra finestra.</value></data>
+  <data name="Signup.Error.ENTRAX_PAYMENT_CONFIRMING" xml:space="preserve"><value>Un pagamento SBP per questa iscrizione è in fase di conferma; attendi qualche minuto e riprova.</value></data>
+  <data name="Signup.Error.ENTRAX_NOTHING_TO_PAY" xml:space="preserve"><value>Non c’è nulla da pagare per questa iscrizione.</value></data>
+  <data name="Signup.Error.ENTRAX_PAYMENT_NOT_FOUND" xml:space="preserve"><value>Non abbiamo trovato questo pagamento.</value></data>
+  <data name="Signup.Error.SBP_GENERIC" xml:space="preserve"><value>Impossibile creare il pagamento SBP.</value></data>
+  <data name="Signup.Card.Error.Number" xml:space="preserve"><value>Inserisci un numero di carta valido (da 13 a 19 cifre).</value></data>
+  <data name="Signup.Card.Error.Month" xml:space="preserve"><value>Seleziona il mese di scadenza della carta.</value></data>
+  <data name="Signup.Card.Error.Year" xml:space="preserve"><value>Seleziona l’anno di scadenza della carta.</value></data>
+  <data name="Signup.Card.Error.Cvv" xml:space="preserve"><value>Inserisci il codice di sicurezza della carta (3 o 4 cifre).</value></data>
+  <data name="Signup.Sbp.Title" xml:space="preserve"><value>Paga in rubli con SBP</value></data>
+  <data name="Signup.Sbp.Scan" xml:space="preserve"><value>Inquadra il codice QR con l’app della tua banca o apri il link sul telefono.</value></data>
+  <data name="Signup.Sbp.QrAlt" xml:space="preserve"><value>Codice QR di pagamento SBP</value></data>
+  <data name="Signup.Sbp.OpenLink" xml:space="preserve"><value>Apri il link di pagamento</value></data>
+  <data name="Signup.Sbp.Amount" xml:space="preserve"><value>Importo da pagare: {0} RUB (USD {1})</value></data>
+  <data name="Signup.Sbp.ExpiresIn" xml:space="preserve"><value>Questo codice QR scade tra {0}.</value></data>
+  <data name="Signup.Sbp.Closing" xml:space="preserve"><value>Questo codice QR è scaduto; stiamo verificando con la banca — non pagarlo. Potrebbero volerci alcuni minuti.</value></data>
+  <data name="Signup.Sbp.Waiting" xml:space="preserve"><value>In attesa del tuo pagamento…</value></data>
+  <data name="Signup.Sbp.Paid" xml:space="preserve"><value>Pagamento ricevuto! Il tuo account è attivo — accedi per iniziare.</value></data>
+  <data name="Signup.Sbp.Superseded" xml:space="preserve"><value>La tua iscrizione è già completa — accedi per iniziare. Questo codice QR non serve più, non pagarlo.</value></data>
+  <data name="Signup.Sbp.Expired" xml:space="preserve"><value>Questo codice QR è scaduto prima che ricevessimo un pagamento. Se hai già pagato, non pagare di nuovo: il tuo account si attiva non appena il pagamento ci raggiunge.</value></data>
+  <data name="Signup.Sbp.Failed" xml:space="preserve"><value>Il pagamento non è andato a buon fine. Puoi riprovare o scegliere un altro metodo di pagamento.</value></data>
+  <data name="Signup.Sbp.Review" xml:space="preserve"><value>Abbiamo ricevuto il tuo pagamento ma dobbiamo verificarlo prima di attivare il tuo account. Il nostro team di assistenza ti contatterà.</value></data>
+  <data name="Signup.Sbp.NewQr" xml:space="preserve"><value>Genera un nuovo codice QR</value></data>
+  <data name="Signup.Sbp.OtherMethod" xml:space="preserve"><value>Scegli un altro metodo di pagamento</value></data>
+  <data name="Lang.en" xml:space="preserve"><value>English</value></data>
+  <data name="Lang.es" xml:space="preserve"><value>Español</value></data>
+  <data name="Lang.pt" xml:space="preserve"><value>Português</value></data>
+  <data name="Lang.fr" xml:space="preserve"><value>Français</value></data>
+  <data name="Lang.it" xml:space="preserve"><value>Italiano</value></data>
+  <data name="Lang.de" xml:space="preserve"><value>Deutsch</value></data>
+  <data name="Lang.zh" xml:space="preserve"><value>中文</value></data>
+  <data name="Lang.kr" xml:space="preserve"><value>한국어</value></data>
+  <data name="Lang.ge" xml:space="preserve"><value>ქართული</value></data>
+  <data name="Language.Change" xml:space="preserve"><value>Cambia lingua</value></data>
+  <data name="Signup.NotFound" xml:space="preserve"><value>Pagina non trovata.</value></data>
+</root>

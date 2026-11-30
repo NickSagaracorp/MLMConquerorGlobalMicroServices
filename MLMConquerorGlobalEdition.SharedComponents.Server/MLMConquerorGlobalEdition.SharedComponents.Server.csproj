@@ -53,6 +53,8 @@
     <ProjectReference Include="..\MLMConquerorGlobalEdition.ClientCore\MLMConquerorGlobalEdition.ClientCore.csproj" />
     <!-- ApiResponse<T> y demás contratos que desenvuelve TwoFactorPageData. -->
     <ProjectReference Include="..\MLMConquerorGlobalEdition.SharedKernel\MLMConquerorGlobalEdition.SharedKernel.csproj" />
+    <!-- CookieDeIdioma y el endpoint /culture: los comparten los portales y el alta publica. -->
+    <ProjectReference Include="..\MLMConquerorGlobalEdition.SharedKernel.Server\MLMConquerorGlobalEdition.SharedKernel.Server.csproj" />
   </ItemGroup>
 
 </Project>
