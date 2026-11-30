@@ -1216,6 +1216,9 @@
         await ReloadProductsAsync();
     }
 
+    /// <summary>El idioma de la pagina: la API devuelve la descripcion de cada producto en ese idioma si esta traducida.</summary>
+    private static string IdiomaDeLaPagina => Uri.EscapeDataString(System.Globalization.CultureInfo.CurrentUICulture.Name);
+
     private async Task ReloadProductsAsync()
     {
         _productsLoading = true;
@@ -1225,8 +1228,8 @@
         {
             var api = HttpFactory.CreateClient("SignupsInternal");
             var url = string.IsNullOrEmpty(_countryIso2)
-                ? "api/v1/signups/products"
-                : $"api/v1/signups/products?countryIso2={_countryIso2}";
+                ? $"api/v1/signups/products?lang={IdiomaDeLaPagina}"
+                : $"api/v1/signups/products?countryIso2={_countryIso2}&lang={IdiomaDeLaPagina}";
             var r = await api.GetFromJsonAsync<ApiWrapper<List<ProductModel>>>(url);
             if (r?.Success == true && r.Data is not null)
             {

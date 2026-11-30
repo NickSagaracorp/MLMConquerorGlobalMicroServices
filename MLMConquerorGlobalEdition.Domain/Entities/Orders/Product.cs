@@ -48,4 +48,7 @@ public class Product : AuditChangesStringKey
     public virtual MembershipLevel? MembershipLevel { get; set; }
 
     public ICollection<ProductCommission> ProductCommissions { get; set; } = new List<ProductCommission>();
+
+    /// <summary>La descripcion en otros idiomas; sin fila para un idioma se usa <see cref="Description"/>.</summary>
+    public ICollection<ProductTranslation> Translations { get; set; } = new List<ProductTranslation>();
 }

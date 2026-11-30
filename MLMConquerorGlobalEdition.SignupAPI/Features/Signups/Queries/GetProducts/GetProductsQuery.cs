@@ -9,5 +9,9 @@ namespace MLMConquerorGlobalEdition.SignupAPI.Features.Signups.Queries.GetProduc
 /// country are returned. When omitted (or the country has no mappings), all active
 /// JoinPageMembership products are returned.
 /// </param>
-public record GetProductsQuery(string? CountryIso2 = null)
+/// <param name="Idioma">
+/// Idioma de la pagina (es, ko-KR...). La descripcion de cada producto sale en ese idioma si tiene traduccion
+/// (ProductTranslations); si no, o si es ingles, la del producto.
+/// </param>
+public record GetProductsQuery(string? CountryIso2 = null, string? Idioma = null)
     : IRequest<Result<IEnumerable<ProductDto>>>;

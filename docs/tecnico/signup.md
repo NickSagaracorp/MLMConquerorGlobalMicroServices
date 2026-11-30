@@ -255,7 +255,19 @@ Las páginas del alta (`/ambassador-join`, `/ambassador-join/{SponsorSlug}`, `/m
 | Errores de la API | `Signups.Client/Localization/SignupMessages.cs` | Se traducen **por código** (`Signup.Error.{CODIGO}`: `EMAIL_TAKEN`, `CARD_DECLINED`, `CARD_GATEWAY_NOT_CHARGING`, `CORPORATE_SPONSOR_NOT_CONFIGURED`, `SIGNUP_EMAIL_BUSY`, `DUPLICATE_REPLICATE_SITE`, los `ENTRAX_*`, etc.). Un código sin traducción deja pasar el texto del servidor (inglés); `VALIDATION_ERROR` lleva el aviso traducido más el detalle del servidor. Los mensajes del token y de la tarjeta (`CardPayment.Validate`, sobrecarga con `CardInputProblem`) también. |
 | Formatos | `NumeroCorto.MontoEnCultura` | Los importes van en dólares con los separadores y la posición del símbolo de la cultura (`$1,234.50`, `1.234,50 $`). Los portales siguen con `NumeroCorto.Monto` (invariante). |
 
-Lo que no se traduce porque es dato y no texto: los nombres y descripciones de los productos y los nombres de países (vienen de la base en inglés), la marca, las direcciones postales del pie y los formatos de ejemplo (`9XXXXXXXX`, `TOKEN-XXXX`).
+**Descripción de los productos en cada idioma** (decisión de Nick, 30-nov-2026: quien no lee inglés tiene que saber qué compra; el nombre no se traduce):
+
+| Pieza | Dónde | Qué hace |
+|---|---|---|
+| Tabla | `ProductTranslations` (`ProductId`, `LanguageCode` ISO 639-1: es, pt, fr, de, zh, it, ko, ka; `Description` HTML), índice único `ProductId, LanguageCode`. Entidad `Domain/Entities/Orders/ProductTranslation.cs` | Una fila por idioma. Sin fila, o en inglés, sale `Products.Description`. |
+| Idiomas | `SharedKernel/IdiomasDeProducto.cs` | Los ocho traducibles y `Normalizar` (`es-MX` → `es`, `ko-KR` y `kr` → `ko`, `ka-GE` y `ge` → `ka`; inglés u otro → null). |
+| Alta | `GET api/v1/signups/products?...&lang=` (`Signup.razor` y `MemberJoin.razor` mandan `CultureInfo.CurrentUICulture.Name`); `GetProductsHandler.TraducirAsync` | Cambia la descripción por la del idioma sobre **copias** (la lista de la caché no se toca). Las traducciones de todos los productos van en una sola clave de caché, `CacheKeys.SignupProductTranslations` (1 h). |
+| Admin | Productos → botón Traducciones (`AdminProducts.razor`); `GET/PUT/DELETE api/v1/admin/products/{id}/translations/{lang}` (`ProductsController`) | Editor por idioma junto al original en inglés. Solo los ocho idiomas; HTML saneado como la descripción; vaciar un idioma borra la fila (vuelve el inglés). Guardar o borrar invalida la caché del alta. |
+| Traducciones iniciales | Migración `20261130124620_TraduccionesDeProducto` + `Repository/Migrations/Infraestructura/TraduccionesInicialesDeProducto.cs` | Los seis productos en los ocho idiomas, **una sola vez** por base y solo si la descripción en inglés de esa base es exactamente la traducida (SHA-256 = `HASHBYTES('SHA2_256', Description)`); si un entorno la cambió, ese producto se queda sin traducción. Lo que el admin borre no vuelve. |
+
+Pruebas: `Features/Signups/DescripcionTraducidaTests`, `Features/Signups/SqlServerTraduccionesInicialesTests` (el SQL de la migración en una transacción que se deshace), `Localizacion/PaginasDelAltaLocalizadasTests` (la página pide `lang`), `AdminAPI.Tests/Features/Products/ProductTranslationsTests`.
+
+Lo que sigue sin traducirse porque es dato y no texto: los nombres de los productos (marca), los nombres de países (vienen de la base en inglés), la marca, las direcciones postales del pie y los formatos de ejemplo (`9XXXXXXXX`, `TOKEN-XXXX`). Si cambia la descripción en inglés de un producto, sus traducciones **no** se actualizan solas: hay que revisarlas en el admin.
 
 Para añadir un texto: clave `Signup.*` en los nueve `LiteResources*.resx` (`RecursosDelAltaTests` exige las nueve, los mismos marcadores `{n}` y que ninguno quede en inglés) y `@L["Signup.Clave"]` en la página (`PaginasDelAltaLocalizadasTests` rechaza texto escrito a mano). Para un código de error nuevo de SignupAPI: `Signup.Error.{CODIGO}` y añadirlo a `RecursosDelAltaTests.CodigosDeError`.
 
@@ -280,7 +292,7 @@ Base: SignupAPI (`https://localhost:7005` en local, `MLMConquerorGlobalEdition.S
 | POST | `api/v1/signups/validate-sponsor` | `:219` | `ValidateSponsorQuery` | Anónimo | Datos públicos del patrocinador por `MemberId` o slug, **solo si está `Active`** (la misma regla que la fase 1, `SignupSponsor.Eligible`). 404 `SPONSOR_NOT_FOUND` si no existe o no está activo. |
 | POST | `api/v1/signups/validate-token` | `:234` | `ValidateTokenQuery` | Anónimo | Siempre 200 con `valid` y mensaje (no deja enumerar). Registra huella. |
 | GET | `api/v1/signups/membership-levels` | `:266` | `GetMembershipLevelsQuery` | Anónimo | Niveles activos (caché). |
-| GET | `api/v1/signups/products?countryIso2=` | `:274` | `GetProductsQuery` | Anónimo | Productos del país (`CountryProducts`) o, sin filas, los de la página de alta. `Price` = `SetupFee + MonthlyFee` (lo que se cobra hoy) y el desglose en `SetupFee` y `MonthlyFee`. Caché 1 h con la clave `CacheKeys.SignupProducts` (`signup:products:v2:{ISO2|all}`), la misma que invalida el admin. |
+| GET | `api/v1/signups/products?countryIso2=&lang=` | `:274` | `GetProductsQuery` | Anónimo | Productos del país (`CountryProducts`) o, sin filas, los de la página de alta; la descripción en el idioma `lang` si está traducida (§2.1). `Price` = `SetupFee + MonthlyFee` (lo que se cobra hoy) y el desglose en `SetupFee` y `MonthlyFee`. Caché 1 h con la clave `CacheKeys.SignupProducts` (`signup:products:v2:{ISO2|all}`), la misma que invalida el admin. |
 | GET | `api/v1/signups/countries` | `:286` | `GetCountriesQuery` | Anónimo | Países. |
 | GET | `api/v1/signups/crypto-deposit-addresses` | `:303` | (lector directo) | Anónimo | Monedas con dirección; caché en memoria 60 s. |
 
@@ -382,7 +394,7 @@ Las segundas mitades del FSB (`RebillHolds`) van **sin** `SourceOrderId` precisa
 
 ### 4.5 Catálogo y configuración que el alta lee
 
-`Products` (`SetupFee`, `MonthlyFee`, `QualificationPoins`, `MembershipLevelId`, `JoinPageMembership`, `CorporateFee`), `MembershipLevels`, `CountryProducts` (índice único `CountryId, ProductId`), `Countries`, `CountryPayoutDefaults`, `CompanyInfo`, `RecurringBillingPlans` / `RecurringBillingPlanProducts`, `GlobalParameters` `Signup.CorporateSponsorMemberId` (miembro corporativo para altas sin patrocinador; si falta, `ROOT001`).
+`Products` (`SetupFee`, `MonthlyFee`, `QualificationPoins`, `MembershipLevelId`, `JoinPageMembership`, `CorporateFee`), `ProductTranslations` (descripción por idioma, §2.1), `MembershipLevels`, `CountryProducts` (índice único `CountryId, ProductId`), `Countries`, `CountryPayoutDefaults`, `CompanyInfo`, `RecurringBillingPlans` / `RecurringBillingPlanProducts`, `GlobalParameters` `Signup.CorporateSponsorMemberId` (miembro corporativo para altas sin patrocinador; si falta, `ROOT001`).
 
 ### 4.6 Bitácoras y errores
 
@@ -533,6 +545,7 @@ Primero, siempre: el `traceId` de la respuesta (`ApiResponse`) y buscarlo en `Er
 | Qué pedido es el de alta | `MLMConquerorGlobalEdition.Repository/Queries/PedidosDeAlta.cs` | `BonoDePatrocinioReglaUnicaTests` |
 | Productos por país | Tabla `CountryProducts` | `SelectProductsHandlerTests` |
 | Precio o puntos de un producto | Tabla `Products` (`SetupFee`, `MonthlyFee`, `QualificationPoins`) | — |
+| Descripción de un producto en otro idioma | Admin: Productos → Traducciones (tabla `ProductTranslations`) | `ProductTranslationsTests`, `DescripcionTraducidaTests` |
 | Fórmula del total del pedido | `SelectProductsHandler.cs:103,110` **y** `GetProductsHandler.cs:76,105` (lo que muestra la pantalla); si cambia la forma del DTO, subir la versión de `CacheKeys.SignupProducts` | `SelectProductsHandlerTests`, `PrecioDelAltaTests` |
 | Métodos de pago admitidos | `CompleteSignupHandler.cs:206-221`, `DTOs/PaymentMethodType.cs`; pestañas en `Signups.Client` | `MetodosAdmitidosEnElAltaTests`, `TarjetaApagadaEnElAltaTests`, `DescuentoCerradoEnElAltaTests`, `Entrax/PestanaDeTarjetaDelAltaTests`, `Entrax/OpcionesDePagoDelAltaTests` |
 | Encender la tarjeta | `Signup:CardEnabled` **y** registrar una pasarela real en lugar de `StubSignupCardGateway` (`Program.cs:123`, `Services/SignupCardGateway.cs`) | `TarjetaApagadaEnElAltaTests`, `TarjetaSinCobroRealTests`, `Billing/TokenizacionDeTarjetaTests` |

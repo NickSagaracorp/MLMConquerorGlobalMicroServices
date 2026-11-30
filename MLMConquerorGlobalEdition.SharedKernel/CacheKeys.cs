@@ -15,6 +15,12 @@ public static class CacheKeys
             ? "signup:products:v2:all"
             : $"signup:products:v2:{countryIso2.Trim().ToUpperInvariant()}";
 
+    /// <summary>
+    /// Las descripciones traducidas de todos los productos (ProductTranslations), en una sola clave: son pocas
+    /// filas y asi el admin invalida una clave al guardar, sin recorrer paises ni idiomas.
+    /// </summary>
+    public const string SignupProductTranslations = "signup:product-translations:v1";
+
     public static string MemberProfile(string memberId)      => $"member:{memberId}:profile";
     public static string MemberRank(string memberId)         => $"member:{memberId}:rank";
     public static string MemberStats(string memberId)        => $"member:{memberId}:stats";

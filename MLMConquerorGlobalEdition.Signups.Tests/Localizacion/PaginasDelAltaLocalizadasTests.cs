@@ -199,10 +199,14 @@ public class PaginasDelAltaLocalizadasTests
 
     private sealed class ApiDelAlta : IHttpClientFactory
     {
-        private sealed class Manejador : HttpMessageHandler
+        /// <summary>Las direcciones pedidas (ruta y consulta), para comprobar que se pide en el idioma de la pagina.</summary>
+        public System.Collections.Concurrent.ConcurrentQueue<string> Pedidas { get; } = new();
+
+        private sealed class Manejador(System.Collections.Concurrent.ConcurrentQueue<string> pedidas) : HttpMessageHandler
         {
             protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage req, CancellationToken ct)
             {
+                pedidas.Enqueue(req.RequestUri!.PathAndQuery);
                 var ruta = req.RequestUri!.AbsolutePath;
                 string json = ruta switch
                 {
@@ -226,13 +230,13 @@ public class PaginasDelAltaLocalizadasTests
             }
         }
 
-        public HttpClient CreateClient(string name) => new(new Manejador()) { BaseAddress = new Uri("https://signup.pruebas/") };
+        public HttpClient CreateClient(string name) => new(new Manejador(Pedidas)) { BaseAddress = new Uri("https://signup.pruebas/") };
     }
 
-    private static BunitContext NuevoContexto()
+    private static BunitContext NuevoContexto(ApiDelAlta? api = null)
     {
         var ctx = new BunitContext();
-        ctx.Services.AddSingleton<IHttpClientFactory>(new ApiDelAlta());
+        ctx.Services.AddSingleton<IHttpClientFactory>(api ?? new ApiDelAlta());
         ctx.Services.AddLocalization();
         ctx.Services.AddScoped<ICardTokenizationService, SimulatedCardTokenizationService>();
         ctx.JSInterop.Mode = JSRuntimeMode.Loose;
@@ -291,6 +295,28 @@ public class PaginasDelAltaLocalizadasTests
         await cut.WaitForStateAsync(() => cut.Markup.Contains("pricing-sidebar"));
         cut.FindAll(".modal-body .country-item, .modal-body button.btn").Should().BeEmpty("el modal de pais no vuelve a abrirse");
         cut.Markup.Should().Contain("Russia");
+    }
+
+    // ── Los productos se piden en el idioma de la pagina (su descripcion sale traducida) ──
+
+    [Theory]
+    [InlineData("Signup", "es-ES")]
+    [InlineData("MemberJoin", "ko-KR")]
+    public Task Los_productos_se_piden_en_el_idioma_de_la_pagina(string pagina, string cultura)
+        => ConCulturaAsync(cultura, () => pagina == "Signup" ? PideEnSuIdioma<Signup>(cultura) : PideEnSuIdioma<MemberJoin>(cultura));
+
+    private static async Task PideEnSuIdioma<TPagina>(string cultura) where TPagina : IComponent
+    {
+        var api = new ApiDelAlta();
+        using var ctx = NuevoContexto(api);
+        var cut = ctx.Render<TPagina>();
+        await cut.WaitForStateAsync(() => cut.FindAll(".modal-body button").Count > 0);
+
+        await cut.InvokeAsync(() => cut.Find(".modal-body button").Click());
+        await cut.WaitForStateAsync(() => cut.Markup.Contains("pricing-sidebar"));
+
+        api.Pedidas.Where(u => u.StartsWith("/api/v1/signups/products")).Should().NotBeEmpty()
+            .And.OnlyContain(u => u.Contains("lang=" + cultura));
     }
 
     public static IEnumerable<object[]> PaginasPorIdioma =>

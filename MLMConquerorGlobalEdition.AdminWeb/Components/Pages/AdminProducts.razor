@@ -4,6 +4,8 @@
 @inject HttpClient Http
 @inject NavigationManager Nav
 @using Syncfusion.Blazor.RichTextEditor
+@using MLMConquerorGlobalEdition.SharedKernel
+@using MLMConquerorGlobalEdition.SharedComponents.Lite
 
 <PageTitle>Products — Admin</PageTitle>
 
@@ -76,6 +78,7 @@
                         <Template>
                             <button class="btn btn-sm btn-outline-info py-0 me-1" @onclick='() => Nav.NavigateTo($"/admin/config/products/{((ProductDto)context).Id}/commissions")'><i class="ri-percent-line"></i></button>
                             <button class="btn btn-sm btn-outline-warning py-0 me-1" @onclick='() => Nav.NavigateTo($"/admin/config/products/{((ProductDto)context).Id}/loyalty-points")'><i class="ri-star-line"></i></button>
+                            <button class="btn btn-sm btn-outline-secondary py-0 me-1" title="Translations" @onclick="() => OpenTranslations((ProductDto)context)"><i class="ri-translate-2"></i></button>
                             <button class="btn btn-sm btn-outline-primary py-0 me-1" @onclick="() => OpenEdit((ProductDto)context)"><i class="ri-edit-line"></i></button>
                             <button class="btn btn-sm btn-outline-danger py-0" @onclick="() => ConfirmDelete((ProductDto)context)"><i class="ri-delete-bin-line"></i></button>
                         </Template>
@@ -218,6 +221,82 @@
                     <button class="btn btn-primary" @onclick="SaveProduct" disabled="@_saving">
                         @if (_saving){<span class="spinner-border spinner-border-sm me-1"></span>}
                         @(_editId is null ? "Create" : "Save Changes")
+                    </button>
+                </div>
+            </div>
+        </div>
+    </div>
+}
+
+@* ─── Descripcion en otros idiomas ──────────────────────────────────────── *@
+@if (_trProduct is not null)
+{
+    <div class="modal d-block" tabindex="-1" style="background:rgba(0,0,0,.45)">
+        <div class="modal-dialog modal-xl modal-dialog-scrollable">
+            <div class="modal-content border-0 rounded-3 shadow">
+                <div class="modal-header">
+                    <h5 class="modal-title fw-bold">
+                        <i class="ri-translate-2 me-2 text-info"></i>Translations — @_trProduct.Name
+                    </h5>
+                    <button type="button" class="btn-close" @onclick="CloseTranslations"></button>
+                </div>
+                <div class="modal-body">
+                    <p class="text-muted small mb-3">
+                        The description shown on the join page in each language. The product name is not translated.
+                        A language left empty shows the English description.
+                    </p>
+
+                    @if (_trLoading)
+                    {
+                        <div class="text-center py-4"><span class="spinner-border spinner-border-sm"></span></div>
+                    }
+                    else
+                    {
+                        <div class="row g-3">
+                            <div class="col-lg-5">
+                                <div class="fw-semibold small mb-1 d-flex align-items-center gap-2">
+                                    <BanderaDeIdioma Codigo="en" /> English (original)
+                                </div>
+                                <div class="border rounded p-2 bg-light small" style="max-height:420px;overflow:auto;">
+                                    @((MarkupString)(_trProduct.Description ?? string.Empty))
+                                </div>
+                            </div>
+                            <div class="col-lg-7">
+                                <ul class="nav nav-tabs small flex-wrap">
+                                    @foreach (var lang in IdiomasDeProducto.Traducibles)
+                                    {
+                                        var l = lang;
+                                        <li class="nav-item">
+                                            <button type="button" class="nav-link d-flex align-items-center gap-1 py-1 px-2 @(_trLang == l ? "active" : "")"
+                                                    @onclick="() => _trLang = l">
+                                                <BanderaDeIdioma Codigo="@AppCode(l)" />
+                                                <span>@NativeName(l)</span>
+                                                @if (string.IsNullOrWhiteSpace(_trDrafts[l]))
+                                                {
+                                                    <i class="ri-error-warning-line text-warning" title="Not translated — English is shown"></i>
+                                                }
+                                            </button>
+                                        </li>
+                                    }
+                                </ul>
+                                @foreach (var lang in IdiomasDeProducto.Traducibles)
+                                {
+                                    var l = lang;
+                                    <div class="pt-2" style="@(_trLang == l ? "" : "display:none")">
+                                        <SfRichTextEditor @bind-Value="_trDrafts[l]" Height="380" Placeholder="Translated description…">
+                                            <RichTextEditorToolbarSettings Items="@_rteToolbar" />
+                                        </SfRichTextEditor>
+                                    </div>
+                                }
+                            </div>
+                        </div>
+                    }
+                </div>
+                <div class="modal-footer">
+                    <button class="btn btn-secondary" @onclick="CloseTranslations">Close</button>
+                    <button class="btn btn-primary" @onclick="SaveTranslations" disabled="@(_trSaving || _trLoading)">
+                        @if (_trSaving) { <span class="spinner-border spinner-border-sm me-1"></span> }
+                        Save translations
                     </button>
                 </div>
             </div>
@@ -394,6 +473,90 @@
         catch (Exception ex) { _alertMsg = $"Error: {ex.Message}"; _alertIsError = true; }
         finally { _saving = false; }
     }
+
+    // ─── Traducciones de la descripcion ──────────────────────────────────────
+
+    private ProductDto? _trProduct;
+    private bool _trLoading;
+    private bool _trSaving;
+    private string _trLang = IdiomasDeProducto.Traducibles[0];
+    private Dictionary<string, string> _trDrafts = new();
+    private Dictionary<string, string> _trSaved  = new();
+
+    private static string AppCode(string iso) => iso switch { "ko" => "kr", "ka" => "ge", _ => iso };
+
+    private static string NativeName(string iso) => iso switch
+    {
+        "es" => "Español", "pt" => "Português", "fr" => "Français", "de" => "Deutsch",
+        "zh" => "中文", "it" => "Italiano", "ko" => "한국어", "ka" => "ქართული", _ => iso
+    };
+
+    private async Task OpenTranslations(ProductDto p)
+    {
+        _trProduct = p;
+        _trLang    = IdiomasDeProducto.Traducibles[0];
+        _trDrafts  = IdiomasDeProducto.Traducibles.ToDictionary(l => l, _ => string.Empty);
+        _trSaved   = new();
+        _trLoading = true;
+        StateHasChanged();
+        try
+        {
+            var resp = await Http.GetFromJsonAsync<ApiResp<List<TranslationItem>>>($"api/v1/admin/products/{p.Id}/translations");
+            foreach (var t in resp?.Data ?? new())
+            {
+                if (!_trDrafts.ContainsKey(t.LanguageCode)) continue;
+                _trDrafts[t.LanguageCode] = t.Description;
+                _trSaved[t.LanguageCode]  = t.Description;
+            }
+        }
+        catch (Exception ex) { _alertMsg = $"Error loading translations: {ex.Message}"; _alertIsError = true; _trProduct = null; }
+        finally { _trLoading = false; }
+    }
+
+    private void CloseTranslations() { _trProduct = null; }
+
+    /// <summary>Guarda lo que cambio: lo escrito se sube (PUT) y lo que se vacio se borra (vuelve a salir el ingles).</summary>
+    private async Task SaveTranslations()
+    {
+        if (_trProduct is null) return;
+        _trSaving = true;
+        var fallos = new List<string>();
+        try
+        {
+            foreach (var lang in IdiomasDeProducto.Traducibles)
+            {
+                var nuevo = _trDrafts[lang]?.Trim() ?? string.Empty;
+                _trSaved.TryGetValue(lang, out var antes);
+                if (nuevo == (antes ?? string.Empty)) continue;
+
+                var url = $"api/v1/admin/products/{_trProduct.Id}/translations/{lang}";
+                var r = string.IsNullOrWhiteSpace(nuevo)
+                    ? await Http.DeleteAsync(url)
+                    : await Http.PutAsJsonAsync(url, new { Description = nuevo });
+                if (r.IsSuccessStatusCode || (string.IsNullOrWhiteSpace(nuevo) && r.StatusCode == System.Net.HttpStatusCode.NotFound))
+                {
+                    if (string.IsNullOrWhiteSpace(nuevo)) _trSaved.Remove(lang); else _trSaved[lang] = nuevo;
+                }
+                else fallos.Add($"{NativeName(lang)} ({(int)r.StatusCode})");
+            }
+
+            if (fallos.Count == 0)
+            {
+                _alertMsg = $"Translations saved for {_trProduct.Name}.";
+                _alertIsError = false;
+                _trProduct = null;
+            }
+            else
+            {
+                _alertMsg = "Some translations were not saved: " + string.Join(", ", fallos);
+                _alertIsError = true;
+            }
+        }
+        catch (Exception ex) { _alertMsg = $"Error: {ex.Message}"; _alertIsError = true; }
+        finally { _trSaving = false; }
+    }
+
+    private record TranslationItem(string LanguageCode, string Description);
 
     private void ConfirmDelete(ProductDto p) { _deleteProduct = p; _showDeleteConfirm = true; }
     private async Task DeleteProduct()

@@ -275,9 +275,11 @@ public class SignupsController : ControllerBase
     [AllowAnonymous]
     public async Task<IActionResult> GetProducts(
         [FromQuery] string? countryIso2 = null,
+        [FromQuery] string? lang = null,
         CancellationToken ct = default)
     {
-        var result = await _mediator.Send(new GetProductsQuery(countryIso2), ct);
+        // lang: el idioma de la pagina del alta; la descripcion de cada producto sale en ese idioma si esta traducida.
+        var result = await _mediator.Send(new GetProductsQuery(countryIso2, lang), ct);
         if (!result.IsSuccess)
             return StatusCode(500, ApiResponse<IEnumerable<ProductDto>>.Fail(result.ErrorCode!, result.Error!));
         return Ok(ApiResponse<IEnumerable<ProductDto>>.Ok(result.Value!));

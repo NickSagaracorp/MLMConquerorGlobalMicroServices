@@ -37,7 +37,7 @@ public class GetProductsHandler : IRequestHandler<GetProductsQuery, Result<IEnum
         }
 
         if (cached is not null)
-            return Result<IEnumerable<ProductDto>>.Success(cached);
+            return Result<IEnumerable<ProductDto>>.Success(await TraducirAsync(cached, query.Idioma, ct));
 
         List<ProductDto> products;
 
@@ -84,7 +84,7 @@ public class GetProductsHandler : IRequestHandler<GetProductsQuery, Result<IEnum
                         .ToListAsync(ct);
 
                     try { await _cache.SetAsync(cacheKey, products, Ttl, ct); } catch { /* cache write is best-effort */ }
-                    return Result<IEnumerable<ProductDto>>.Success(products);
+                    return Result<IEnumerable<ProductDto>>.Success(await TraducirAsync(products, query.Idioma, ct));
                 }
                 // Country exists but has no mappings → fall through to default list
             }
@@ -113,6 +113,66 @@ public class GetProductsHandler : IRequestHandler<GetProductsQuery, Result<IEnum
             .ToListAsync(ct);
 
         try { await _cache.SetAsync(cacheKey, products, Ttl, ct); } catch { /* cache write is best-effort */ }
-        return Result<IEnumerable<ProductDto>>.Success(products);
+        return Result<IEnumerable<ProductDto>>.Success(await TraducirAsync(products, query.Idioma, ct));
     }
+
+    /// <summary>Una descripcion traducida, como se guarda en la cache.</summary>
+    public sealed record DescripcionTraducida(string ProductId, string LanguageCode, string Description);
+
+    /// <summary>
+    /// La lista con la descripcion en el idioma pedido donde haya traduccion; donde no, la del producto (ingles).
+    /// Devuelve COPIAS: la lista de entrada puede ser la de la cache y no se toca.
+    /// </summary>
+    private async Task<List<ProductDto>> TraducirAsync(List<ProductDto> productos, string? idioma, CancellationToken ct)
+    {
+        var lang = IdiomasDeProducto.Normalizar(idioma);
+        if (lang is null || productos.Count == 0) return productos;
+
+        var traducciones = await TraduccionesAsync(ct);
+        var delIdioma = traducciones
+            .Where(t => t.LanguageCode == lang && !string.IsNullOrWhiteSpace(t.Description))
+            .ToDictionary(t => t.ProductId, t => t.Description);
+        if (delIdioma.Count == 0) return productos;
+
+        return productos.Select(p =>
+        {
+            var copia = Copiar(p);
+            if (delIdioma.TryGetValue(p.Id, out var descripcion)) copia.Description = descripcion;
+            return copia;
+        }).ToList();
+    }
+
+    private async Task<List<DescripcionTraducida>> TraduccionesAsync(CancellationToken ct)
+    {
+        try
+        {
+            var enCache = await _cache.GetAsync<List<DescripcionTraducida>>(CacheKeys.SignupProductTranslations, ct);
+            if (enCache is not null) return enCache;
+        }
+        catch { /* cache no disponible: a la base */ }
+
+        var filas = await _db.ProductTranslations
+            .AsNoTracking()
+            .Select(t => new DescripcionTraducida(t.ProductId, t.LanguageCode, t.Description))
+            .ToListAsync(ct);
+
+        try { await _cache.SetAsync(CacheKeys.SignupProductTranslations, filas, Ttl, ct); } catch { /* best-effort */ }
+        return filas;
+    }
+
+    private static ProductDto Copiar(ProductDto p) => new()
+    {
+        Id                 = p.Id,
+        Name               = p.Name,
+        Description        = p.Description,
+        ImageUrl           = p.ImageUrl,
+        ThemeClass         = p.ThemeClass,
+        Price              = p.Price,
+        SetupFee           = p.SetupFee,
+        MonthlyFee         = p.MonthlyFee,
+        Sku                = p.Sku,
+        CorporateFee       = p.CorporateFee,
+        JoinPageMembership = p.JoinPageMembership,
+        MembershipLevelId  = p.MembershipLevelId
+    };
 }

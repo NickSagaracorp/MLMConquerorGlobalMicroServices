@@ -106,6 +106,7 @@ public class AppDbContext : IdentityDbContext<ApplicationUser, IdentityRole, str
     public DbSet<DailyPointsSnapshot> DailyPointsSnapshots => Set<DailyPointsSnapshot>();
 
     public DbSet<Product> Products => Set<Product>();
+    public DbSet<ProductTranslation> ProductTranslations => Set<ProductTranslation>();
     public DbSet<ProductCommission> ProductCommissions => Set<ProductCommission>();
     public DbSet<ProductCommissionPromo> ProductCommissionPromos => Set<ProductCommissionPromo>();
     public DbSet<ProductLoyaltyPointsSetting> ProductLoyaltySettings => Set<ProductLoyaltyPointsSetting>();

@@ -11019,6 +11019,51 @@ namespace MLMConquerorGlobalEdition.Repository.Migrations
                         });
                 });
 
+            modelBuilder.Entity("MLMConquerorGlobalEdition.Domain.Entities.Orders.ProductTranslation", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("int");
+
+                    SqlServerPropertyBuilderExtensions.UseIdentityColumn(b.Property<int>("Id"));
+
+                    b.Property<string>("CreatedBy")
+                        .IsRequired()
+                        .HasMaxLength(100)
+                        .HasColumnType("nvarchar(100)");
+
+                    b.Property<DateTime>("CreationDate")
+                        .HasColumnType("datetime2");
+
+                    b.Property<string>("Description")
+                        .IsRequired()
+                        .HasColumnType("nvarchar(max)");
+
+                    b.Property<string>("LanguageCode")
+                        .IsRequired()
+                        .HasMaxLength(10)
+                        .HasColumnType("nvarchar(10)");
+
+                    b.Property<string>("LastUpdateBy")
+                        .HasMaxLength(100)
+                        .HasColumnType("nvarchar(100)");
+
+                    b.Property<DateTime?>("LastUpdateDate")
+                        .HasColumnType("datetime2");
+
+                    b.Property<string>("ProductId")
+                        .IsRequired()
+                        .HasMaxLength(450)
+                        .HasColumnType("nvarchar(450)");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("ProductId", "LanguageCode")
+                        .IsUnique();
+
+                    b.ToTable("ProductTranslations", (string)null);
+                });
+
             modelBuilder.Entity("MLMConquerorGlobalEdition.Domain.Entities.Rank.MemberRankAchievementState", b =>
                 {
                     b.Property<long>("Id")
@@ -19066,6 +19111,17 @@ namespace MLMConquerorGlobalEdition.Repository.Migrations
                     b.Navigation("Product");
                 });
 
+            modelBuilder.Entity("MLMConquerorGlobalEdition.Domain.Entities.Orders.ProductTranslation", b =>
+                {
+                    b.HasOne("MLMConquerorGlobalEdition.Domain.Entities.Orders.Product", "Product")
+                        .WithMany("Translations")
+                        .HasForeignKey("ProductId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.Navigation("Product");
+                });
+
             modelBuilder.Entity("MLMConquerorGlobalEdition.Domain.Entities.Rank.MemberRankHistory", b =>
                 {
                     b.HasOne("MLMConquerorGlobalEdition.Domain.Entities.Rank.RankDefinition", "RankDefinition")
@@ -19408,6 +19464,8 @@ namespace MLMConquerorGlobalEdition.Repository.Migrations
             modelBuilder.Entity("MLMConquerorGlobalEdition.Domain.Entities.Orders.Product", b =>
                 {
                     b.Navigation("ProductCommissions");
+
+                    b.Navigation("Translations");
                 });
 
             modelBuilder.Entity("MLMConquerorGlobalEdition.Domain.Entities.Rank.RankDefinition", b =>
