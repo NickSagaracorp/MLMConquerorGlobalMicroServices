@@ -30,6 +30,7 @@ public class SqlServerColocacionBinarioTests
         await using var tx = await db.Database.BeginTransactionAsync();
         await BinarioDb.SembrarAsync(db, ($"{x}P", null, TreeSide.Left), ($"{x}L", $"{x}P", TreeSide.Left));
 
+        await BinarioDb.SembrarPerfilesAsync(db, $"{x}A", $"{x}B");
         var r = await new PlacementService(db, new Reloj()).PlaceBulkAsync(new[] { ($"{x}A", $"{x}P"), ($"{x}B", $"{x}P") });
 
         r.IsSuccess.Should().BeTrue(r.Error);
@@ -51,6 +52,7 @@ public class SqlServerColocacionBinarioTests
         await BinarioDb.SembrarAsync(db, ($"{x}P", null, TreeSide.Left),
             ($"{x}L", $"{x}P", TreeSide.Left), ($"{x}R", $"{x}P", TreeSide.Right));
 
+        await BinarioDb.SembrarPerfilesAsync(db, $"{x}Y", $"{x}Z");
         var r = await new PlacementService(db, new Reloj()).PlaceBulkAsync(new[] { ($"{x}Y", $"{x}P"), ($"{x}Z", $"{x}L") });
 
         r.IsSuccess.Should().BeTrue(r.Error);
@@ -77,6 +79,7 @@ public class SqlServerColocacionBinarioTests
         });
         await db.SaveChangesAsync();
 
+        await BinarioDb.SembrarPerfilesAsync(db, $"{x}Q");
         var r = await new PlacementService(db, new Reloj()).PlaceBulkAsync(new[] { ($"{x}Q", $"{x}P") });
 
         r.IsSuccess.Should().BeTrue(r.Error);
@@ -96,6 +99,7 @@ public class SqlServerColocacionBinarioTests
         await BinarioDb.SembrarAsync(db, ($"{x}P", null, TreeSide.Left), ($"{x}L", $"{x}P", TreeSide.Left),
             ($"{x}R", $"{x}P", TreeSide.Right), ($"{x}LL", $"{x}L", TreeSide.Left));
 
+        await BinarioDb.SembrarPerfilesAsync(db, $"{x}Q");
         var r = await new PlacementService(db, new Reloj()).PlaceBulkAsync(new[] { ($"{x}Q", $"{x}P") });
 
         r.IsSuccess.Should().BeTrue(r.Error);

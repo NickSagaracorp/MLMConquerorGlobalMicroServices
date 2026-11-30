@@ -23,10 +23,10 @@ public class RegistroDeLosJobsTests
     public void Cada_job_recurrente_lleva_la_cola_commissions_explicita()
     {
         // Cada AddOrUpdate hasta su ");" de cierre.
-        var registros = Regex.Matches(Programa, @"RecurringJob\.AddOrUpdate<(\w+)>\((.*?)\);", RegexOptions.Singleline);
+        var registros = Regex.Matches(Programa, @"RecurringJob\.AddOrUpdate<(?:[\w.]+\.)?(\w+)>\((.*?)\);", RegexOptions.Singleline);
 
         registros.Should().NotBeEmpty();
-        registros.Select(m => m.Groups[1].Value).Should().Contain(new[] { "BoostBonusJob", "BoostBonusSweepJob", "DailyResidualJob" });
+        registros.Select(m => m.Groups[1].Value).Should().Contain(new[] { "BoostBonusJob", "BoostBonusSweepJob", "IDailyResidualJob" });
         foreach (System.Text.RegularExpressions.Match m in registros)
             m.Groups[2].Value.Should().Contain("QueueName = \"commissions\"", because: m.Groups[1].Value);
     }
