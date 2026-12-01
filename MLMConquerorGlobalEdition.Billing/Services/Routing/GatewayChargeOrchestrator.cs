@@ -107,7 +107,10 @@ public class GatewayChargeOrchestrator : IGatewayChargeOrchestrator
                 Description          = chargeReq.Description,
                 TokenizedCardRef     = chargeReq.TokenizedCardRef,
                 NetworkTransactionId = chargeReq.NetworkTransactionId,
-                IsRecurring          = chargeReq.IsRecurring
+                IsRecurring          = chargeReq.IsRecurring,
+                // Sin esto el servicio de Spreedly buscaba el token del procesador 0; con SpreedlyWorkflow
+                // es lo que le dice que la compra va por Workflows y no lleva gateway token.
+                DownstreamProcessor  = step.CardProcessor
             };
 
             var chargeResult = await gateway.ChargeAsync(req, ct);

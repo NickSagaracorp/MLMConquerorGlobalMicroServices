@@ -1,9 +1,11 @@
 using Hangfire;
 using Microsoft.EntityFrameworkCore;
 using MLMConquerorGlobalEdition.Billing.Services;
+using MLMConquerorGlobalEdition.Billing.Services.Routing;
 using MLMConquerorGlobalEdition.Domain.Entities.Billing;
 using MLMConquerorGlobalEdition.Domain.Enums;
 using MLMConquerorGlobalEdition.Repository.Context;
+using MLMConquerorGlobalEdition.Repository.Services.Billing;
 
 namespace MLMConquerorGlobalEdition.Billing.Jobs;
 
@@ -30,11 +32,16 @@ public class ChargeWorkerDispatchJob
     private readonly IBackgroundJobClient _hangfire;
     private readonly IDateTimeProvider    _dateTime;
     private readonly ILogger<ChargeWorkerDispatchJob> _logger;
+    private readonly ILectorDeRuteoDeTarjeta _ruteo;
+
+    /// <summary>Cola de los lotes que rutea Spreedly (<see cref="CardProcessor.SpreedlyWorkflow"/>).</summary>
+    public const string SpreedlyQueue = "billing-spreedly";
 
     // Map CardProcessor enum value to queue name slug.
     // These must match the queue names registered in AddHangfireServer (Program.cs).
-    private static readonly Dictionary<CardProcessor, string> ProcessorQueueMap = new()
+    public static readonly IReadOnlyDictionary<CardProcessor, string> ProcessorQueueMap = new Dictionary<CardProcessor, string>
     {
+        { CardProcessor.SpreedlyWorkflow, SpreedlyQueue      },
         { CardProcessor.NmiSpreedly,   "billing-nmi-spreedly"    },
         { CardProcessor.NmiDirect,     "billing-nmi-direct"      },
         { CardProcessor.CheckoutEUR,   "billing-checkout-eur"    },
@@ -48,13 +55,19 @@ public class ChargeWorkerDispatchJob
         AppDbContext db,
         IBackgroundJobClient hangfire,
         IDateTimeProvider dateTime,
-        ILogger<ChargeWorkerDispatchJob> logger)
+        ILogger<ChargeWorkerDispatchJob> logger,
+        ILectorDeRuteoDeTarjeta ruteo)
     {
         _db       = db;
         _hangfire = hangfire;
         _dateTime = dateTime;
         _logger   = logger;
+        _ruteo    = ruteo;
     }
+
+    /// <summary>La cola de un procesador; "billing" si no tiene una propia.</summary>
+    public static string QueueFor(CardProcessor processor)
+        => ProcessorQueueMap.TryGetValue(processor, out var q) ? q : "billing";
 
     public async Task EnqueueShardsForDateAsync(DateTime runDate, CancellationToken ct = default)
     {
@@ -86,10 +99,13 @@ public class ChargeWorkerDispatchJob
 
         var shardJobIds = new List<string>();
 
+        // Si un shard no encuentra su lote (no debería pasar), cae al procesador del modo de ruteo vigente.
+        var porDefecto = GatewayRouter.ProcesadorPorDefecto(await _ruteo.LeerAsync(ct));
+
         foreach (var shard in shards)
         {
-            var processor = batchGatewayMap.TryGetValue(shard.BatchId, out var p) ? p : CardProcessor.NmiSpreedly;
-            var queueName = ProcessorQueueMap.TryGetValue(processor, out var q) ? q : "billing";
+            var processor = batchGatewayMap.TryGetValue(shard.BatchId, out var p) ? p : porDefecto;
+            var queueName = QueueFor(processor);
 
             // Enqueue the charge worker for this shard into the processor-specific queue.
             var jobId = _hangfire.Enqueue<ChargeWorkerJob>(

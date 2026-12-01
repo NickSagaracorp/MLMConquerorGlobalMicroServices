@@ -11,8 +11,9 @@ namespace MLMConquerorGlobalEdition.AdminAPI.Features.RecurringPerformance.GetSe
 /// <summary>
 /// Returns all §10.7 high-volume tunables as a structured grouped payload.
 /// Reads GlobalParameter rows by the keys seeded in RecurringBillingSeeder.
-/// Always returns all 7 perGateway rows in the canonical order: NmiSpreedly,
-/// NmiDirect, CheckoutEUR, CheckoutUS, CheckoutUsLlc, Shift4, StripeEms.
+/// Always returns all 8 perGateway rows in the canonical order: SpreedlyWorkflow (Spreedly decide el gateway,
+/// el modo por defecto de Billing.CardRouting), NmiSpreedly, NmiDirect, CheckoutEUR, CheckoutUS, CheckoutUsLlc,
+/// Shift4, StripeEms.
 /// </summary>
 public class GetRecurringPerformanceSettingsHandler
     : IRequestHandler<GetRecurringPerformanceSettingsQuery, Result<RecurringPerformanceSettingsDto>>
@@ -22,6 +23,7 @@ public class GetRecurringPerformanceSettingsHandler
     // Canonical processor order for the perGateway array.
     public static readonly CardProcessor[] ProcessorOrder =
     {
+        CardProcessor.SpreedlyWorkflow,
         CardProcessor.NmiSpreedly,
         CardProcessor.NmiDirect,
         CardProcessor.CheckoutEUR,

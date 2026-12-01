@@ -63,6 +63,8 @@ public class AnnualFeeDiTests
         services.AddScoped<ICardGatewayService>(sp => sp.GetRequiredService<SpreedlyCardGatewayService>());
         services.AddScoped<ICardGatewayResolver, CardGatewayResolver>();
         services.AddScoped<IGatewaySplitSelector, GatewaySplitSelector>();
+        services.AddScoped<MLMConquerorGlobalEdition.Repository.Services.Billing.ILectorDeRuteoDeTarjeta,
+                           MLMConquerorGlobalEdition.Repository.Services.Billing.LectorDeRuteoDeTarjeta>();
         services.AddScoped<IGatewayRouter, GatewayRouter>();
         services.AddScoped<IGatewayChargeOrchestrator, GatewayChargeOrchestrator>();
         services.AddSingleton<ICardBrandDetector, CardBrandDetector>();

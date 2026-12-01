@@ -72,10 +72,10 @@ public class UpdateRecurringPerformanceSettingsHandlerTests
         result.IsSuccess.Should().BeTrue();
         result.Value!.Window.TargetCompletionWindowHours.Should().Be(5);
         result.Value.LatencySamplingDays.Should().Be(30);
-        result.Value.PerGateway.Should().HaveCount(7);
+        result.Value.PerGateway.Should().HaveCount(8);
 
-        // Confirm DB was updated (5 scalar + 7×3 = 26 rows)
-        db.GlobalParameters.Should().HaveCountGreaterThanOrEqualTo(26);
+        // Confirm DB was updated (5 scalar + 8×3 = 29 rows)
+        db.GlobalParameters.Should().HaveCountGreaterThanOrEqualTo(29);
     }
 
     [Fact]

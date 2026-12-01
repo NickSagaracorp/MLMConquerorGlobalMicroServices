@@ -5,6 +5,8 @@ using MLMConquerorGlobalEdition.Billing.Tests.Helpers;
 using MLMConquerorGlobalEdition.Domain.Entities.Billing;
 using MLMConquerorGlobalEdition.Domain.Enums;
 using MLMConquerorGlobalEdition.Repository.Context;
+using MLMConquerorGlobalEdition.Repository.Services.Billing;
+using MLMConquerorGlobalEdition.SharedKernel.Billing;
 
 namespace MLMConquerorGlobalEdition.Billing.Tests.Services;
 
@@ -15,7 +17,8 @@ public class GatewayRouterTests
     private static GatewayRouter CreateRouter(
         AppDbContext db,
         IGatewaySplitSelector? splitSelector = null,
-        ICurrencyConversionService? currencyConversion = null)
+        ICurrencyConversionService? currencyConversion = null,
+        ModoDeRuteoDeTarjeta modo = ModoDeRuteoDeTarjeta.Rules)
     {
         if (splitSelector is null)
         {
@@ -37,7 +40,15 @@ public class GatewayRouterTests
             currencyConversion = ccMock.Object;
         }
 
-        return new GatewayRouter(db, splitSelector, currencyConversion);
+        // Las pruebas de siempre son del motor propio: modo "Rules". Las de Spreedly lo piden explícito.
+        return new GatewayRouter(db, splitSelector, currencyConversion, Ruteo(modo));
+    }
+
+    private static ILectorDeRuteoDeTarjeta Ruteo(ModoDeRuteoDeTarjeta modo)
+    {
+        var mock = new Mock<ILectorDeRuteoDeTarjeta>();
+        mock.Setup(r => r.LeerAsync(It.IsAny<CancellationToken>())).ReturnsAsync(modo);
+        return mock.Object;
     }
 
     private static GatewayRoutingContext MakeCtx(

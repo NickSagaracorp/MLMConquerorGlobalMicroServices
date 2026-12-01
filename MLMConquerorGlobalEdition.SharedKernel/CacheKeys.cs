@@ -28,6 +28,14 @@ public static class CacheKeys
     public const string SignupPaymentSwitches = "signup:payment-switches:v1";
     public static readonly TimeSpan SignupPaymentSwitchesTtl = TimeSpan.FromMinutes(1);
 
+    /// <summary>
+    /// Quién rutea los cobros con tarjeta (GlobalParameters Billing.CardRouting: Spreedly o Rules). Caché corta: el
+    /// admin la borra al guardar, y si el borrado no llega a otra instancia, el cambio se ve como mucho en
+    /// <see cref="BillingCardRoutingTtl"/>.
+    /// </summary>
+    public const string BillingCardRouting = "billing:card-routing:v1";
+    public static readonly TimeSpan BillingCardRoutingTtl = TimeSpan.FromMinutes(1);
+
     public static string MemberProfile(string memberId)      => $"member:{memberId}:profile";
     public static string MemberRank(string memberId)         => $"member:{memberId}:rank";
     public static string MemberStats(string memberId)        => $"member:{memberId}:stats";

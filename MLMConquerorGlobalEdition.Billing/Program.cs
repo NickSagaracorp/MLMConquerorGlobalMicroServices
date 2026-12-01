@@ -85,12 +85,20 @@ builder.Services.AddScoped<IGatewayResolver, GatewayResolver>();
 // single SpreedlyCardGatewayService. The routing engine selects the downstream
 // processor; SpreedlyCardGatewayService looks up the per-processor Spreedly
 // gateway token from ApiCredential and calls Spreedly's purchase endpoint.
+// Ambiente de las filas de ApiCredential que lee Spreedly (Billing:Spreedly:Environment). Ver OpcionesSpreedly.
+builder.Services.AddOptions<OpcionesSpreedly>()
+    .Bind(builder.Configuration.GetSection(OpcionesSpreedly.Seccion))
+    .PostConfigure(o => o.Environment = OpcionesSpreedly.Resolver(o.Environment, builder.Environment.IsDevelopment()));
 builder.Services.AddScoped<SpreedlyCardGatewayService>();
 builder.Services.AddScoped<ICardGatewayService>(sp => sp.GetRequiredService<SpreedlyCardGatewayService>());
 builder.Services.AddScoped<ICardGatewayResolver, CardGatewayResolver>();
 
 // ── Routing engine ────────────────────────────────────────────────────────
 builder.Services.AddScoped<IGatewaySplitSelector, GatewaySplitSelector>();
+// Quién rutea los cobros con tarjeta (GlobalParameters Billing.CardRouting): Spreedly por defecto, o las
+// reglas propias de abajo si el admin lo pide en Billing -> Gateways.
+builder.Services.AddScoped<MLMConquerorGlobalEdition.Repository.Services.Billing.ILectorDeRuteoDeTarjeta,
+                           MLMConquerorGlobalEdition.Repository.Services.Billing.LectorDeRuteoDeTarjeta>();
 builder.Services.AddScoped<IGatewayRouter, GatewayRouter>();
 builder.Services.AddScoped<IGatewayChargeOrchestrator, GatewayChargeOrchestrator>();
 builder.Services.AddSingleton<ICardBrandDetector, CardBrandDetector>();
@@ -176,6 +184,8 @@ builder.Services.AddHangfireServer(options =>
     options.Queues = new[]
     {
         "billing",
+        // Spreedly decide el gateway (Billing.CardRouting = Spreedly, el modo por defecto).
+        "billing-spreedly",
         "billing-nmi-spreedly",
         "billing-nmi-direct",
         "billing-checkout-eur",

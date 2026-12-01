@@ -1,4 +1,5 @@
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Options;
 using MLMConquerorGlobalEdition.Domain.Entities.Billing;
 using MLMConquerorGlobalEdition.Domain.Enums;
 using MLMConquerorGlobalEdition.Repository.Context;
@@ -25,6 +26,15 @@ namespace MLMConquerorGlobalEdition.Billing.Services.CardGateway;
 ///
 /// Real HTTP wiring to Spreedly's purchase endpoint is a functional STUB until credentials
 /// land. The stub logs the full intended request shape for debuggability.
+///
+/// Decisión de Nick (30-nov-2026): por defecto el gateway lo elige Spreedly con sus Workflows (GlobalParameters
+/// Billing.CardRouting = Spreedly). El router manda entonces <see cref="CardProcessor.SpreedlyWorkflow"/>: la
+/// compra va al endpoint de workflows SIN gateway token, con el workflow key de la fila Spreedly
+/// (<see cref="CredencialesSpreedly.WorkflowKeyCifrada"/>) o, si no hay, el Default Workflow del entorno. Lo
+/// anterior ("We do NOT use Spreedly's own routing") sigue valiendo solo con el modo "Rules".
+///
+/// Ambiente: las filas de ApiCredential se buscan por (ServiceKey, Environment) con el ambiente de
+/// <see cref="OpcionesSpreedly"/> (Billing:Spreedly:Environment). Sin ambiente válido no se cobra.
 /// </summary>
 public class SpreedlyCardGatewayService : ICardGatewayService
 {
@@ -37,13 +47,31 @@ public class SpreedlyCardGatewayService : ICardGatewayService
 
     private readonly AppDbContext _db;
     private readonly ILogger<SpreedlyCardGatewayService> _logger;
+    private readonly OpcionesSpreedly _opciones;
 
     public SpreedlyCardGatewayService(
         AppDbContext db,
-        ILogger<SpreedlyCardGatewayService> logger)
+        ILogger<SpreedlyCardGatewayService> logger,
+        IOptions<OpcionesSpreedly> opciones)
     {
-        _db     = db;
-        _logger = logger;
+        _db       = db;
+        _logger   = logger;
+        _opciones = opciones.Value;
+    }
+
+    /// <summary>Fallo común cuando Billing:Spreedly:Environment falta o no es Sandbox/Production.</summary>
+    private Result<T> SinAmbiente<T>() => Result<T>.Failure(
+        "SPREEDLY_ENVIRONMENT_NOT_CONFIGURED",
+        $"Billing:Spreedly:Environment is '{_opciones.Environment ?? "(empty)"}'. Set it to Sandbox or Production " +
+        "(environment variable Billing__Spreedly__Environment) so the right ApiCredential row is used.");
+
+    /// <summary>La fila de ApiCredential de <paramref name="serviceKey"/> en el ambiente configurado.</summary>
+    private Task<ApiCredential?> FilaAsync(string serviceKey, CancellationToken ct)
+    {
+        var ambiente = _opciones.Environment;
+        return _db.ApiCredentials
+            .AsNoTracking()
+            .FirstOrDefaultAsync(c => c.ServiceKey == serviceKey && c.Environment == ambiente && !c.IsDeleted, ct);
     }
 
     public async Task<Result<GatewayChargeResult>> ChargeAsync(
@@ -71,26 +99,29 @@ public class SpreedlyCardGatewayService : ICardGatewayService
                 $"Member {req.MemberId} has no Spreedly payment_method_token. Vault the card through Spreedly before charging.");
         }
 
-        // 2. Resolve the Spreedly environment credential
-        var spreedlyCred = await _db.ApiCredentials
-            .AsNoTracking()
-            .FirstOrDefaultAsync(c => c.ServiceKey == SpreedlyServiceKey && !c.IsDeleted, ct);
+        // 2. Resolve the Spreedly environment credential (en el ambiente configurado)
+        if (!_opciones.Configurado)
+            return SinAmbiente<GatewayChargeResult>();
+
+        var spreedlyCred = await FilaAsync(SpreedlyServiceKey, ct);
 
         if (spreedlyCred is null || !spreedlyCred.IsActive)
             return Result<GatewayChargeResult>.Failure(
                 "SPREEDLY_CREDENTIAL_MISSING",
-                "ApiCredential 'Spreedly' is missing or inactive. Configure it via the admin Credentials page.");
+                $"ApiCredential 'Spreedly' ({_opciones.Environment}) is missing or inactive. Configure it via the admin Credentials page.");
 
         if (string.IsNullOrWhiteSpace(CredencialesSpreedly.EnvironmentKeyCifrada(spreedlyCred)))
             return Result<GatewayChargeResult>.Failure(
                 "SPREEDLY_CREDENTIAL_INCOMPLETE",
                 $"ApiCredential 'Spreedly' has no {CredencialesSpreedly.RotuloEnvironmentKey} ({CredencialesSpreedly.ColumnaEnvironmentKey}).");
 
-        // 3. Resolve downstream-gateway-token for the chosen processor
+        // 3. Spreedly decide el gateway: sin gateway token de procesador.
+        if (processor == CardProcessor.SpreedlyWorkflow)
+            return SimularCompraPorWorkflow(req, spreedlyCred);
+
+        // 3. Resolve downstream-gateway-token for the chosen processor (modo "Rules")
         var processorKey = processor.ToString(); // e.g. "NmiSpreedly", "CheckoutEUR"
-        var processorCred = await _db.ApiCredentials
-            .AsNoTracking()
-            .FirstOrDefaultAsync(c => c.ServiceKey == processorKey && !c.IsDeleted, ct);
+        var processorCred = await FilaAsync(processorKey, ct);
 
         if (processorCred is null)
             return Result<GatewayChargeResult>.Failure(
@@ -140,6 +171,47 @@ public class SpreedlyCardGatewayService : ICardGatewayService
         });
     }
 
+    /// <summary>
+    /// STUB de la compra con Workflows de Spreedly (Composer purchase). No hay llamada HTTP todavía: deja en el log
+    /// lo que se mandaría. Endpoint: POST https://core.spreedly.com/v1/transactions/purchase.json con
+    /// { "transaction": { "workflow_key": "(key o null)", "payment_method_token": "...", "amount": ...,
+    /// "currency_code": "USD", "retain_on_success": true } }. Con workflow_key null Spreedly usa el Default Workflow
+    /// del entorno. Ver https://developer.spreedly.com/reference/composerpurchase.
+    /// </summary>
+    private Result<GatewayChargeResult> SimularCompraPorWorkflow(GatewayChargeRequest req, ApiCredential spreedlyCred)
+    {
+        // El workflow key va cifrado y aquí no hace falta descifrarlo: el stub solo dice si hay uno.
+        var conWorkflowKey = !string.IsNullOrWhiteSpace(CredencialesSpreedly.WorkflowKeyCifrada(spreedlyCred));
+        var workflow       = conWorkflowKey ? "configured" : "default";
+
+        _logger.LogInformation(
+            "[Spreedly][STUB] Charge request via Spreedly Workflows (Spreedly routes) — " +
+            "Endpoint: POST /v1/transactions/purchase.json (no gateway token), Workflow: {Workflow}, " +
+            "Environment: {Environment}, MemberId: {MemberId}, Amount: {Amount} {Currency}, " +
+            "PaymentMethodToken: {PmToken}, IsRecurring: {IsRecurring}, NetworkTransactionId: {NtxId}.",
+            conWorkflowKey ? "workflow key of the Spreedly row" : "Default Workflow of the environment",
+            _opciones.Environment,
+            req.MemberId,
+            req.Amount,
+            req.Currency,
+            req.SpreedlyPaymentMethodToken,
+            req.IsRecurring,
+            req.NetworkTransactionId ?? "(none)");
+
+        var simulatedTxId = $"simulated-spreedly-txn-{Guid.NewGuid():N}";
+
+        _logger.LogInformation(
+            "[Spreedly][STUB] Simulated success — TxId: {TxId}, Processor: {Processor}.",
+            simulatedTxId, CardProcessor.SpreedlyWorkflow);
+
+        return Result<GatewayChargeResult>.Success(new GatewayChargeResult
+        {
+            GatewayTransactionId = simulatedTxId,
+            Status               = "simulated_success",
+            RawResponse          = $"{{\"stub\":true,\"processor\":\"{CardProcessor.SpreedlyWorkflow}\",\"workflow\":\"{workflow}\",\"transaction_token\":\"{simulatedTxId}\"}}"
+        });
+    }
+
     public async Task<Result<bool>> RefundAsync(
         string gatewayTransactionId,
         decimal amount,
@@ -152,23 +224,24 @@ public class SpreedlyCardGatewayService : ICardGatewayService
         CardProcessor processor,
         CancellationToken ct = default)
     {
-        // 1. Resolve Spreedly credential
-        var spreedlyCred = await _db.ApiCredentials
-            .AsNoTracking()
-            .FirstOrDefaultAsync(c => c.ServiceKey == SpreedlyServiceKey && !c.IsDeleted, ct);
+        // 1. Resolve Spreedly credential (en el ambiente configurado)
+        if (!_opciones.Configurado)
+            return SinAmbiente<bool>();
+
+        var spreedlyCred = await FilaAsync(SpreedlyServiceKey, ct);
 
         if (spreedlyCred is null || !spreedlyCred.IsActive || string.IsNullOrWhiteSpace(CredencialesSpreedly.EnvironmentKeyCifrada(spreedlyCred)))
             return Result<bool>.Failure(
                 "SPREEDLY_CREDENTIAL_MISSING",
                 "ApiCredential 'Spreedly' is missing, inactive, or has no ApiKeyEncrypted.");
 
-        // 2. Resolve downstream token
+        // 2. Resolve downstream token. La devolución de un cobro por Workflow va contra la transacción y no lleva
+        //    gateway token de procesador.
         var processorKey  = processor.ToString();
-        var processorCred = await _db.ApiCredentials
-            .AsNoTracking()
-            .FirstOrDefaultAsync(c => c.ServiceKey == processorKey && !c.IsDeleted, ct);
+        var processorCred = processor == CardProcessor.SpreedlyWorkflow ? null : await FilaAsync(processorKey, ct);
 
-        if (processorCred is null || string.IsNullOrWhiteSpace(CredencialesSpreedly.GatewayTokenCifrado(processorCred)))
+        if (processor != CardProcessor.SpreedlyWorkflow
+            && (processorCred is null || string.IsNullOrWhiteSpace(CredencialesSpreedly.GatewayTokenCifrado(processorCred))))
             return Result<bool>.Failure(
                 "SPREEDLY_DOWNSTREAM_TOKEN_NOT_SET",
                 $"ApiCredential '{processorKey}'.SpreedlyGatewayTokenEncrypted is not set.");

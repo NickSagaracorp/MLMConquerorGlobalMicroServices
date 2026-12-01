@@ -102,6 +102,8 @@ services:
       <<: *comun
       Billing__Recurring__CardEnabled: "false"
       Billing__TokenPurchase__CardEnabled: "false"
+      # Sandbox o Production: la fila de ApiCredential de Spreedly. Vacío = el cobro con tarjeta falla cerrado.
+      Billing__Spreedly__Environment: "${SPREEDLY_ENVIRONMENT:-}"
       ReceiptStorage__LocalPath: /data/payout-receipts
       ReceiptStorage__PublicBaseUrl: "${URL_RECIBOS}"
     configs: [{ source: aws-billing, target: /run/aws/config }]

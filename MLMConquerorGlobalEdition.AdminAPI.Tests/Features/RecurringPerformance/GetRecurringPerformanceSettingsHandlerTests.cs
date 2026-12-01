@@ -67,8 +67,8 @@ public class GetRecurringPerformanceSettingsHandlerTests
         dto.CascadeStrategy.Should().Be("DeferredUplineRollup");
         dto.AggregatorTriggerMode.Should().Be("AfterAllChargeWorkers");
 
-        // All 7 perGateway rows present with seeded values
-        dto.PerGateway.Should().HaveCount(7);
+        // All 8 perGateway rows (SpreedlyWorkflow + los 7 procesadores) present with seeded values
+        dto.PerGateway.Should().HaveCount(8);
         foreach (var row in dto.PerGateway)
         {
             row.MinWorkers.Should().Be(3,          because: $"{row.Processor} MinWorkers");
@@ -96,7 +96,7 @@ public class GetRecurringPerformanceSettingsHandlerTests
         dto.CascadeStrategy.Should().Be("DeferredUplineRollup");
         dto.AggregatorTriggerMode.Should().Be("AfterAllChargeWorkers");
 
-        dto.PerGateway.Should().HaveCount(7);
+        dto.PerGateway.Should().HaveCount(8);
         foreach (var row in dto.PerGateway)
         {
             row.MinWorkers.Should().Be(2);
@@ -119,6 +119,7 @@ public class GetRecurringPerformanceSettingsHandlerTests
         var processors = result.Value!.PerGateway.Select(r => r.Processor).ToList();
 
         processors.Should().ContainInOrder(
+            "SpreedlyWorkflow",
             "NmiSpreedly",
             "NmiDirect",
             "CheckoutEUR",

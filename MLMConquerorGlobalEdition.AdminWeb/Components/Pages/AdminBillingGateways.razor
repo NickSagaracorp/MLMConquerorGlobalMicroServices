@@ -2,6 +2,14 @@
 @rendermode @(new InteractiveServerRenderMode(prerender: false))
 @attribute [Microsoft.AspNetCore.Authorization.Authorize(Roles = "SuperAdmin,Admin,BillingManager")]
 @inject HttpClient Http
+@inject AuthenticationStateProvider AuthState
+
+@*
+    Gateways: arriba, quién rutea los cobros con tarjeta (GlobalParameters Billing.CardRouting). Decisión de Nick
+    (30-nov-2026): por defecto Spreedly elige el gateway con sus Workflows; "MLM routing rules" enciende el motor
+    propio (Routing Rules, Country Groups, Currency Policies). Solo SuperAdmin guarda; queda en AuditTracking.
+    Abajo, el catálogo de procesadores del motor propio.
+*@
 
 <PageTitle>Payment Gateways — Admin</PageTitle>
 
@@ -13,6 +21,62 @@
         @_alertMsg <button type="button" class="btn-close" @onclick="() => _alertMsg = null"></button>
     </div>
 }
+
+<div class="card border-0 shadow-sm mb-3">
+    <div class="card-header py-3 d-flex align-items-center gap-2">
+        <h6 class="card-title mb-0 fw-semibold flex-grow-1">
+            <i class="ri-route-line me-2 text-primary"></i>Who routes card charges
+        </h6>
+        <button class="btn btn-outline-secondary btn-sm" title="Reload" @onclick="LoadRoutingAsync"><i class="ri-refresh-line"></i></button>
+    </div>
+    <div class="card-body">
+        @if (_routingLoading)
+        {
+            <div class="text-center py-2"><div class="spinner-border spinner-border-sm text-primary"></div></div>
+        }
+        else
+        {
+            <div class="form-check mb-1">
+                <input class="form-check-input" type="radio" name="card-routing" id="routing-spreedly"
+                       checked="@(_routingMode == "Spreedly")" disabled="@(!_canEditRouting)"
+                       @onchange="@(() => _routingMode = "Spreedly")" />
+                <label class="form-check-label fw-semibold" for="routing-spreedly">Spreedly (recommended)</label>
+            </div>
+            <div class="form-text mb-3 ms-4">
+                Every card charge goes to Spreedly and its Workflows pick the gateway (the Default Workflow of the
+                environment, or the workflow key in Credentials). New gateways are added in the Spreedly dashboard.
+            </div>
+
+            <div class="form-check mb-1">
+                <input class="form-check-input" type="radio" name="card-routing" id="routing-rules"
+                       checked="@(_routingMode == "Rules")" disabled="@(!_canEditRouting)"
+                       @onchange="@(() => _routingMode = "Rules")" />
+                <label class="form-check-label fw-semibold" for="routing-rules">MLM routing rules</label>
+            </div>
+            <div class="form-text mb-3 ms-4">
+                The MLM picks the gateway with Routing Rules, Country Groups and Currency Policies, and each gateway
+                needs its own Spreedly gateway token.
+            </div>
+
+            @if (_routingLastUpdate is not null)
+            {
+                <p class="small text-muted mb-3">Last change: @_routingLastUpdate.Value.ToString("d-MMM-yyyy hh:mm tt") (New York) by @_routingLastUpdateBy</p>
+            }
+
+            @if (_canEditRouting)
+            {
+                <button class="btn btn-primary btn-sm" @onclick="SaveRoutingAsync" disabled="@(_routingSaving || _routingMode == _routingSaved)">
+                    @if (_routingSaving) { <span class="spinner-border spinner-border-sm me-1"></span> }
+                    Save
+                </button>
+            }
+            else
+            {
+                <div class="alert alert-secondary small mb-0">Only a SuperAdmin can change who routes card charges.</div>
+            }
+        }
+    </div>
+</div>
 
 <div class="card border-0 shadow-sm">
     <div class="card-header py-3 d-flex align-items-center gap-2">
@@ -117,7 +181,70 @@
     private GatewayDto? _editItem;
     private GatewayFormModel _form = new();
 
-    protected override async Task OnInitializedAsync() => await LoadAsync();
+    // ── Quién rutea las tarjetas (Billing.CardRouting) ──────────────────────
+    private const string RoutingUrl = "api/v1/admin/billing/card-routing";
+    private string _routingMode = "Spreedly";
+    private string _routingSaved = "Spreedly";
+    private DateTime? _routingLastUpdate;
+    private string? _routingLastUpdateBy;
+    private bool _routingLoading = true;
+    private bool _routingSaving;
+    private bool _canEditRouting;
+
+    protected override async Task OnInitializedAsync()
+    {
+        var user = (await AuthState.GetAuthenticationStateAsync()).User;
+        _canEditRouting = user.IsInRole("SuperAdmin");
+        await LoadRoutingAsync();
+        await LoadAsync();
+    }
+
+    private async Task LoadRoutingAsync()
+    {
+        _routingLoading = true;
+        try
+        {
+            var resp = await Http.GetFromJsonAsync<ApiResp<RoutingDto>>(RoutingUrl);
+            if (resp?.Success == true && resp.Data is not null) ApplyRouting(resp.Data);
+            else { _alertMsg = resp?.Errors?.FirstOrDefault() ?? "Failed to load who routes card charges."; _alertIsError = true; }
+        }
+        catch (Exception ex) { _alertMsg = $"Error: {ex.Message}"; _alertIsError = true; }
+        finally { _routingLoading = false; }
+    }
+
+    private async Task SaveRoutingAsync()
+    {
+        _routingSaving = true;
+        try
+        {
+            var response = await Http.PutAsJsonAsync(RoutingUrl, new { Mode = _routingMode });
+            var body = await response.Content.ReadFromJsonAsync<ApiResp<RoutingDto>>();
+            if (response.IsSuccessStatusCode && body?.Data is not null)
+            {
+                ApplyRouting(body.Data);
+                _alertMsg = _routingSaved == "Spreedly"
+                    ? "Saved: card charges are routed by Spreedly."
+                    : "Saved: card charges are routed by the MLM routing rules.";
+                _alertIsError = false;
+            }
+            else
+            {
+                _alertMsg = body?.Errors?.FirstOrDefault() ?? $"Save failed ({(int)response.StatusCode}).";
+                _alertIsError = true;
+            }
+        }
+        catch (Exception ex) { _alertMsg = $"Error: {ex.Message}"; _alertIsError = true; }
+        finally { _routingSaving = false; }
+    }
+
+    private void ApplyRouting(RoutingDto d)
+    {
+        _routingMode = _routingSaved = string.Equals(d.Mode, "Rules", StringComparison.OrdinalIgnoreCase) ? "Rules" : "Spreedly";
+        _routingLastUpdate = d.LastUpdateDate;
+        _routingLastUpdateBy = d.LastUpdateBy;
+    }
+
+    private record RoutingDto(string Mode, DateTime? LastUpdateDate, string? LastUpdateBy);
 
     private async Task LoadAsync()
     {

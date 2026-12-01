@@ -7,6 +7,8 @@
 
 <BreadcrumbNav Items="@(new List<BreadcrumbNav.BreadcrumbItem> { new("Admin Dashboard", "/admin"), new("Billing"), new("Routing Rules") })" />
 
+<AvisoRuteoPorSpreedly />
+
 @if (_alertMsg is not null)
 {
     <div class="alert @(_alertIsError ? "alert-danger" : "alert-success") alert-dismissible mb-3">

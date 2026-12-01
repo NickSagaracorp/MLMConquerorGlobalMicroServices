@@ -102,6 +102,7 @@
     // Keyed by the CardProcessor enum NAME (the API serializes the enum as its name via JsonStringEnumConverter).
     private static readonly Dictionary<string, string> ProcessorOptions = new()
     {
+        ["SpreedlyWorkflow"] = "Spreedly (Spreedly routes)",
         ["NmiSpreedly"] = "NMI (Spreedly)", ["NmiDirect"] = "NMI Direct", ["CheckoutEUR"] = "Checkout.com EUR",
         ["CheckoutUS"] = "Checkout.com US", ["CheckoutUsLlc"] = "Checkout US LLC", ["Shift4"] = "Shift4", ["StripeEms"] = "Stripe EMS"
     };

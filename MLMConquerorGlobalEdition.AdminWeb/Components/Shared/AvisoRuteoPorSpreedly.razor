@@ -1,0 +1,39 @@
+@inject HttpClient Http
+
+@*
+    Aviso de las pantallas del motor de ruteo propio (Routing Rules, Country Groups, Currency Policies, Routing
+    Counters): con Billing.CardRouting = Spreedly (el modo por defecto) lo que se edita ahí no se usa. Las pantallas
+    siguen abiertas porque el motor queda como alternativa. Si el API no responde, no se muestra nada.
+*@
+
+@if (_porSpreedly)
+{
+    <div class="alert alert-warning d-flex align-items-center gap-2 mb-3">
+        <i class="ri-information-line fs-5"></i>
+        <div>
+            <span class="fw-semibold">Not in use:</span> card charges are routed by Spreedly
+            (change it in <a href="/admin/billing/gateways">Gateways</a>).
+        </div>
+    </div>
+}
+
+@code {
+    private bool _porSpreedly;
+
+    protected override async Task OnInitializedAsync()
+    {
+        try
+        {
+            var resp = await Http.GetFromJsonAsync<ApiResp>("api/v1/admin/billing/card-routing");
+            _porSpreedly = resp?.Success == true
+                && string.Equals(resp.Data?.Mode, "Spreedly", StringComparison.OrdinalIgnoreCase);
+        }
+        catch
+        {
+            _porSpreedly = false;
+        }
+    }
+
+    private sealed record RoutingDto(string? Mode);
+    private sealed record ApiResp(bool Success, RoutingDto? Data);
+}

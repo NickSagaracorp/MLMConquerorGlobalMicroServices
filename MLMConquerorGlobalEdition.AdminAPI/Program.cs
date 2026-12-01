@@ -150,6 +150,9 @@ builder.Services.AddScoped<MLMConquerorGlobalEdition.Billing.Services.Routing.IC
                             MLMConquerorGlobalEdition.Billing.Services.Routing.CardBrandDetector>();
 builder.Services.AddScoped<MLMConquerorGlobalEdition.Billing.Services.Routing.IGatewaySplitSelector,
                             MLMConquerorGlobalEdition.Billing.Services.Routing.GatewaySplitSelector>();
+// El router lee quién rutea las tarjetas (Billing.CardRouting); la pantalla Gateways lo cambia.
+builder.Services.AddScoped<MLMConquerorGlobalEdition.Repository.Services.Billing.ILectorDeRuteoDeTarjeta,
+                            MLMConquerorGlobalEdition.Repository.Services.Billing.LectorDeRuteoDeTarjeta>();
 builder.Services.AddScoped<IGatewayRouter,
                             MLMConquerorGlobalEdition.Billing.Services.Routing.GatewayRouter>();
 builder.Services.AddScoped<IRecurringBillingPlanner, RecurringBillingPlanner>();

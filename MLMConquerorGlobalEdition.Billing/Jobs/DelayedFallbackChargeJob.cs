@@ -71,7 +71,8 @@ public class DelayedFallbackChargeJob
             Description          = description,
             TokenizedCardRef     = tokenizedCardRef,
             NetworkTransactionId = networkTransactionId,
-            IsRecurring          = true
+            IsRecurring          = true,
+            DownstreamProcessor  = processor
         };
 
         var result = await gateway.ChargeAsync(req, ct);

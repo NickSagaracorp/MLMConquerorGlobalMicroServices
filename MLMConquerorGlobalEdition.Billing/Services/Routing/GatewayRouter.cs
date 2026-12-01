@@ -4,7 +4,9 @@ using Microsoft.EntityFrameworkCore;
 using MLMConquerorGlobalEdition.Domain.Entities.Billing;
 using MLMConquerorGlobalEdition.Domain.Enums;
 using MLMConquerorGlobalEdition.Repository.Context;
+using MLMConquerorGlobalEdition.Repository.Services.Billing;
 using MLMConquerorGlobalEdition.SharedKernel;
+using MLMConquerorGlobalEdition.SharedKernel.Billing;
 
 namespace MLMConquerorGlobalEdition.Billing.Services.Routing;
 
@@ -22,22 +24,40 @@ namespace MLMConquerorGlobalEdition.Billing.Services.Routing;
 ///
 /// Admin override: if ctx.AdminOverride is set, bypass routing and use that
 /// processor directly with USD amount and no fallback chain.
+///
+/// Modo de ruteo (GlobalParameters Billing.CardRouting, decisión de Nick del 30-nov-2026): por defecto el gateway
+/// lo elige Spreedly con sus Workflows. En ese modo el plan es un solo paso <see cref="CardProcessor.SpreedlyWorkflow"/>
+/// en USD, sin fallback, y no se tocan reglas, splits ni contadores. El algoritmo de arriba solo corre con el modo
+/// "Rules". El override del admin manda en los dos modos.
 /// </summary>
 public class GatewayRouter : IGatewayRouter
 {
     private readonly AppDbContext              _db;
     private readonly IGatewaySplitSelector     _splitSelector;
     private readonly ICurrencyConversionService _currencyConversion;
+    private readonly ILectorDeRuteoDeTarjeta    _ruteo;
+
+    /// <summary>RouteBucketKey del plan cuando el gateway lo decide Spreedly (no hay cubeta ni contador).</summary>
+    public const string SpreedlyWorkflowBucketKey = "spreedly-workflow";
 
     public GatewayRouter(
         AppDbContext db,
         IGatewaySplitSelector splitSelector,
-        ICurrencyConversionService currencyConversion)
+        ICurrencyConversionService currencyConversion,
+        ILectorDeRuteoDeTarjeta ruteo)
     {
         _db                 = db;
         _splitSelector      = splitSelector;
         _currencyConversion = currencyConversion;
+        _ruteo              = ruteo;
     }
+
+    /// <summary>
+    /// El procesador al que se cae cuando no hay plan (planificador de lotes, despacho de shards): con Spreedly
+    /// ruteando es <see cref="CardProcessor.SpreedlyWorkflow"/>; con las reglas propias, el de siempre (NmiSpreedly).
+    /// </summary>
+    public static CardProcessor ProcesadorPorDefecto(ModoDeRuteoDeTarjeta modo)
+        => modo == ModoDeRuteoDeTarjeta.Spreedly ? CardProcessor.SpreedlyWorkflow : CardProcessor.NmiSpreedly;
 
     public async Task<Result<GatewayRoutingPlan>> ResolveAsync(
         GatewayRoutingContext ctx,
@@ -62,6 +82,28 @@ public class GatewayRouter : IGatewayRouter
                 }
             };
             return Result<GatewayRoutingPlan>.Success(overridePlan);
+        }
+
+        // ── Spreedly decide el gateway (modo por defecto) ────────────────
+        // Un solo paso, en USD, sin fallback: los reintentos y el reparto entre gateways son del Workflow de
+        // Spreedly. No se leen reglas ni se tocan los contadores de splits.
+        if (await _ruteo.LeerAsync(ct) == ModoDeRuteoDeTarjeta.Spreedly)
+        {
+            return Result<GatewayRoutingPlan>.Success(new GatewayRoutingPlan
+            {
+                RouteBucketKey = SpreedlyWorkflowBucketKey,
+                Steps = new[]
+                {
+                    new GatewayAttemptPlan
+                    {
+                        CardProcessor       = CardProcessor.SpreedlyWorkflow,
+                        PresentmentCurrency = "USD",
+                        Amount              = ctx.AmountUsd,
+                        FallbackStepIndex   = 0,
+                        DelayMinutes        = 0
+                    }
+                }
+            });
         }
 
         // ── 1. Resolve country groups ─────────────────────────────────────

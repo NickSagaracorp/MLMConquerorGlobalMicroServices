@@ -38,6 +38,7 @@ public class RecurringBillingPlanner : IRecurringBillingPlanner
     private readonly IDateTimeProvider         _dateTime;
     private readonly ILogger<RecurringBillingPlanner> _logger;
     private readonly Microsoft.Extensions.Configuration.IConfiguration? _configuration;
+    private readonly MLMConquerorGlobalEdition.Repository.Services.Billing.ILectorDeRuteoDeTarjeta? _ruteo;
 
     // Default parameter values (overridden by GlobalParameter rows when seeded)
     private const int DefaultTargetWindowHours  = 3;
@@ -51,9 +52,11 @@ public class RecurringBillingPlanner : IRecurringBillingPlanner
         IGatewayRouter router,
         IDateTimeProvider dateTime,
         ILogger<RecurringBillingPlanner> logger,
-        Microsoft.Extensions.Configuration.IConfiguration? configuration = null)
+        Microsoft.Extensions.Configuration.IConfiguration? configuration = null,
+        MLMConquerorGlobalEdition.Repository.Services.Billing.ILectorDeRuteoDeTarjeta? ruteo = null)
     {
         _configuration = configuration;
+        _ruteo         = ruteo;
         _db       = db;
         _router   = router;
         _dateTime = dateTime;
@@ -147,6 +150,7 @@ public class RecurringBillingPlanner : IRecurringBillingPlanner
             .ToDictionaryAsync(m => m.MemberId, m => string.IsNullOrEmpty(m.Country) ? "US" : m.Country, ct);
 
         var casesByProcessor = new Dictionary<CardProcessor, List<long>>();
+        var porDefecto       = await ProcesadorPorDefectoAsync(ct);
 
         foreach (var state in dueStates)
         {
@@ -163,7 +167,7 @@ public class RecurringBillingPlanner : IRecurringBillingPlanner
             var routeResult = await _router.ResolveAsync(dryCtx, ct);
             var processor   = routeResult.IsSuccess
                 ? routeResult.Value!.Steps[0].CardProcessor
-                : CardProcessor.NmiSpreedly;  // fallback to default if routing fails
+                : porDefecto;  // si el ruteo falla: SpreedlyWorkflow con Spreedly ruteando, NmiSpreedly con las reglas
 
             if (!casesByProcessor.TryGetValue(processor, out var list))
             {
@@ -308,6 +312,7 @@ public class RecurringBillingPlanner : IRecurringBillingPlanner
             .ToDictionaryAsync(m => m.MemberId, m => string.IsNullOrEmpty(m.Country) ? "US" : m.Country, ct);
 
         var casesByProcessor = new Dictionary<CardProcessor, int>();
+        var porDefecto       = await ProcesadorPorDefectoAsync(ct);
 
         foreach (var state in dueStates)
         {
@@ -324,7 +329,7 @@ public class RecurringBillingPlanner : IRecurringBillingPlanner
             var routeResult = await _router.ResolveAsync(dryCtx, ct);
             var processor   = routeResult.IsSuccess
                 ? routeResult.Value!.Steps[0].CardProcessor
-                : CardProcessor.NmiSpreedly;
+                : porDefecto;
 
             casesByProcessor.TryGetValue(processor, out var existing);
             casesByProcessor[processor] = existing + 1;
@@ -462,4 +467,13 @@ public class RecurringBillingPlanner : IRecurringBillingPlanner
         var param = parameters.FirstOrDefault(p => p.Key == key);
         return param?.Value ?? defaultValue;
     }
+
+    /// <summary>
+    /// A qué procesador se agrupa un caso cuyo ruteo falló. Con Spreedly ruteando (modo por defecto) es
+    /// SpreedlyWorkflow; con las reglas propias, NmiSpreedly como siempre. Sin lector (pruebas antiguas), NmiSpreedly.
+    /// </summary>
+    private async Task<CardProcessor> ProcesadorPorDefectoAsync(CancellationToken ct)
+        => _ruteo is null
+            ? CardProcessor.NmiSpreedly
+            : MLMConquerorGlobalEdition.Billing.Services.Routing.GatewayRouter.ProcesadorPorDefecto(await _ruteo.LeerAsync(ct));
 }

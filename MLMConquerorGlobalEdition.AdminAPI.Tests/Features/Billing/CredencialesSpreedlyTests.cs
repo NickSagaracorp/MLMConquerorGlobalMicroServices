@@ -188,12 +188,40 @@ public class CredencialesSpreedlyTests
     }
 
     [Fact]
-    public void Los_procesadores_por_Spreedly_son_todos_los_del_enum_y_la_cuenta_no_es_uno()
+    public void Los_procesadores_por_Spreedly_son_todos_los_del_enum_menos_SpreedlyWorkflow_y_la_cuenta_no_es_uno()
     {
         CredencialesSpreedly.ProcesadoresPorSpreedly.Should()
-            .BeEquivalentTo(Enum.GetNames<Domain.Enums.CardProcessor>());
+            .BeEquivalentTo(Enum.GetNames<Domain.Enums.CardProcessor>().Where(n => n != "SpreedlyWorkflow"));
+        CredencialesSpreedly.VaPorSpreedly("SpreedlyWorkflow").Should().BeFalse("Spreedly decide el gateway: no hay gateway token");
         CredencialesSpreedly.VaPorSpreedly("Spreedly").Should().BeFalse();
         CredencialesSpreedly.VaPorSpreedly("PayQuickerV1").Should().BeFalse();
         CredencialesSpreedly.VaPorSpreedly("NmiSpreedly").Should().BeTrue();
+    }
+
+    [Fact]
+    public void El_workflow_key_va_en_MerchantId_de_la_fila_Spreedly_y_no_falta_nunca()
+    {
+        CredencialesSpreedly.ColumnaWorkflowKey.Should().Be(nameof(ApiCredential.MerchantIdEncrypted));
+        CredencialesSpreedly.RotuloWorkflowKey.Should().Be("Workflow key (optional)");
+        CredencialesSpreedly.AyudaWorkflowKey.Should().Be("Leave empty to use the Default Workflow of the Spreedly environment");
+        CredencialesSpreedly.WorkflowKeyCifrada(new ApiCredential { MerchantIdEncrypted = "ENC:wf" }).Should().Be("ENC:wf");
+
+        // Con todo lo obligatorio cargado y sin workflow key, no falta nada: es opcional.
+        CredencialesSpreedly.Faltantes("Spreedly", true, true, true, false).Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task El_workflow_key_se_guarda_cifrado_en_MerchantId_y_el_API_solo_dice_si_esta()
+    {
+        using var db = InMemoryDbHelper.Create();
+        var api = Controlador(db);
+
+        await api.UpsertCredential("Spreedly", new AdminBillingGatewayController.UpsertCredentialRequest(
+            "Sandbox", null, true, ApiKey: "env-key-claro", SecretKey: null, MerchantId: "wf-key-claro"));
+
+        (await db.ApiCredentials.SingleAsync()).MerchantIdEncrypted.Should().Be(Cifrar("wf-key-claro"));
+        var r = await api.GetCredential("Spreedly", "Sandbox");
+        Metadata(r).HasMerchantId.Should().BeTrue();
+        System.Text.Json.JsonSerializer.Serialize((r as ObjectResult)?.Value).Should().NotContain("wf-key-claro");
     }
 }

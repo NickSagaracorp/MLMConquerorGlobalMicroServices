@@ -146,6 +146,8 @@ services:
       ReceiptStorage__PublicBaseUrl: http://localhost:8102
       Billing__TokenPurchase__CardEnabled: "false"
       Billing__Recurring__CardEnabled: "false"
+      # Fila de ApiCredential de Spreedly que se usa (fuera de Development es obligatorio).
+      Billing__Spreedly__Environment: Sandbox
     volumes:
       - recibos:/data/payout-receipts
       - *perfil-aws
