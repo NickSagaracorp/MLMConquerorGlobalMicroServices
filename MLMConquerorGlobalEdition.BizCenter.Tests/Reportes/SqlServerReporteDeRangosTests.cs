@@ -30,6 +30,9 @@ public class SqlServerReporteDeRangosTests
     {
         await using var db = SqlServerReportes.Db();
         await using var tx = await db.Database.BeginTransactionAsync();
+        // Con una foto semanal en la base (la escribe el job report-snapshot los lunes y al arrancar), el servicio
+        // lee la foto y no ve al miembro sembrado: dentro de la transaccion se quita la foto para probar el calculo.
+        await db.RankStandingSnapshots.ExecuteDeleteAsync();
         var yo = SqlServerReportes.NuevoId("RK");
         ReportesDb.Miembro(db, yo);
         Rango(db, yo, 1, new DateTime(2026, 1, 10));     // Silver
