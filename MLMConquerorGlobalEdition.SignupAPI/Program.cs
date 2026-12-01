@@ -117,7 +117,10 @@ builder.Services.AddScoped<IFastStartBonusService, FastStartBonusService>();
 // Lo usan las dos vías que cobran — la inmediata (tarjeta, token, descuento) al completar, y la
 // de cripto al confirmar el cobro a mano — para que no existan dos versiones de lo mismo.
 builder.Services.AddScoped<ISignupActivationService, SignupActivationService>();
-// La pasarela de la tarjeta del alta. Hoy es el stub, que NO cobra: con Signup:CardEnabled encendido, el alta
+// Los interruptores de pago del alta que fija el admin (GlobalParameters Signup.*), con caché corta compartida.
+builder.Services.AddScoped<MLMConquerorGlobalEdition.Repository.Services.Signup.ILectorDePagosDelAlta,
+                           MLMConquerorGlobalEdition.Repository.Services.Signup.LectorDePagosDelAlta>();
+// La pasarela de la tarjeta del alta. Hoy es el stub, que NO cobra: con la tarjeta encendida en el admin, el alta
 // con tarjeta se rechaza (CARD_GATEWAY_NOT_CHARGING) en vez de activar sin cobro. Al integrar el cobro real
 // con 3DS se registra aquí la pasarela de verdad.
 builder.Services.AddScoped<ISignupCardGateway, StubSignupCardGateway>();
@@ -134,12 +137,14 @@ builder.Services.AddScoped<MLMConquerorGlobalEdition.Repository.Services.Funds.I
 builder.Services.AddScoped<IFraudFingerprintService, FraudFingerprintService>();
 builder.Services.AddScoped<IEncryptionService, EncryptionService>();
 
-// Entrax: rublos por SBP en el alta. La guarda tumba el arranque fuera de Development si
-// está encendido sin KeyId, Secret o CallbackUrl https, si hay credenciales a medias o si UseFake
-// está puesto; en Development solo avisa. El fake (UseFake) es un singleton en memoria que se paga
-// con /api/v1/dev/entrax/….
+// Entrax: rublos por SBP en el alta. Encenderlo y en qué países lo decide el admin; aquí va solo lo
+// técnico. La guarda tumba el arranque fuera de Development con credenciales a medias, BaseUrl sin https
+// o UseFake; en Development solo avisa. Sin credenciales (o sin CallbackUrl https) arranca, pero el alta
+// no lo ofrece aunque el admin lo encienda. El fake (UseFake) es un singleton en memoria que se paga con
+// /api/v1/dev/entrax/….
 var entraxOptions = EntraxOptions.FromConfiguration(builder.Configuration);
-foreach (var problem in EntraxOptionsGuard.Problems(entraxOptions, builder.Environment.IsDevelopment()))
+foreach (var problem in EntraxOptionsGuard.Problems(entraxOptions, builder.Environment.IsDevelopment())
+                                          .Concat(EntraxOptionsGuard.Avisos(entraxOptions)))
     Console.WriteLine($"[Entrax] {problem}");
 // AddEntrax pasa la guarda (EntraxOptionsGuard.ThrowIfInvalid) antes de registrar nada.
 builder.Services.AddEntrax(entraxOptions, builder.Environment.IsDevelopment());

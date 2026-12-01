@@ -2,6 +2,7 @@ using Microsoft.EntityFrameworkCore;
 using MLMConquerorGlobalEdition.Domain.Entities.Orders;
 using MLMConquerorGlobalEdition.Repository.Context;
 using MLMConquerorGlobalEdition.Repository.Services.Entrax;
+using MLMConquerorGlobalEdition.Repository.Services.Signup;
 using MLMConquerorGlobalEdition.SharedKernel.Billing;
 using MLMConquerorGlobalEdition.SharedKernel.Interfaces;
 using MLMConquerorGlobalEdition.SignupAPI.Services;
@@ -13,7 +14,11 @@ public interface IEntraxSignupStatusService
     /// <summary>Estado del pago para la pantalla del alta, o null si las dos referencias no casan.</summary>
     Task<EntraxSignupStatusDto?> GetAsync(string signupId, string? paymentRef, CancellationToken ct);
 
-    SignupPaymentOptionsDto GetPaymentOptions();
+    /// <summary>Lo que la pantalla del alta ofrece: interruptores del admin y lo técnico listo.</summary>
+    Task<SignupPaymentOptionsDto> GetPaymentOptionsAsync(CancellationToken ct = default);
+
+    /// <summary>El detalle para el admin: qué encendió y qué falta de lo técnico.</summary>
+    Task<EstadoDePagosDelAltaDto> GetEstadoAsync(CancellationToken ct = default);
 }
 
 /// <summary>
@@ -29,13 +34,13 @@ public sealed class EntraxSignupStatusService : IEntraxSignupStatusService
     private readonly EntraxOptions                        _options;
     private readonly IDateTimeProvider                    _clock;
     private readonly ILogger<EntraxSignupStatusService>   _logger;
-    private readonly IConfiguration?                      _configuration;
+    private readonly ILectorDePagosDelAlta?               _pagosDelAlta;
 
     public EntraxSignupStatusService(
         AppDbContext db, IEntraxSignupSettlement settlement, EntraxOptions options,
         IDateTimeProvider clock, ILogger<EntraxSignupStatusService> logger,
-        // Sin configuración la tarjeta se anuncia apagada. El contenedor inyecta IConfiguration.
-        IConfiguration? configuration = null,
+        // Los interruptores del admin; sin él, tarjeta y Entrax se anuncian apagados. El contenedor lo inyecta.
+        ILectorDePagosDelAlta? pagosDelAlta = null,
         // Sin pasarela que cobre, la tarjeta no se ofrece aunque el interruptor esté encendido.
         ISignupCardGateway? cardGateway = null)
     {
@@ -45,7 +50,7 @@ public sealed class EntraxSignupStatusService : IEntraxSignupStatusService
         _options    = options;
         _clock      = clock;
         _logger     = logger;
-        _configuration = configuration;
+        _pagosDelAlta = pagosDelAlta;
     }
 
     private readonly ISignupCardGateway? _cardGateway;
@@ -118,12 +123,34 @@ public sealed class EntraxSignupStatusService : IEntraxSignupStatusService
         return affected == 1;
     }
 
-    public SignupPaymentOptionsDto GetPaymentOptions()
-        => new()
+    public async Task<SignupPaymentOptionsDto> GetPaymentOptionsAsync(CancellationToken ct = default)
+    {
+        var estado = await GetEstadoAsync(ct);
+        return new()
         {
-            EntraxCountries = _options.Enabled ? _options.EffectiveCountries : [],
-            CardEnabled     = SignupCardPayments.IsUsable(_configuration, _cardGateway)
+            EntraxCountries = estado.EntraxOfrecido ? estado.PaisesEntrax : [],
+            CardEnabled     = estado.TarjetaOfrecida
         };
+    }
+
+    public async Task<EstadoDePagosDelAltaDto> GetEstadoAsync(CancellationToken ct = default)
+    {
+        var interruptores = _pagosDelAlta is null
+            ? InterruptoresDePagoDelAlta.Apagados
+            : await _pagosDelAlta.LeerAsync(ct);
+        var cobra = _cardGateway is { ChargesRealMoney: true };
+        return new()
+        {
+            TarjetaEncendida       = interruptores.Tarjeta,
+            PasarelaDeTarjetaCobra = cobra,
+            TarjetaOfrecida        = SignupCardPayments.IsUsable(interruptores.Tarjeta, _cardGateway),
+            EntraxEncendido        = interruptores.Entrax,
+            EntraxListo            = _options.Listo,
+            EntraxSimulado         = _options.UseFake,
+            PaisesEntrax           = interruptores.PaisesEntrax,
+            EntraxOfrecido         = interruptores.Entrax && _options.Listo
+        };
+    }
 
     private Task<EntraxPayment?> ReadAsync(string signupId, string paymentRef, CancellationToken ct)
         => _db.EntraxPayments.AsNoTracking()

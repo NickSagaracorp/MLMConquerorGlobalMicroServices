@@ -370,7 +370,7 @@ sequenceDiagram
   <li><b>Código nuevo en español</b> (clases, métodos, comentarios): <code>HoraNuevaYork</code>, <code>RangoActual</code>, <code>ReglasDePeriodo</code>, <code>CandadoDeCalculo</code>, <code>SqlServerMemberFundsGate</code> conviven con nombres heredados en inglés. No se renombra lo viejo por renombrar.</li>
   <li>Los comentarios explican el <b>porqué</b> (incidentes, decisiones), no qué hace la línea.</li>
   <li>Las comisiones se encienden y apagan <b>solo</b> con <code>CommissionTypes.IsActive</code> (base y admin); ningún <code>appsettings</code> tiene banderas de comisiones.</li>
-  <li>Los interruptores operativos sí van en configuración: <code>Signup:CardEnabled</code>, <code>Entrax:Enabled</code>, <code>Membership:UpgradeEnabled</code>, <code>Billing:*:CardEnabled</code>.</li>
+  <li>Los interruptores de cobro del alta van en el admin (Billing → Signup Payment Methods, <code>GlobalParameters</code> <code>Signup.CardEnabled</code>, <code>Signup.EntraxEnabled</code>, <code>Signup.EntraxCountries</code>; decisión de Nick del 30-nov-2026). Siguen en configuración lo técnico (credenciales, URLs, simulador) y <code>Membership:UpgradeEnabled</code> y <code>Billing:*:CardEnabled</code>.</li>
   <li>Concurrencia con candados de SQL Server (<code>sp_getapplock</code>): candado de fondos por miembro, candado de cálculo por comisión, candado de puntos por miembro.</li>
 </ul>
 
@@ -593,7 +593,7 @@ gantt
 <div class="caja decision"><span class="etiqueta">Decisión del negocio (Nick)</span>
 <p>Al cliente solo viajan fotos sin historial y sin documentación interna (<code>no-viaja.txt</code>). PDFsharp se queda en 6.2.4, la última versión MIT.</p></div>
 <div class="caja decision"><span class="etiqueta">Decisión del negocio (Nick)</span>
-<p>La tarjeta en el alta está cerrada hasta integrar el cobro real con 3DS: el stub actual no cobra y, si se enciende <code>Signup:CardEnabled</code>, el alta con tarjeta se rechaza en vez de activar sin cobrar.</p></div>
+<p>La tarjeta en el alta está cerrada hasta integrar el cobro real con 3DS: el stub actual no cobra y, si se enciende <code>Signup.CardEnabled</code> (admin), el alta con tarjeta se rechaza en vez de activar sin cobrar.</p></div>
 
 <!-- ============================================================ 10 -->
 <h2>10. Dónde revisar un error</h2>

@@ -1,0 +1,251 @@
+@page "/admin/billing/signup-payment-methods"
+@rendermode @(new InteractiveServerRenderMode(prerender: false))
+@attribute [Microsoft.AspNetCore.Authorization.Authorize(Roles = "SuperAdmin,Admin,BillingManager")]
+@inject HttpClient Http
+@inject AuthenticationStateProvider AuthState
+
+@*
+    Métodos de pago del alta (ambassador y cliente): encender o apagar la tarjeta y Entrax sin desplegar.
+    Los valores viven en GlobalParameters (Signup.CardEnabled, Signup.EntraxEnabled, Signup.EntraxCountries);
+    el panel de la derecha pregunta a SignupAPI qué ofrece de verdad, porque encender no basta: la tarjeta
+    necesita una pasarela que cobre y Entrax sus credenciales. Solo SuperAdmin guarda.
+*@
+
+<PageTitle>Signup Payment Methods — Admin</PageTitle>
+
+<BreadcrumbNav Items="@(new List<BreadcrumbNav.BreadcrumbItem> { new("Admin Dashboard", "/admin"), new("Billing"), new("Signup Payment Methods") })" />
+
+@if (_alertMsg is not null)
+{
+    <div class="alert @(_alertIsError ? "alert-danger" : "alert-success") alert-dismissible mb-3">
+        @_alertMsg <button type="button" class="btn-close" @onclick="() => _alertMsg = null"></button>
+    </div>
+}
+
+<div class="row g-3">
+    <div class="col-lg-6">
+        <div class="card border-0 shadow-sm h-100">
+            <div class="card-header py-3 d-flex align-items-center gap-2">
+                <h6 class="card-title mb-0 fw-semibold flex-grow-1">
+                    <i class="ri-secure-payment-line me-2 text-primary"></i>Payment methods offered at signup
+                </h6>
+                <button class="btn btn-outline-secondary btn-sm" title="Reload" @onclick="LoadAsync"><i class="ri-refresh-line"></i></button>
+            </div>
+            <div class="card-body">
+                @if (_loading)
+                {
+                    <div class="text-center py-4"><div class="spinner-border spinner-border-sm text-primary"></div></div>
+                }
+                else
+                {
+                    <p class="text-muted small">
+                        Token and crypto are always offered. Card and Entrax are switched on here, for both the
+                        ambassador and the customer signup. Changes reach the signup within a minute.
+                    </p>
+
+                    <div class="form-check form-switch mb-1">
+                        <input class="form-check-input" type="checkbox" id="sw-card" @bind="_card" disabled="@(!_canEdit)" />
+                        <label class="form-check-label fw-semibold" for="sw-card">Credit card</label>
+                    </div>
+                    <div class="form-text mb-3">
+                        Only offered when the card gateway really charges (Spreedly with 3DS). Until then it stays hidden
+                        even if switched on, so no signup can be activated without payment.
+                    </div>
+
+                    <div class="form-check form-switch mb-1">
+                        <input class="form-check-input" type="checkbox" id="sw-entrax" @bind="_entrax" disabled="@(!_canEdit)" />
+                        <label class="form-check-label fw-semibold" for="sw-entrax">Entrax (rubles via SBP, QR code)</label>
+                    </div>
+                    <div class="mb-1 ms-4" style="max-width:320px;">
+                        <label class="form-label small mb-1" for="entrax-countries">Countries (ISO2, comma separated)</label>
+                        <input id="entrax-countries" class="form-control form-control-sm" @bind="_countries" disabled="@(!_canEdit)" placeholder="RU" />
+                    </div>
+                    <div class="form-text mb-3 ms-4">
+                        Shown only to applicants from these countries. Empty means Russia only. Also needs the Entrax
+                        credentials on the server.
+                    </div>
+
+                    @if (_lastUpdate is not null)
+                    {
+                        <p class="small text-muted mb-3">Last change: @_lastUpdate.Value.ToString("d-MMM-yyyy hh:mm tt") (New York) by @_lastUpdateBy</p>
+                    }
+
+                    @if (_canEdit)
+                    {
+                        <button class="btn btn-primary" @onclick="SaveAsync" disabled="@_saving">
+                            @if (_saving) { <span class="spinner-border spinner-border-sm me-1"></span> }
+                            Save
+                        </button>
+                    }
+                    else
+                    {
+                        <div class="alert alert-secondary small mb-0">Only a SuperAdmin can change the signup payment methods.</div>
+                    }
+                }
+            </div>
+        </div>
+    </div>
+
+    <div class="col-lg-6">
+        <div class="card border-0 shadow-sm h-100">
+            <div class="card-header py-3 d-flex align-items-center gap-2">
+                <h6 class="card-title mb-0 fw-semibold flex-grow-1">
+                    <i class="ri-pulse-line me-2 text-primary"></i>What the signup offers right now
+                </h6>
+                <button class="btn btn-outline-secondary btn-sm" title="Ask the signup service again" @onclick="LoadStatusAsync"><i class="ri-refresh-line"></i></button>
+            </div>
+            <div class="card-body">
+                @if (_statusLoading)
+                {
+                    <div class="text-center py-4"><div class="spinner-border spinner-border-sm text-primary"></div></div>
+                }
+                else if (_status is null)
+                {
+                    <div class="alert alert-warning small mb-0">@(_statusError ?? "The signup service did not answer.")</div>
+                }
+                else
+                {
+                    <table class="table table-sm align-middle mb-0">
+                        <thead><tr><th>Method</th><th>Switch</th><th>Technical</th><th>Offered</th></tr></thead>
+                        <tbody>
+                            <tr>
+                                <td>Token</td><td>—</td><td>—</td><td><span class="badge bg-success">Yes</span></td>
+                            </tr>
+                            <tr>
+                                <td>Crypto</td><td>—</td><td>—</td><td><span class="badge bg-success">Yes</span></td>
+                            </tr>
+                            <tr>
+                                <td>Credit card</td>
+                                <td>@Interruptor(_status.TarjetaEncendida)</td>
+                                <td>
+                                    @if (_status.PasarelaDeTarjetaCobra) { <span class="text-success small">Gateway charges</span> }
+                                    else { <span class="text-danger small">Gateway does not charge yet (Spreedly 3DS pending)</span> }
+                                </td>
+                                <td>@Ofrecido(_status.TarjetaOfrecida)</td>
+                            </tr>
+                            <tr>
+                                <td>Entrax</td>
+                                <td>@Interruptor(_status.EntraxEncendido)</td>
+                                <td>
+                                    @if (_status.EntraxSimulado) { <span class="text-warning small">Simulator (Development)</span> }
+                                    else if (_status.EntraxListo) { <span class="text-success small">Credentials ready</span> }
+                                    else { <span class="text-danger small">Missing credentials or https callback on the server</span> }
+                                </td>
+                                <td>
+                                    @Ofrecido(_status.EntraxOfrecido)
+                                    @if (_status.EntraxOfrecido) { <span class="small text-muted ms-1">@string.Join(", ", _status.PaisesEntrax)</span> }
+                                </td>
+                            </tr>
+                        </tbody>
+                    </table>
+                }
+            </div>
+        </div>
+    </div>
+</div>
+
+@code {
+    private bool _card;
+    private bool _entrax;
+    private string _countries = string.Empty;
+    private DateTime? _lastUpdate;
+    private string? _lastUpdateBy;
+
+    private bool _canEdit;
+    private bool _loading = true;
+    private bool _saving;
+    private string? _alertMsg;
+    private bool _alertIsError;
+
+    private StatusDto? _status;
+    private string? _statusError;
+    private bool _statusLoading = true;
+
+    private const string Url = "api/v1/admin/signup-payment-methods";
+
+    protected override async Task OnInitializedAsync()
+    {
+        var user = (await AuthState.GetAuthenticationStateAsync()).User;
+        _canEdit = user.IsInRole("SuperAdmin");
+        await LoadAsync();
+        await LoadStatusAsync();
+    }
+
+    private async Task LoadAsync()
+    {
+        _loading = true;
+        try
+        {
+            var resp = await Http.GetFromJsonAsync<ApiResp<MethodsDto>>(Url);
+            if (resp?.Success == true && resp.Data is not null) Apply(resp.Data);
+            else { _alertMsg = resp?.Errors?.FirstOrDefault() ?? "Failed to load the signup payment methods."; _alertIsError = true; }
+        }
+        catch (Exception ex) { _alertMsg = $"Error: {ex.Message}"; _alertIsError = true; }
+        finally { _loading = false; }
+    }
+
+    private async Task LoadStatusAsync()
+    {
+        _statusLoading = true;
+        _statusError = null;
+        try
+        {
+            var response = await Http.GetAsync($"{Url}/status");
+            var body = await response.Content.ReadFromJsonAsync<ApiResp<StatusDto>>();
+            _status = response.IsSuccessStatusCode ? body?.Data : null;
+            if (_status is null) _statusError = body?.Errors?.FirstOrDefault() ?? body?.Message;
+        }
+        catch (Exception ex) { _status = null; _statusError = $"The signup service did not answer ({ex.Message})."; }
+        finally { _statusLoading = false; }
+    }
+
+    private async Task SaveAsync()
+    {
+        _saving = true;
+        try
+        {
+            var countries = _countries.Split([',', ';', ' '], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+            var response = await Http.PutAsJsonAsync(Url,
+                new { CardEnabled = _card, EntraxEnabled = _entrax, EntraxCountries = countries });
+            var body = await response.Content.ReadFromJsonAsync<ApiResp<MethodsDto>>();
+            if (response.IsSuccessStatusCode && body?.Data is not null)
+            {
+                Apply(body.Data);
+                _alertMsg = "Saved."; _alertIsError = false;
+                await LoadStatusAsync();
+            }
+            else
+            {
+                _alertMsg = body?.Errors?.FirstOrDefault() ?? body?.Message ?? $"Save failed ({(int)response.StatusCode}).";
+                _alertIsError = true;
+            }
+        }
+        catch (Exception ex) { _alertMsg = $"Error: {ex.Message}"; _alertIsError = true; }
+        finally { _saving = false; }
+    }
+
+    private void Apply(MethodsDto d)
+    {
+        _card = d.CardEnabled;
+        _entrax = d.EntraxEnabled;
+        _countries = string.Join(", ", d.EntraxCountries ?? []);
+        _lastUpdate = d.LastUpdateDate;
+        _lastUpdateBy = d.LastUpdateBy;
+    }
+
+    private static RenderFragment Interruptor(bool on) => on
+        ? @<span class="badge bg-primary-subtle text-primary">On</span>
+        : @<span class="badge bg-secondary-subtle text-secondary">Off</span>;
+
+    private static RenderFragment Ofrecido(bool yes) => yes
+        ? @<span class="badge bg-success">Yes</span>
+        : @<span class="badge bg-light text-muted border">No</span>;
+
+    private sealed record MethodsDto(bool CardEnabled, bool EntraxEnabled, List<string>? EntraxCountries,
+        DateTime? LastUpdateDate, string? LastUpdateBy);
+
+    private sealed record StatusDto(bool TarjetaEncendida, bool PasarelaDeTarjetaCobra, bool TarjetaOfrecida,
+        bool EntraxEncendido, bool EntraxListo, bool EntraxSimulado, List<string> PaisesEntrax, bool EntraxOfrecido);
+
+    private sealed record ApiResp<T>(bool Success, T? Data, string? Message, IEnumerable<string>? Errors);
+}

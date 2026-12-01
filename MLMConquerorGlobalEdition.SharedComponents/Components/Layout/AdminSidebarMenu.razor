@@ -280,7 +280,7 @@
         <AuthorizeView Roles="SuperAdmin,Admin,BillingManager">
             <Authorized>
                 @* ── Billing ── *@
-                <li class="menu-item @(IsSection("/admin/billing/gateways","/admin/billing/routing-rules","/admin/billing/country-groups","/admin/billing/currency-policies","/admin/billing/credentials","/admin/billing/routing-counters","/admin/billing/charge-attempts","/admin/billing/recurring-plans","/admin/billing/recurring-states","/admin/billing/recurring-attempts","/admin/billing/recurring-settings","/admin/billing/recurring-performance") ? "open active" : "")">
+                <li class="menu-item @(IsSection("/admin/billing/gateways","/admin/billing/routing-rules","/admin/billing/country-groups","/admin/billing/currency-policies","/admin/billing/credentials","/admin/billing/routing-counters","/admin/billing/charge-attempts","/admin/billing/recurring-plans","/admin/billing/recurring-states","/admin/billing/recurring-attempts","/admin/billing/recurring-settings","/admin/billing/recurring-performance","/admin/billing/signup-payment-methods") ? "open active" : "")">
                     <a href="javascript:void(0);" class="menu-link menu-toggle">
                         <i class="ri-bank-card-2-line menu-icon"></i>
                         <span class="title">Billing</span>
@@ -304,6 +304,11 @@
                         <li class="menu-item @IsActive("/admin/billing/currency-policies")">
                             <a href="/admin/billing/currency-policies" class="menu-link @IsActive("/admin/billing/currency-policies")">
                                 <span class="title">Currency Policies</span>
+                            </a>
+                        </li>
+                        <li class="menu-item @IsActive("/admin/billing/signup-payment-methods")">
+                            <a href="/admin/billing/signup-payment-methods" class="menu-link @IsActive("/admin/billing/signup-payment-methods")">
+                                <span class="title">Signup Payment Methods</span>
                             </a>
                         </li>
                         <li class="menu-item @IsActive("/admin/billing/credentials")">

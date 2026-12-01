@@ -1,3 +1,5 @@
+using MLMConquerorGlobalEdition.Repository.Services.Signup;
+using MLMConquerorGlobalEdition.SharedKernel.Billing;
 using MediatR;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
@@ -32,7 +34,7 @@ public class TarjetaApagadaEnElAltaTests
     private sealed record Montaje(
         CompleteSignupHandler Handler, Mock<IS3FileService> S3, Mock<ISponsorBonusService> Patrocinio);
 
-    private static Montaje Montar(AppDbContext db, IConfiguration? config, ISignupCardGateway? pasarela = null)
+    private static Montaje Montar(AppDbContext db, ILectorDePagosDelAlta? config, ISignupCardGateway? pasarela = null)
     {
         var s3 = new Mock<IS3FileService>();
         var patrocinio = new Mock<ISponsorBonusService>();
@@ -54,7 +56,7 @@ public class TarjetaApagadaEnElAltaTests
             new SignupActivationService(db, patrocinio.Object, Mock.Of<IFastStartBonusService>(),
                 Mock.Of<IRecurringBillingEnrollmentService>()),
             direcciones.Object, new PuertaDeFondosDePrueba(db),
-            configuration: config, cardGateway: pasarela);
+            pagosDelAlta: config, cardGateway: pasarela);
         return new Montaje(handler, s3, patrocinio);
     }
 
@@ -71,9 +73,9 @@ public class TarjetaApagadaEnElAltaTests
         CheckoutScreenshotContentType = "image/png"
     };
 
-    public static TheoryData<string, IConfiguration?> Apagada => new()
+    public static TheoryData<string, ILectorDePagosDelAlta?> Apagada => new()
     {
-        { "sin configuración", null },
+        { "sin lector", null },
         { "sin la clave", TarjetaDelAlta.SinOpcion() },
         { "false", TarjetaDelAlta.Apagada() },
         { "vacía", TarjetaDelAlta.Con("") },
@@ -83,7 +85,7 @@ public class TarjetaApagadaEnElAltaTests
     [Theory]
     [MemberData(nameof(Apagada))]
     public async Task Con_la_tarjeta_apagada_el_alta_con_tarjeta_es_CARD_PAYMENTS_DISABLED_y_no_toca_nada(
-        string caso, IConfiguration? config)
+        string caso, ILectorDePagosDelAlta? config)
     {
         await using var db = InMemoryDbHelper.Create();
         await EscenarioEntrax.SembrarAltaAsync(db);
@@ -178,15 +180,20 @@ public class TarjetaApagadaEnElAltaTests
     [InlineData("1", false)]
     [InlineData(null, false)]
     public void El_interruptor_solo_se_enciende_con_true(string? valor, bool encendida)
-        => SignupCardPayments.IsEnabled(TarjetaDelAlta.Con(valor)).Should().Be(encendida);
-
-    [Fact]
-    public void Sin_configuracion_va_apagada()
-        => SignupCardPayments.IsEnabled(null).Should().BeFalse();
-
-    [Fact]
-    public void El_appsettings_base_la_deja_apagada()
     {
+        InterruptoresDePagoDelAlta.Encendido(valor).Should().Be(encendida);
+        TarjetaDelAlta.Con(valor).Valores.Tarjeta.Should().Be(encendida);
+    }
+
+    [Fact]
+    public void Sin_fila_en_GlobalParameters_va_apagada()
+        => InterruptoresDePagoDelAlta.Desde(new Dictionary<string, string?>()).Tarjeta.Should().BeFalse();
+
+    [Fact]
+    public void El_appsettings_base_ya_no_tiene_los_interruptores_de_pago()
+    {
+        // Desde el 30-nov-2026 los decide el admin (GlobalParameters Signup.*): una clave que quedara aquí haría
+        // creer que manda el appsettings.
         var dir = new DirectoryInfo(AppContext.BaseDirectory);
         while (dir is not null && !File.Exists(Path.Combine(dir.FullName, "MLMConquerorGlobalEdition.slnx"))) dir = dir.Parent;
         dir.Should().NotBeNull();
@@ -194,7 +201,8 @@ public class TarjetaApagadaEnElAltaTests
             .AddJsonFile(Path.Combine(dir!.FullName, "MLMConquerorGlobalEdition.SignupAPI", "appsettings.json"))
             .Build();
 
-        c[SignupCardPayments.EnabledConfigKey].Should().BeOneOf(new[] { "False", "false" }, "tiene que estar escrita y apagada");
-        SignupCardPayments.IsEnabled(c).Should().BeFalse();
+        c["Signup:CardEnabled"].Should().BeNull();
+        c["Entrax:Enabled"].Should().BeNull();
+        c.GetSection("Entrax:Countries").Exists().Should().BeFalse();
     }
 }

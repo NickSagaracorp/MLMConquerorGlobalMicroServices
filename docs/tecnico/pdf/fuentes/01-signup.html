@@ -264,9 +264,9 @@ sequenceDiagram
   <thead><tr><th>Método</th><th>Qué pasa</th><th>Cuándo se activa</th></tr></thead>
   <tbody>
     <tr><td>Token</td><td>Candado <code>member-funds:{dueño}</code>; <code>TokenRedemptionService</code> valida tipo, productos y vigencia, marca el código <code>Used</code> y resta el saldo.</td><td>En el acto.</td></tr>
-    <tr><td>Tarjeta</td><td>Solo si <code>Signup:CardEnabled = true</code> <b>y</b> la pasarela cobra de verdad (<code>ChargesRealMoney</code>). Hoy la registrada es <code>StubSignupCardGateway</code>: encendida responde <code>503 CARD_GATEWAY_NOT_CHARGING</code>; apagada, <code>400 CARD_PAYMENTS_DISABLED</code>. Con pasarela real cobra el total antes de guardar nada; rechazo → <code>402 CARD_DECLINED</code>.</td><td>En el acto (cuando exista pasarela real).</td></tr>
+    <tr><td>Tarjeta</td><td>Solo si <code>Signup.CardEnabled</code> encendido en el admin <b>y</b> la pasarela cobra de verdad (<code>ChargesRealMoney</code>). Hoy la registrada es <code>StubSignupCardGateway</code>: encendida responde <code>503 CARD_GATEWAY_NOT_CHARGING</code>; apagada, <code>400 CARD_PAYMENTS_DISABLED</code>. Con pasarela real cobra el total antes de guardar nada; rechazo → <code>402 CARD_DECLINED</code>.</td><td>En el acto (cuando exista pasarela real).</td></tr>
     <tr><td>Cripto (BTC, ETH, USDT)</td><td>Pedido a <code>Processing</code>, fila <code>CryptoPaymentConfirmations</code> en <code>AwaitingPayment</code>. Un administrador confirma el cobro en <code>/admin/billing/crypto-signups</code>.</td><td>Al confirmar.</td></tr>
-    <tr><td>Entrax (rublos por SBP)</td><td>Solo países de <code>Entrax:Countries</code> (hoy <code>RU</code>) y si está encendido. Pedido a <code>Processing</code>, <code>EntraxPayments</code> y QR en USD con el importe del servidor.</td><td>Cuando Entrax dice "paid": callback, pantalla, barrido o Re-check.</td></tr>
+    <tr><td>Entrax (rublos por SBP)</td><td>Solo si el admin lo encendió para el país (<code>Signup.EntraxEnabled</code>, <code>Signup.EntraxCountries</code>, hoy <code>RU</code>) y hay credenciales listas. Pedido a <code>Processing</code>, <code>EntraxPayments</code> y QR en USD con el importe del servidor.</td><td>Cuando Entrax dice "paid": callback, pantalla, barrido o Re-check.</td></tr>
     <tr><td>Código de descuento</td><td>Siempre <code>DISCOUNT_CODES_DISABLED</code>.</td><td>Nunca.</td></tr>
   </tbody>
 </table>
@@ -492,7 +492,7 @@ flowchart LR
   <thead><tr><th>Parámetro</th><th>Valor actual</th><th>Dónde se cambia</th></tr></thead>
   <tbody>
     <tr><td>Edad mínima del ambassador</td><td>18</td><td>Código (handler y validador)</td></tr>
-    <tr><td>Tarjeta en el alta</td><td>Apagada (<code>Signup:CardEnabled = false</code>) y pasarela stub</td><td>Configuración + pasarela real con 3DS</td></tr>
+    <tr><td>Tarjeta en el alta</td><td>Apagada (<code>Signup.CardEnabled</code> apagado en el admin) y pasarela stub</td><td>Admin (Signup Payment Methods) + pasarela real con 3DS</td></tr>
     <tr><td>Entrax</td><td>Apagado; países <code>RU</code></td><td>Sección <code>Entrax</code> del appsettings</td></tr>
     <tr><td>Monedas cripto</td><td>BTC, ETH, USDT; direcciones en <code>GlobalParameters</code></td><td>Código / Admin → Global Parameters</td></tr>
     <tr><td>Antifraude</td><td>3 intentos en 24 h</td><td><code>FraudGuard:*</code> (defaults en código)</td></tr>

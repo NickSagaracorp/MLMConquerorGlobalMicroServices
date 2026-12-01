@@ -1,3 +1,4 @@
+using MLMConquerorGlobalEdition.Repository.Services.Signup;
 using MediatR;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
@@ -46,7 +47,7 @@ public class MetodosAdmitidosEnElAltaTests
             new SignupActivationService(db, patrocinio.Object, Mock.Of<IFastStartBonusService>(),
                 Mock.Of<IRecurringBillingEnrollmentService>()),
             Mock.Of<ICryptoDepositAddressReader>(), new PuertaDeFondosDePrueba(db),
-            configuration: TarjetaDelAlta.Encendida(), cardGateway: new PasarelaDePrueba(aprueba: true));
+            pagosDelAlta: TarjetaDelAlta.Encendida(), cardGateway: new PasarelaDePrueba(aprueba: true));
 
         var r = await handler.Handle(new CompleteSignupCommand(EscenarioEntrax.OrderId, new CompleteSignupRequest
         {
@@ -86,47 +87,56 @@ public class MetodosAdmitidosEnElAltaTests
     // ── Los interruptores desde el entorno y su inyección ───────────────────
 
     [Fact]
-    public void Las_variables_de_entorno_encienden_los_interruptores()
+    public void La_variable_de_entorno_enciende_la_subida_de_nivel()
     {
-        const string tarjeta = "Signup__CardEnabled";
-        const string subida  = "Membership__UpgradeEnabled";
-        var antes = (Environment.GetEnvironmentVariable(tarjeta), Environment.GetEnvironmentVariable(subida));
+        // La subida de nivel sigue en la configuración; la tarjeta y Entrax del alta pasaron al admin.
+        const string subida = "Membership__UpgradeEnabled";
+        var antes = Environment.GetEnvironmentVariable(subida);
         try
         {
-            Environment.SetEnvironmentVariable(tarjeta, "true");
             Environment.SetEnvironmentVariable(subida, "true");
-            var c = new ConfigurationBuilder().AddEnvironmentVariables().Build();
+            MembershipUpgrades.IsEnabled(new ConfigurationBuilder().AddEnvironmentVariables().Build()).Should().BeTrue();
 
-            SignupCardPayments.IsEnabled(c).Should().BeTrue();
-            MembershipUpgrades.IsEnabled(c).Should().BeTrue();
-
-            Environment.SetEnvironmentVariable(tarjeta, "false");
             Environment.SetEnvironmentVariable(subida, null);
-            c = new ConfigurationBuilder().AddEnvironmentVariables().Build();
-
-            SignupCardPayments.IsEnabled(c).Should().BeFalse();
-            MembershipUpgrades.IsEnabled(c).Should().BeFalse();
+            MembershipUpgrades.IsEnabled(new ConfigurationBuilder().AddEnvironmentVariables().Build()).Should().BeFalse();
         }
         finally
         {
-            Environment.SetEnvironmentVariable(tarjeta, antes.Item1);
-            Environment.SetEnvironmentVariable(subida, antes.Item2);
+            Environment.SetEnvironmentVariable(subida, antes);
         }
     }
 
     /// <summary>
-    /// El contenedor solo inyecta IConfiguration si el constructor la pide: sin ella los interruptores
-    /// quedarían apagados para siempre en producción (falla cerrada, pero no se podrían encender).
-    /// Cada tipo tiene un único constructor público, el que usa el contenedor.
+    /// El contenedor solo inyecta lo que el constructor pide: sin el lector de los interruptores del admin, la
+    /// tarjeta y Entrax quedarían apagados para siempre (falla cerrada, pero no se podrían encender). Cada tipo
+    /// tiene un único constructor público, el que usa el contenedor.
     /// </summary>
     [Theory]
     [InlineData(typeof(CompleteSignupHandler))]
-    [InlineData(typeof(UpgradeMembershipHandler))]
     [InlineData(typeof(EntraxSignupStatusService))]
-    public void El_contenedor_les_inyecta_la_configuracion(Type tipo)
+    [InlineData(typeof(EntraxSignupCheckout))]
+    public void El_contenedor_les_inyecta_los_interruptores_del_admin(Type tipo)
     {
         var constructores = tipo.GetConstructors();
         constructores.Should().ContainSingle();
+        constructores[0].GetParameters().Should().Contain(p => p.ParameterType == typeof(ILectorDePagosDelAlta));
+    }
+
+    [Fact]
+    public void La_subida_de_nivel_sigue_recibiendo_la_configuracion()
+    {
+        var constructores = typeof(UpgradeMembershipHandler).GetConstructors();
+        constructores.Should().ContainSingle();
         constructores[0].GetParameters().Should().Contain(p => p.ParameterType == typeof(IConfiguration));
+    }
+
+    [Fact]
+    public void SignupAPI_registra_el_lector_de_los_interruptores()
+    {
+        var dir = new DirectoryInfo(AppContext.BaseDirectory);
+        while (dir is not null && !File.Exists(Path.Combine(dir.FullName, "MLMConquerorGlobalEdition.slnx"))) dir = dir.Parent;
+        var program = File.ReadAllText(Path.Combine(dir!.FullName, "MLMConquerorGlobalEdition.SignupAPI", "Program.cs"));
+
+        program.Should().MatchRegex(@"AddScoped<[\w.]*ILectorDePagosDelAlta,\s*[\w.]*LectorDePagosDelAlta>");
     }
 }

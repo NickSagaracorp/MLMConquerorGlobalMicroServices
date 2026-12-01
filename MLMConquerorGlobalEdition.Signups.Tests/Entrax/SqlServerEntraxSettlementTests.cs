@@ -297,7 +297,7 @@ public class SqlServerEntraxSettlementTests : IAsyncLifetime
         var cliente = new Mock<IEntraxClient>();
 
         await using var db = SqlServerTestDb.Db();
-        var r = await new EntraxSignupCheckout(db, cliente.Object, new EntraxOptions { Enabled = true },
+        var r = await new EntraxSignupCheckout(db, cliente.Object, EscenarioEntrax.Opciones(),
                 NullLogger<EntraxSignupCheckout>.Instance, new SignupOrderClaim(db))
             .StartAsync(await db.Orders.SingleAsync(o => o.Id == _order),
                         await db.MemberProfiles.SingleAsync(m => m.MemberId == _member), DateTime.Now, default);

@@ -1,3 +1,4 @@
+using MLMConquerorGlobalEdition.Repository.Services.Signup;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging.Abstractions;
 using MLMConquerorGlobalEdition.Domain.Entities.Orders;
@@ -19,14 +20,16 @@ public class EntraxSignupStatusServiceTests
 
     private static async Task<Montaje> MontarAsync(
         EntraxPaymentStatus estado = EntraxPaymentStatus.AwaitingPayment, DateTime? consultado = null,
-        DateTime? caduca = null, Action<EntraxOptions>? opciones = null)
+        DateTime? caduca = null, Action<EntraxOptions>? opciones = null,
+        ILectorDePagosDelAlta? pagos = null)
     {
         var db = InMemoryDbHelper.Create();
         await EscenarioEntrax.SembrarAltaAsync(db, OrderStatus.Processing);
         var pago = await EscenarioEntrax.SembrarPagoAsync(db, estado, consultado: consultado, caduca: caduca);
         var liquidacion = new Mock<IEntraxSignupSettlement>();
         var servicio = new EntraxSignupStatusService(db, liquidacion.Object, EscenarioEntrax.Opciones(opciones),
-            EscenarioEntrax.Reloj().Object, NullLogger<EntraxSignupStatusService>.Instance);
+            EscenarioEntrax.Reloj().Object, NullLogger<EntraxSignupStatusService>.Instance,
+            pagos ?? PagosDelAltaFijos.ConEntrax());
         return new Montaje(db, liquidacion, servicio, pago);
     }
 
@@ -108,7 +111,10 @@ public class EntraxSignupStatusServiceTests
     [Fact]
     public async Task Los_metodos_disponibles_dicen_en_que_paises_se_ofrece()
     {
-        (await MontarAsync()).Servicio.GetPaymentOptions().EntraxCountries.Should().Equal("RU");
-        (await MontarAsync(opciones: o => o.Enabled = false)).Servicio.GetPaymentOptions().EntraxCountries.Should().BeEmpty();
+        (await (await MontarAsync()).Servicio.GetPaymentOptionsAsync()).EntraxCountries.Should().Equal("RU");
+        (await (await MontarAsync(pagos: TarjetaDelAlta.Apagada())).Servicio.GetPaymentOptionsAsync())
+            .EntraxCountries.Should().BeEmpty("apagado en el admin");
+        (await (await MontarAsync(opciones: o => o.CallbackUrl = null)).Servicio.GetPaymentOptionsAsync())
+            .EntraxCountries.Should().BeEmpty("sin callback https no está listo");
     }
 }

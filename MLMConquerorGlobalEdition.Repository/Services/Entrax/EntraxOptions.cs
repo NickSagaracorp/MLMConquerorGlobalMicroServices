@@ -3,29 +3,24 @@ using Microsoft.Extensions.Configuration;
 namespace MLMConquerorGlobalEdition.Repository.Services.Entrax;
 
 /// <summary>
-/// Configuración de Entrax (sección "Entrax"). KeyId y Secret NUNCA van en el appsettings.json base:
+/// Configuración técnica de Entrax (sección "Entrax"). KeyId y Secret NUNCA van en el appsettings.json base:
 /// variables de entorno (Entrax__KeyId, Entrax__Secret) o el almacén de secretos del entorno.
+///
+/// Encenderlo en el alta y en qué países NO está aquí: lo decide el admin (GlobalParameters
+/// Signup.EntraxEnabled y Signup.EntraxCountries, ver InterruptoresDePagoDelAlta). Esta clase solo dice si
+/// lo técnico está listo (<see cref="Listo"/>); el alta lo ofrece cuando las dos cosas se cumplen.
 /// </summary>
 public sealed class EntraxOptions
 {
     public const string Section        = "Entrax";
     public const string DefaultBaseUrl = "https://entrax.pro/api/v1/cash-register";
 
-    public static readonly IReadOnlyList<string> DefaultCountries = ["RU"];
-
-    public bool    Enabled     { get; set; }
     public string  BaseUrl     { get; set; } = DefaultBaseUrl;
     public string? KeyId       { get; set; }
     public string? Secret      { get; set; }
 
     /// <summary>URL pública https de POST api/v1/signups/entrax/callback.</summary>
     public string? CallbackUrl { get; set; }
-
-    /// <summary>
-    /// Países ISO2 en los que se ofrece. Null o vacío = <see cref="DefaultCountries"/>. Es null por
-    /// defecto a propósito: el binder de configuración AÑADE a un array ya inicializado.
-    /// </summary>
-    public string[]? Countries { get; set; }
 
     /// <summary>Solo Development: registra FakeEntraxClient en lugar del cliente real.</summary>
     public bool UseFake { get; set; }
@@ -54,17 +49,18 @@ public sealed class EntraxOptions
     public TimeSpan LatePaymentWindow => TimeSpan.FromMinutes(Math.Max(0, LatePaymentWindowMinutes));
     public TimeSpan LocalExpiryGrace  => TimeSpan.FromMinutes(Math.Max(1, LocalExpiryGraceMinutes));
 
-    public IReadOnlyList<string> EffectiveCountries =>
-        (Countries is { Length: > 0 } ? Countries : DefaultCountries)
-            .Select(c => (c ?? string.Empty).Trim().ToUpperInvariant())
-            .Where(c => c.Length == 2)
-            .Distinct()
-            .ToArray();
+    /// <summary>
+    /// Lo técnico está listo para cobrar: el simulador (solo Development: la guarda impide arrancar con él
+    /// fuera) o credenciales completas con BaseUrl y CallbackUrl https. Sin esto el alta no ofrece Entrax
+    /// aunque el admin lo encienda.
+    /// </summary>
+    public bool Listo
+        => UseFake
+        || (!string.IsNullOrWhiteSpace(KeyId) && !string.IsNullOrWhiteSpace(Secret)
+            && EsHttpsAbsoluta(BaseUrl) && EsHttpsAbsoluta(CallbackUrl));
 
-    public bool IsOfferedFor(string? countryIso2)
-        => Enabled
-        && !string.IsNullOrWhiteSpace(countryIso2)
-        && EffectiveCountries.Contains(countryIso2.Trim().ToUpperInvariant());
+    internal static bool EsHttpsAbsoluta(string? url)
+        => Uri.TryCreate(url, UriKind.Absolute, out var u) && u.Scheme == Uri.UriSchemeHttps;
 
     public static EntraxOptions FromConfiguration(IConfiguration configuration)
         => configuration.GetSection(Section).Get<EntraxOptions>() ?? new EntraxOptions();

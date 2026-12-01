@@ -95,13 +95,14 @@ public class EntraxSignupSweepJobTests
     }
 
     [Fact]
-    public async Task Corre_aunque_Entrax_este_apagado_para_no_dejar_pagos_en_vuelo()
+    public async Task Corre_aunque_Entrax_no_se_ofrezca_para_no_dejar_pagos_en_vuelo()
     {
         await using var db = await AltaAsync();
         var esperando = await Pago(db, 1, EntraxPaymentStatus.AwaitingPayment);
         var liquidacion = new Mock<IEntraxSignupSettlement>();
 
-        await Job(db, liquidacion, o => o.Enabled = false).ExecuteAsync();
+        // Apagar Entrax en el admin no toca el barrido: no lee los interruptores, solo liquida lo que está en vuelo.
+        await Job(db, liquidacion, o => o.CallbackUrl = null).ExecuteAsync();
 
         liquidacion.Verify(s => s.SettleAsync(esperando.Id, EntraxSettlementSource.Sweep, It.IsAny<CancellationToken>()), Times.Once);
     }

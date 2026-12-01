@@ -45,7 +45,7 @@ internal static class EscenarioEntrax
     {
         var o = new EntraxOptions
         {
-            Enabled = true, KeyId = "key-1", Secret = "secreto-de-pruebas",
+            KeyId = "key-1", Secret = "secreto-de-pruebas",
             CallbackUrl = "https://alta.pruebas/api/v1/signups/entrax/callback"
         };
         ajustar?.Invoke(o);

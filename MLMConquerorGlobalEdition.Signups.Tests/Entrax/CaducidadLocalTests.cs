@@ -102,7 +102,7 @@ public class CaducidadLocalTests
     }
 
     [Fact]
-    public async Task Con_Entrax_apagado_y_pagos_esperando_el_barrido_avisa_como_Critical()
+    public async Task Sin_credenciales_y_con_pagos_esperando_el_barrido_avisa_como_Critical()
     {
         await using var db = InMemoryDbHelper.Create();
         await EscenarioEntrax.SembrarAltaAsync(db, OrderStatus.Processing);
@@ -112,7 +112,7 @@ public class CaducidadLocalTests
         var log = new RegistroDePrueba<EntraxSignupSweepJob>();
 
         await new EntraxSignupSweepJob(db, services.BuildServiceProvider().GetRequiredService<IServiceScopeFactory>(),
-                EscenarioEntrax.Opciones(o => o.Enabled = false), EscenarioEntrax.Reloj().Object, log)
+                EscenarioEntrax.Opciones(o => { o.KeyId = null; o.Secret = null; }), EscenarioEntrax.Reloj().Object, log)
             .ExecuteAsync();
 
         log.Entradas.Should().Contain(e => e.Nivel == LogLevel.Critical);

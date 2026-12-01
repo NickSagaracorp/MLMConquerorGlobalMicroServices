@@ -1,3 +1,4 @@
+using MLMConquerorGlobalEdition.Repository.Services.Signup;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.Logging.Abstractions;
@@ -27,7 +28,7 @@ public class TarjetaSinCobroRealTests
 {
     private sealed record Montaje(CompleteSignupHandler Handler, Mock<ISponsorBonusService> Patrocinio, Mock<IErrorTrackingService> Errores);
 
-    private static Montaje Montar(AppDbContext db, IConfiguration config, ISignupCardGateway? pasarela)
+    private static Montaje Montar(AppDbContext db, ILectorDePagosDelAlta config, ISignupCardGateway? pasarela)
     {
         var patrocinio = new Mock<ISponsorBonusService>();
         var errores = new Mock<IErrorTrackingService>();
@@ -46,7 +47,7 @@ public class TarjetaSinCobroRealTests
             new SignupActivationService(db, patrocinio.Object, Mock.Of<IFastStartBonusService>(),
                 Mock.Of<IRecurringBillingEnrollmentService>()),
             Mock.Of<ICryptoDepositAddressReader>(), new PuertaDeFondosDePrueba(db),
-            configuration: config, cardGateway: pasarela, errorTracking: errores.Object);
+            pagosDelAlta: config, cardGateway: pasarela, errorTracking: errores.Object);
         return new Montaje(handler, patrocinio, errores);
     }
 
@@ -132,15 +133,15 @@ public class TarjetaSinCobroRealTests
     }
 
     [Fact]
-    public void La_pantalla_no_ofrece_la_tarjeta_si_la_pasarela_no_cobra()
+    public async Task La_pantalla_no_ofrece_la_tarjeta_si_la_pasarela_no_cobra()
     {
         EntraxSignupStatusService Servicio(ISignupCardGateway? pasarela) =>
             new(InMemoryDbHelper.Create(), Mock.Of<IEntraxSignupSettlement>(), EscenarioEntrax.Opciones(),
                 EscenarioEntrax.Reloj().Object, NullLogger<EntraxSignupStatusService>.Instance, TarjetaDelAlta.Encendida(), pasarela);
 
-        Servicio(new StubSignupCardGateway()).GetPaymentOptions().CardEnabled.Should().BeFalse();
-        Servicio(null).GetPaymentOptions().CardEnabled.Should().BeFalse();
-        Servicio(new PasarelaDePrueba(true)).GetPaymentOptions().CardEnabled.Should().BeTrue();
+        (await Servicio(new StubSignupCardGateway()).GetPaymentOptionsAsync()).CardEnabled.Should().BeFalse();
+        (await Servicio(null).GetPaymentOptionsAsync()).CardEnabled.Should().BeFalse();
+        (await Servicio(new PasarelaDePrueba(true)).GetPaymentOptionsAsync()).CardEnabled.Should().BeTrue();
     }
 
     [Fact]

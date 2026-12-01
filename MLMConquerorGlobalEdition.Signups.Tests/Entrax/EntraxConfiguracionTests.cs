@@ -29,14 +29,22 @@ public class EntraxConfiguracionTests
     }
 
     [Fact]
-    public void Entrax_viene_apagado_y_con_la_url_de_la_documentacion()
+    public void Entrax_viene_sin_simulador_y_con_la_url_de_la_documentacion()
     {
         var o = EntraxOptions.FromConfiguration(Base());
 
-        o.Enabled.Should().BeFalse();
         o.UseFake.Should().BeFalse();
         o.BaseUrl.Should().Be(EntraxOptions.DefaultBaseUrl);
-        o.EffectiveCountries.Should().Equal("RU");
+        o.Listo.Should().BeFalse("sin credenciales en el appsettings base no se ofrece");
+    }
+
+    [Fact]
+    public void Encenderlo_y_los_paises_ya_no_estan_en_el_appsettings_sino_en_el_admin()
+    {
+        var c = Base();
+
+        c["Entrax:Enabled"].Should().BeNull();
+        c.GetSection("Entrax:Countries").Exists().Should().BeFalse();
     }
 
     [Fact]

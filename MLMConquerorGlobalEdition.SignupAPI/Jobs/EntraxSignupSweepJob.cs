@@ -60,14 +60,16 @@ public class EntraxSignupSweepJob
             .Take(Math.Max(1, _options.SweepBatchSize))
             .ToListAsync(ct);
 
-        if (!_options.Enabled)
+        // Apagar Entrax en el admin solo deja de ofrecerlo: el barrido sigue liquidando los pagos en vuelo con
+        // las credenciales. Si faltan, esos pagos no se pueden confirmar con Entrax.
+        if (!_options.Listo)
         {
             var waiting = await _db.EntraxPayments.AsNoTracking()
                 .CountAsync(p => p.Status == EntraxPaymentStatus.AwaitingPayment, ct);
             if (waiting > 0)
                 _logger.LogCritical(
-                    "Entrax está apagado y hay {Waiting} pagos del alta esperando. El barrido los sigue liquidando: " +
-                    "no quites Entrax:KeyId ni Entrax:Secret (apagar es dejar de ofrecerlo, no quitar credenciales).",
+                    "Entrax no tiene credenciales completas y hay {Waiting} pagos del alta esperando: el barrido no " +
+                    "puede confirmarlos. Apagar Entrax es apagarlo en el admin, no quitar Entrax:KeyId ni Entrax:Secret.",
                     waiting);
         }
 

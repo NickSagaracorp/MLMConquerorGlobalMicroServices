@@ -156,12 +156,13 @@ public class EntraxSignupsControllerTests
     }
 
     [Fact]
-    public void Los_metodos_disponibles_salen_del_servicio()
+    public async Task Los_metodos_disponibles_salen_del_servicio()
     {
         var m = Crear();
-        m.Estado.Setup(s => s.GetPaymentOptions()).Returns(new SignupPaymentOptionsDto { EntraxCountries = ["RU"] });
+        m.Estado.Setup(s => s.GetPaymentOptionsAsync(It.IsAny<CancellationToken>()))
+                .ReturnsAsync(new SignupPaymentOptionsDto { EntraxCountries = ["RU"] });
 
-        m.Controlador.GetPaymentOptions().Should().BeOfType<OkObjectResult>()
+        (await m.Controlador.GetPaymentOptions(default)).Should().BeOfType<OkObjectResult>()
          .Which.Value.Should().BeOfType<ApiResponse<SignupPaymentOptionsDto>>()
          .Which.Data!.EntraxCountries.Should().Equal("RU");
     }

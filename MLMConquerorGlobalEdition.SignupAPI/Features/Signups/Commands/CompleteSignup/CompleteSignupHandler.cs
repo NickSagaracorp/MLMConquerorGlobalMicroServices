@@ -11,6 +11,7 @@ using MLMConquerorGlobalEdition.Repository.Context;
 using MLMConquerorGlobalEdition.Repository.Identity;
 using MLMConquerorGlobalEdition.Repository.Services.Crypto;
 using MLMConquerorGlobalEdition.Repository.Services.Funds;
+using MLMConquerorGlobalEdition.Repository.Services.Signup;
 using MLMConquerorGlobalEdition.SharedKernel;
 using MLMConquerorGlobalEdition.SharedKernel.Billing;
 using MLMConquerorGlobalEdition.SharedKernel.Interfaces;
@@ -72,11 +73,11 @@ public class CompleteSignupHandler : IRequestHandler<CompleteSignupCommand, Resu
     private readonly IMemberFundsGate             _gate;
     private readonly IEntraxSignupCheckout?       _entraxCheckout;
     private readonly ISignupOrderClaim            _orderClaim;
-    private readonly IConfiguration?              _configuration;
+    private readonly ILectorDePagosDelAlta?       _pagosDelAlta;
     private readonly ISignupCardGateway?          _cardGateway;
     private readonly IErrorTrackingService?       _errorTracking;
 
-    /// <summary>La tarjeta del alta está apagada (Signup:CardEnabled): no se hizo nada. 400.</summary>
+    /// <summary>La tarjeta del alta está apagada (Signup.CardEnabled, admin): no se hizo nada. 400.</summary>
     public const string CardPaymentsDisabledCode = TokenPurchaseErrors.CardPaymentsDisabled;
 
     /// <summary>No hay sistema de códigos de descuento: el alta con DiscountCode no hace nada. 400.</summary>
@@ -140,7 +141,7 @@ public class CompleteSignupHandler : IRequestHandler<CompleteSignupCommand, Resu
                 codeSection: nameof(CompleteSignupHandler),
                 errorCode: SignupCardPayments.GatewayNotChargingCode,
                 exception: new InvalidOperationException(
-                    "Signup:CardEnabled is on but the signup card gateway does not charge (stub). The card signup was rejected."),
+                    "Signup.CardEnabled is on in the admin but the signup card gateway does not charge (stub). The card signup was rejected."),
                 httpStatusCode: StatusCodes.Status503ServiceUnavailable,
                 ct: CancellationToken.None);
         return Result<SignupResponse>.Failure(SignupCardPayments.GatewayNotChargingCode,
@@ -165,8 +166,9 @@ public class CompleteSignupHandler : IRequestHandler<CompleteSignupCommand, Resu
         IEntraxSignupCheckout? entraxCheckout = null,
         // Opcional por lo mismo; el contenedor inyecta SignupOrderClaim.
         ISignupOrderClaim? orderClaim = null,
-        // Sin configuración la tarjeta va apagada (falla cerrada). El contenedor inyecta IConfiguration.
-        IConfiguration? configuration = null,
+        // Los interruptores del admin (tarjeta, Entrax). Sin él, todo apagado (falla cerrada). El contenedor
+        // inyecta LectorDePagosDelAlta.
+        ILectorDePagosDelAlta? pagosDelAlta = null,
         // Sin pasarela, la tarjeta no cobra: el alta con tarjeta falla cerrada aunque el interruptor esté
         // encendido. El contenedor inyecta la registrada (hoy StubSignupCardGateway, que no cobra).
         ISignupCardGateway? cardGateway = null,
@@ -185,7 +187,7 @@ public class CompleteSignupHandler : IRequestHandler<CompleteSignupCommand, Resu
         _gate            = gate;
         _entraxCheckout  = entraxCheckout;
         _orderClaim      = orderClaim ?? new SignupOrderClaim(db);
-        _configuration   = configuration;
+        _pagosDelAlta    = pagosDelAlta;
         _cardGateway     = cardGateway;
         _errorTracking   = errorTracking;
     }
@@ -199,17 +201,20 @@ public class CompleteSignupHandler : IRequestHandler<CompleteSignupCommand, Resu
         // llega a la rama que activa: un método nuevo, o un número fuera del enum, no puede activar sin que
         // alguien decida cómo cobra.
         //  - Token, Crypto y Entrax: cada uno tiene su cobro o su espera más abajo.
-        //  - CreditCard: solo con Signup:CardEnabled. Apagada, no se activa, no se guarda la tarjeta, no se
+        //  - CreditCard: solo con Signup.CardEnabled (admin). Apagada, no se activa, no se guarda la tarjeta, no se
         //    sube la captura y el pedido no se reclama. (Sin el cuerpo creditCard la petición ni llega aquí: la
         //    validación del modelo la rechaza antes con su 400.)
         //  - DiscountCode: no existe sistema de códigos que validar; nunca paga nada.
+        var interruptores = req.PaymentMethod == PaymentMethodType.CreditCard && _pagosDelAlta is not null
+            ? await _pagosDelAlta.LeerAsync(ct)
+            : InterruptoresDePagoDelAlta.Apagados;
         var methodRejection = req.PaymentMethod switch
         {
             PaymentMethodType.Token or PaymentMethodType.Crypto or PaymentMethodType.Entrax => null,
-            PaymentMethodType.CreditCard when SignupCardPayments.IsUsable(_configuration, _cardGateway) => null,
+            PaymentMethodType.CreditCard when SignupCardPayments.IsUsable(interruptores.Tarjeta, _cardGateway) => null,
             // Encendida pero sin pasarela que cobre (el stub de hoy): falla cerrada y queda en ErrorLogs.
             // Nunca se activa una membresía sin cobro.
-            PaymentMethodType.CreditCard when SignupCardPayments.IsEnabled(_configuration) => await CardGatewayNotChargingAsync(command.SignupId),
+            PaymentMethodType.CreditCard when interruptores.Tarjeta => await CardGatewayNotChargingAsync(command.SignupId),
             PaymentMethodType.CreditCard => Result<SignupResponse>.Failure(CardPaymentsDisabledCode,
                 "Card payments are not available right now. Please choose another payment method."),
             PaymentMethodType.DiscountCode => Result<SignupResponse>.Failure(DiscountCodesDisabledCode,
@@ -274,7 +279,7 @@ public class CompleteSignupHandler : IRequestHandler<CompleteSignupCommand, Resu
         // Rublos por SBP solo donde está encendido y para el país del aspirante (MemberProfile.Country,
         // ISO2). Se comprueba aquí aunque la pantalla ya esconda la pestaña.
         if (req.PaymentMethod == PaymentMethodType.Entrax
-            && (_entraxCheckout is null || !_entraxCheckout.IsOfferedFor(member.Country)))
+            && (_entraxCheckout is null || !await _entraxCheckout.IsOfferedForAsync(member.Country, ct)))
             return Result<SignupResponse>.Failure(EntraxSignupErrors.NotAvailable,
                 "Payment in rubles (SBP) is not available for your country.");
 

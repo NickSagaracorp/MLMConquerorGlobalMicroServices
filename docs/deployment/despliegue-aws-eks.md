@@ -1366,9 +1366,7 @@ data:
   Cors__AllowedOrigins__2: https://signup.${DOMINIO}
   Auth__PortalBaseUrl: https://app.${DOMINIO}
   Auth__AdminPortalBaseUrl: https://admin.${DOMINIO}
-  Signup__CardEnabled: "false"
   Membership__UpgradeEnabled: "false"
-  Entrax__Enabled: "false"
   Entrax__UseFake: "false"
   Entrax__CallbackUrl: https://auth-api.${DOMINIO}/api/v1/signups/entrax/callback
   AWS__S3__BucketName: ${BUCKET}
@@ -2145,8 +2143,8 @@ Cada punto se hace por separado y se comprueba antes del siguiente.
 
 1. Pedir a Entrax el `KeyId` y el `Secret` de este entorno, y sus IP de salida.
 2. Ponerlos en `mlmconqueror/$ENTORNO/signupapi` (`Entrax__KeyId` y `Entrax__Secret`), partiendo del valor actual como en la sección 16.4.
-3. En el ConfigMap `signupapi`, poner `Entrax__Enabled: "true"` y aplicarlo con `aplicar ~/mlm-k8s/$ENTORNO/configmaps.yaml`.
-4. Reiniciar signupapi.
+3. Reiniciar signupapi para que lea las credenciales.
+4. En el admin, Billing → Signup Payment Methods: encender Entrax y revisar los países (por defecto RU). El panel "What the signup offers right now" tiene que decir "Credentials ready" y "Offered: Yes". Desde el 30-nov-2026 ya no hay `Entrax__Enabled` ni `Signup__CardEnabled` en el ConfigMap: los interruptores viven en `GlobalParameters`.
 5. Darle a Entrax la URL `https://auth-api.${DOMINIO}/api/v1/signups/entrax/callback`.
 6. **Comprobar:** un POST sin firma a esa URL responde 401, y el trabajo `entrax-signup-sweep` aparece en el panel de SignupAPI.
 

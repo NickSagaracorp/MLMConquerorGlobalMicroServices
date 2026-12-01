@@ -21,6 +21,13 @@ public static class CacheKeys
     /// </summary>
     public const string SignupProductTranslations = "signup:product-translations:v1";
 
+    /// <summary>
+    /// Los interruptores de pago del alta (GlobalParameters Signup.*). Caché corta: el admin la borra al guardar,
+    /// y si el borrado no llega (otra instancia sin Redis), el cambio se ve como mucho en <see cref="SignupPaymentSwitchesTtl"/>.
+    /// </summary>
+    public const string SignupPaymentSwitches = "signup:payment-switches:v1";
+    public static readonly TimeSpan SignupPaymentSwitchesTtl = TimeSpan.FromMinutes(1);
+
     public static string MemberProfile(string memberId)      => $"member:{memberId}:profile";
     public static string MemberRank(string memberId)         => $"member:{memberId}:rank";
     public static string MemberStats(string memberId)        => $"member:{memberId}:stats";

@@ -4,6 +4,7 @@ using MLMConquerorGlobalEdition.Domain.Entities.Member;
 using MLMConquerorGlobalEdition.Domain.Entities.Orders;
 using MLMConquerorGlobalEdition.Repository.Context;
 using MLMConquerorGlobalEdition.Repository.Services.Entrax;
+using MLMConquerorGlobalEdition.Repository.Services.Signup;
 using MLMConquerorGlobalEdition.SharedKernel;
 using MLMConquerorGlobalEdition.SharedKernel.Billing;
 
@@ -11,7 +12,8 @@ namespace MLMConquerorGlobalEdition.SignupAPI.Services.Entrax;
 
 public interface IEntraxSignupCheckout
 {
-    bool IsOfferedFor(string? countryIso2);
+    /// <summary>El admin lo encendió para ese país (GlobalParameters) y lo técnico está listo (EntraxOptions.Listo).</summary>
+    Task<bool> IsOfferedForAsync(string? countryIso2, CancellationToken ct = default);
 
     /// <summary>
     /// Reserva el pedido (Processing), guarda el intento y pide el QR a Entrax. GUARDA el contexto:
@@ -39,20 +41,27 @@ public sealed class EntraxSignupCheckout : IEntraxSignupCheckout
     private readonly EntraxOptions                   _options;
     private readonly ILogger<EntraxSignupCheckout>   _logger;
     private readonly ISignupOrderClaim               _orderClaim;
+    private readonly ILectorDePagosDelAlta?          _pagosDelAlta;
 
     public EntraxSignupCheckout(
         AppDbContext db, IEntraxClient client, EntraxOptions options, ILogger<EntraxSignupCheckout> logger,
         // Opcional para no tocar las construcciones existentes; el de verdad es SignupOrderClaim.
-        ISignupOrderClaim? orderClaim = null)
+        ISignupOrderClaim? orderClaim = null,
+        // Los interruptores del admin; sin él, Entrax apagado (falla cerrada). El contenedor lo inyecta.
+        ILectorDePagosDelAlta? pagosDelAlta = null)
     {
         _db         = db;
         _client     = client;
         _options    = options;
         _logger     = logger;
         _orderClaim = orderClaim ?? new SignupOrderClaim(db);
+        _pagosDelAlta = pagosDelAlta;
     }
 
-    public bool IsOfferedFor(string? countryIso2) => _options.IsOfferedFor(countryIso2);
+    public async Task<bool> IsOfferedForAsync(string? countryIso2, CancellationToken ct = default)
+        => _options.Listo
+        && _pagosDelAlta is not null
+        && (await _pagosDelAlta.LeerAsync(ct)).EntraxEnElPais(countryIso2);
 
     /// <summary>Índice único de EntraxPayments.ExternalOrderId (el SIGNUP-{pedido}-{n} de este intento).</summary>
     private const string ExternalOrderIdIndex = "IX_EntraxPayments_ExternalOrderId";

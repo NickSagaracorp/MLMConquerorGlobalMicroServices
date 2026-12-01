@@ -1,3 +1,4 @@
+using MLMConquerorGlobalEdition.Repository.Services.Signup;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
@@ -39,8 +40,10 @@ public class EntraxSignupCheckoutTests
         return m;
     }
 
-    private static EntraxSignupCheckout Checkout(AppDbContext db, Mock<IEntraxClient> cliente, ILogger<EntraxSignupCheckout>? log = null)
-        => new(db, cliente.Object, EscenarioEntrax.Opciones(), log ?? NullLogger<EntraxSignupCheckout>.Instance);
+    private static EntraxSignupCheckout Checkout(AppDbContext db, Mock<IEntraxClient> cliente, ILogger<EntraxSignupCheckout>? log = null,
+        ILectorDePagosDelAlta? pagos = null, EntraxOptions? opciones = null)
+        => new(db, cliente.Object, opciones ?? EscenarioEntrax.Opciones(), log ?? NullLogger<EntraxSignupCheckout>.Instance,
+               pagosDelAlta: pagos ?? PagosDelAltaFijos.ConEntrax());
 
     [Fact]
     public async Task Pide_el_QR_en_USD_por_el_total_del_servidor_con_un_orderId_propio()
@@ -207,12 +210,27 @@ public class EntraxSignupCheckoutTests
     }
 
     [Fact]
-    public void Se_ofrece_segun_las_opciones()
+    public async Task Se_ofrece_donde_el_admin_lo_encendio_y_si_lo_tecnico_esta_listo()
     {
         using var db = InMemoryDbHelper.Create();
-        var checkout = Checkout(db, new Mock<IEntraxClient>());
+        var cliente = new Mock<IEntraxClient>();
 
-        checkout.IsOfferedFor("RU").Should().BeTrue();
-        checkout.IsOfferedFor("US").Should().BeFalse();
+        var checkout = Checkout(db, cliente);
+        (await checkout.IsOfferedForAsync("RU")).Should().BeTrue();
+        (await checkout.IsOfferedForAsync("ru")).Should().BeTrue();
+        (await checkout.IsOfferedForAsync("US")).Should().BeFalse();
+        (await checkout.IsOfferedForAsync(null)).Should().BeFalse();
+
+        var otrosPaises = Checkout(db, cliente, pagos: PagosDelAltaFijos.ConEntrax("KZ,BY"));
+        (await otrosPaises.IsOfferedForAsync("BY")).Should().BeTrue();
+        (await otrosPaises.IsOfferedForAsync("RU")).Should().BeFalse();
+
+        (await Checkout(db, cliente, pagos: TarjetaDelAlta.Encendida()).IsOfferedForAsync("RU"))
+            .Should().BeFalse("Entrax apagado en el admin");
+        (await Checkout(db, cliente, opciones: new EntraxOptions()).IsOfferedForAsync("RU"))
+            .Should().BeFalse("sin credenciales no está listo aunque el admin lo encienda");
+        (await new EntraxSignupCheckout(db, cliente.Object, EscenarioEntrax.Opciones(),
+                NullLogger<EntraxSignupCheckout>.Instance).IsOfferedForAsync("RU"))
+            .Should().BeFalse("sin lector de interruptores falla cerrado");
     }
 }

@@ -42,7 +42,7 @@ public class EntraxClientTests
 
     private static EntraxOptions Opciones() => new()
     {
-        Enabled = true, KeyId = "key-1", Secret = "secreto-de-pruebas",
+        KeyId = "key-1", Secret = "secreto-de-pruebas",
         CallbackUrl = "https://alta.pruebas/api/v1/signups/entrax/callback"
     };
 

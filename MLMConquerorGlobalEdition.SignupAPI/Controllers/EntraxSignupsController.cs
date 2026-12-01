@@ -43,12 +43,21 @@ public class EntraxSignupsController : ControllerBase
 
     /// <summary>
     /// GET api/v1/signups/payment-options — países donde se ofrece pagar en rublos y si se ofrece la
-    /// tarjeta (Signup:CardEnabled). Solo informa a la pantalla: CompleteSignup lo vuelve a comprobar.
+    /// tarjeta (interruptores del admin + lo técnico listo). Solo informa a la pantalla: CompleteSignup lo vuelve a comprobar.
     /// </summary>
     [HttpGet("payment-options")]
     [AllowAnonymous]
-    public IActionResult GetPaymentOptions()
-        => Ok(ApiResponse<SignupPaymentOptionsDto>.Ok(_status.GetPaymentOptions()));
+    public async Task<IActionResult> GetPaymentOptions(CancellationToken ct)
+        => Ok(ApiResponse<SignupPaymentOptionsDto>.Ok(await _status.GetPaymentOptionsAsync(ct)));
+
+    /// <summary>
+    /// Para la pantalla del admin (Métodos de pago del alta): qué encendió el admin y qué falta de lo técnico
+    /// (pasarela que cobre, credenciales de Entrax). AdminAPI lo reenvía con el Bearer del administrador.
+    /// </summary>
+    [HttpGet("payment-options/status")]
+    [Authorize(Roles = AppRoles.SuperAdmin + "," + AppRoles.Admin + "," + AppRoles.BillingManager)]
+    public async Task<IActionResult> GetPaymentOptionsStatus(CancellationToken ct)
+        => Ok(ApiResponse<EstadoDePagosDelAltaDto>.Ok(await _status.GetEstadoAsync(ct)));
 
     /// <summary>
     /// GET api/v1/signups/{signupId}/entrax-status?ref={paymentRef} — lo consulta la pantalla del QR

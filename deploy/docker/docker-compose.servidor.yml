@@ -54,10 +54,8 @@ services:
       Cors__AllowedOrigins__1: "${URL_SIGNUP}"
       Cors__AllowedOrigins__2: "${URL_SIGNUP}"
       DataProtection__KeysPath: /keys
-      Entrax__Enabled: "false"
       Entrax__UseFake: "false"
       Membership__UpgradeEnabled: "false"
-      Signup__CardEnabled: "false"
     configs: [{ source: aws-signupapi, target: /run/aws/config }]
     volumes:
       - llaves-signupapi:/keys

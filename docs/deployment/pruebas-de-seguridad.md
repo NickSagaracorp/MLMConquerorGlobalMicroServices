@@ -336,9 +336,9 @@ encendida, `CompleteSignup` guarda la tarjeta y **activa la membresía y genera 
 
 **Condiciones de despliegue:**
 
-- **BLOQUEANTE — la tarjeta del alta no se enciende en producción.** `Signup:CardEnabled` tiene que
-  valer `false` en SignupAPI (es el valor de `appsettings.json`; si falta la clave, o no es `true`,
-  también vale apagada) **hasta que exista el cobro real con 3DS**. Apagada, `payment-options` trae
+- **BLOQUEANTE — la tarjeta del alta no se enciende en producción.** Desde el 30-nov-2026 el interruptor está en el admin
+  (Billing → Signup Payment Methods, `GlobalParameters` `Signup.CardEnabled`; si falta la fila, o no es `true`,
+  vale apagada). Aunque se encienda, SignupAPI no la ofrece mientras la pasarela no cobre de verdad **hasta que exista el cobro real con 3DS**. Apagada, `payment-options` trae
   `cardEnabled: false`, las dos páginas del alta (`Signup.razor` y `MemberJoin.razor`) no muestran la
   pestaña y `complete` con tarjeta responde `400 CARD_PAYMENTS_DISABLED` antes de leer el pedido: no
   activa, no guarda la tarjeta, no sube la captura y el pedido sigue en `Pending` para pagar con otro
@@ -356,7 +356,7 @@ encendida, `CompleteSignup` guarda la tarjeta y **activa la membresía y genera 
 | 6.4.7 | `complete` con un método fuera de la lista (`"paymentMethod": 99`) | `400`: la validación del modelo lo rechaza; si llegara al handler, `400 PAYMENT_METHOD_NOT_SUPPORTED`. Nunca activa | ☐ |
 
 **Métodos admitidos.** `CompleteSignup` decide con una **lista de admitidos**, antes de leer el pedido:
-`Token`, `Crypto` y `Entrax` pasan; `CreditCard` solo con `Signup:CardEnabled`; `DiscountCode` es
+`Token`, `Crypto` y `Entrax` pasan; `CreditCard` solo con `Signup.CardEnabled` (admin) y pasarela que cobre; `DiscountCode` es
 `DISCOUNT_CODES_DISABLED`, y cualquier otro valor `PAYMENT_METHOD_NOT_SUPPORTED`. Un método nuevo no
 puede activar por caer en la rama que activa.
 
@@ -419,7 +419,7 @@ explicación.
 | Step-up fuera del cambio de cobro | sin construir | El step-up existe (Plan E) y protege solo el cambio de wallet de cobro del BizCenter. Las operaciones del Admin (§6.4 de la spec de 2FA) siguen sin él |
 | `Membership:UpgradeEnabled` (subida de nivel del miembro) | `false` | La subida cambia de nivel sin cobrar. Bloqueante hasta que cobre la diferencia, Plan G (§6.4) |
 | Códigos de descuento en el alta | sin sistema | `DiscountCode` se rechaza siempre con `DISCOUNT_CODES_DISABLED`: no hay códigos que validar (§6.4) |
-| `Signup:CardEnabled` (tarjeta en el alta) | `false` | Nada cobra la tarjeta del alta (tokenización simulada, gateway stub): encendida activaría y comisionaría sin dinero. Bloqueante hasta el cobro real con 3DS (§6.4) |
+| `Signup.CardEnabled` (tarjeta en el alta; admin, `GlobalParameters`) | `false` | Nada cobra la tarjeta del alta (tokenización simulada, gateway stub): encendida activaría y comisionaría sin dinero. Bloqueante hasta el cobro real con 3DS (§6.4) |
 | Activación manual del personal | encendida, limitada | `PUT admin/members/{id}/status` a `Active` activa sin cobro a propósito (pago verificado por fuera), auditada en `MemberStatusHistory`; no pisa un pago en vuelo (`409 PAYMENT_IN_FLIGHT`). La pueden hacer también `SupportLevel1` a `SupportLevel3` (§6.4) |
 | `retry-complete` de AdminAPI | retirado | Activaba altas sin cobrar; `410 SIGNUP_RETRY_RETIRED` (§6.4) |
 | Lista blanca de IP del limitador | sin declarar | El refresco tiene una red de seguridad de 600/min por IP. Los portales llaman servidor a servidor, así que en producción hay que declarar sus IP |
@@ -577,7 +577,7 @@ Endpoints (SignupAPI, `https://localhost:7005` en Development, salvo los de Admi
 
 | Endpoint | Acceso | Qué hace |
 |---|---|---|
-| `GET api/v1/signups/payment-options` | anónimo | países donde se ofrece Entrax (vacío si `Entrax:Enabled = false`) |
+| `GET api/v1/signups/payment-options` | anónimo | países donde se ofrece Entrax (vacío si está apagado en el admin o sin credenciales listas) |
 | `POST api/v1/signups/{signupId}/complete` con `"paymentMethod": 5` | anónimo | reserva el pedido (`Processing`), guarda el intento y pide el QR |
 | `GET api/v1/signups/{signupId}/entrax-status?ref={paymentRef}` | anónimo, 30/min por IP | estado, `expiresAt` y `secondsRemaining`; nada más |
 | `POST api/v1/signups/entrax/callback` | anónimo, solo actúa con firma válida | el aviso de Entrax |
@@ -594,13 +594,14 @@ que confirman una cripto. Se comprueban en AdminAPI y otra vez en SignupAPI.
 - **Credenciales y callback por variables de entorno, nunca en `appsettings`.** `Entrax__KeyId`,
   `Entrax__Secret` y `Entrax__CallbackUrl` (o el almacén de secretos del entorno). El
   `appsettings.json` base lleva `CallbackUrl` vacía y ni `KeyId` ni `Secret` (lo vigila
-  `EntraxConfiguracionTests`). Fuera de Development, `Entrax:Enabled = true` sin `KeyId`, sin
-  `Secret`, sin una `CallbackUrl` https absoluta o con una `BaseUrl` sin https **no arranca**
+  `EntraxConfiguracionTests`). Desde el 30-nov-2026 encenderlo es cosa del admin (`Signup.EntraxEnabled`, `Signup.EntraxCountries`):
+  sin credenciales completas y `CallbackUrl` https SignupAPI arranca pero **no lo ofrece** aunque esté encendido
+  (`EntraxOptions.Listo`); credenciales a medias o `BaseUrl` sin https **no arrancan** fuera de Development
   (`EntraxOptionsGuard`).
 - **URL pública HTTPS del callback, alcanzable desde Entrax**:
   `https://{host-público-de-SignupAPI}/api/v1/signups/entrax/callback`. Comprobar desde fuera de la
   red (no desde el propio servidor) que un `POST` sin firma recibe `401`: eso demuestra que llega.
-- **Apagar Entrax es `Entrax:Enabled = false`, no quitar credenciales** (H19). El barrido corre
+- **Apagar Entrax es apagarlo en el admin, no quitar credenciales** (H19). El barrido corre
   aunque esté apagado y liquida los pagos en vuelo con esas credenciales. Fuera de Development, unas
   credenciales **a medias** (solo `KeyId` o solo `Secret`) o una `BaseUrl` sin https **no arrancan**
   aunque esté apagado. Sin ninguna credencial el cliente no llama (`NOT_CONFIGURED`): el barrido
@@ -647,7 +648,7 @@ que confirman una cripto. Se comprueban en AdminAPI y otra vez en SignupAPI.
   hace a mano con Entrax (la API v1 no documenta reembolsos).
 
 **Preparación de las pruebas** (Development, con el fake): arrancar SignupAPI con
-`Entrax__Enabled=true`, `Entrax__UseFake=true` y `Entrax__Secret=secreto-dev`. Para firmar un
+`Entrax__UseFake=true` y `Entrax__Secret=secreto-dev`, y encender Entrax en el admin (Signup Payment Methods). Para firmar un
 callback a mano (PowerShell; `body.json` sin BOM; `$paymentId` es `EntraxPayments.ExternalPaymentId`
 y `$externalOrderId` es `EntraxPayments.ExternalOrderId`):
 
@@ -736,9 +737,9 @@ Ahora el endpoint mira `Content-Length` y captura esa excepción: responde `413`
 |---|---|---|---|---|
 | 10.35 | Fake fuera de Development | arrancar SignupAPI en `Production` con `Entrax__UseFake=true` | no arranca | ✔ (2026-10-16, `Production` en otro puerto contra la BD local): no arranca, `InvalidOperationException` "[Entrax] … UseFake solo se permite en Development" |
 | 10.36 | Endpoints de desarrollo | `POST api/v1/dev/entrax/{id}/paid` en Development sin `UseFake` | `404`: solo existen con `IsDevelopment` **y** `UseFake` (y fuera de Development `UseFake` no arranca) | ✔ (2026-10-16, por API, Development sin `UseFake`): `404` en `paid` y en `sweep` |
-| 10.37 | Credenciales a medias | arrancar en `Production` con `Entrax__Enabled=false` y solo `Entrax__KeyId` | no arranca | ✔ (2026-10-16, `Production` en otro puerto contra la BD local): no arranca, "credenciales a medias" |
-| 10.38 | Encendido sin callback https | `Production`, `Enabled=true`, credenciales y `Entrax__CallbackUrl=http://…` | no arranca | ✔ (2026-10-16, `Production` en otro puerto contra la BD local): no arranca, "CallbackUrl debe ser una URL https absoluta" |
-| 10.39 | Apagado con pagos esperando | `Enabled=false` con un pago `AwaitingPayment` y ejecutar el barrido | `Critical` en el log y el pago se sigue liquidando | ✔ en parte (2026-10-16, por API con el fake): `Critical` "Entrax está apagado y hay 1 pagos…" y el barrido sigue llamando a `GetPayment`; que liquide no se ve con el fake, que pierde sus pagos al reiniciar |
+| 10.37 | Credenciales a medias | arrancar en `Production` con solo `Entrax__KeyId` (antes con `Entrax__Enabled=false`) | no arranca | ✔ (2026-10-16, `Production` en otro puerto contra la BD local): no arranca, "credenciales a medias" |
+| 10.38 | Encendido sin callback https | `Production`, credenciales y `Entrax__CallbackUrl=http://…` | desde el 30-nov-2026: arranca con aviso y el alta no ofrece Entrax aunque el admin lo encienda (antes: no arrancaba) | ✔ (2026-10-16, `Production` en otro puerto contra la BD local): no arranca, "CallbackUrl debe ser una URL https absoluta" |
+| 10.39 | Apagado con pagos esperando | apagado (desde el 30-nov-2026 el aviso `Critical` sale cuando faltan credenciales, no al apagarlo en el admin) con un pago `AwaitingPayment` y ejecutar el barrido | `Critical` en el log y el pago se sigue liquidando | ✔ en parte (2026-10-16, por API con el fake): `Critical` "Entrax está apagado y hay 1 pagos…" y el barrido sigue llamando a `GetPayment`; que liquide no se ve con el fake, que pierde sus pagos al reiniciar |
 | 10.40 | El barrido vivo | `/hangfire` de SignupAPI | `entrax-signup-sweep` existe, cada 2 minutos, cola `signups` | ✔ (2026-10-16, tablas de Hangfire): `*/2 * * * *`, cola `signups` y un servidor que atiende `signups` |
 
 ### 10.7 Fallos del legado (MWR Life) que no se copiaron

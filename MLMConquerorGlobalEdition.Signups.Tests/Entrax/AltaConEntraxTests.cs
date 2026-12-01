@@ -10,6 +10,7 @@ using MLMConquerorGlobalEdition.Domain.Entities.Orders;
 using MLMConquerorGlobalEdition.Repository.Context;
 using MLMConquerorGlobalEdition.Repository.Identity;
 using MLMConquerorGlobalEdition.Repository.Services.Crypto;
+using MLMConquerorGlobalEdition.Repository.Services.Entrax;
 using MLMConquerorGlobalEdition.SharedKernel;
 using MLMConquerorGlobalEdition.SharedKernel.Billing;
 using MLMConquerorGlobalEdition.SharedKernel.Interfaces;
@@ -39,7 +40,8 @@ public class AltaConEntraxTests
     private static Mock<IEntraxSignupCheckout> Checkout(AppDbContext db, Result<EntraxSignupPaymentDto>? resultado = null)
     {
         var m = new Mock<IEntraxSignupCheckout>();
-        m.Setup(c => c.IsOfferedFor(It.IsAny<string?>())).Returns<string?>(p => p == "RU");
+        m.Setup(c => c.IsOfferedForAsync(It.IsAny<string?>(), It.IsAny<CancellationToken>()))
+         .ReturnsAsync((string? p, CancellationToken _) => p == "RU");
         m.Setup(c => c.StartAsync(It.IsAny<Orders>(), It.IsAny<MemberProfile>(), It.IsAny<DateTime>(), It.IsAny<CancellationToken>()))
          .Returns(async (Orders _, MemberProfile _, DateTime _, CancellationToken _) =>
          {
@@ -71,6 +73,27 @@ public class AltaConEntraxTests
 
         r.ErrorCode.Should().Be(EntraxSignupErrors.NotAvailable);
         checkout.Verify(c => c.StartAsync(It.IsAny<Orders>(), It.IsAny<MemberProfile>(), It.IsAny<DateTime>(), It.IsAny<CancellationToken>()), Times.Never);
+        (await db.Orders.SingleAsync()).Status.Should().Be(OrderStatus.Pending);
+    }
+
+    [Theory]
+    [InlineData("RU", "KZ,BY", "el país del aspirante no está en la lista del admin")]
+    [InlineData("RU", null, "apagado en el admin")]
+    public async Task Con_el_checkout_de_verdad_lo_decide_el_admin_y_es_ENTRAX_NOT_AVAILABLE(
+        string paisDelAspirante, string? paisesEncendidos, string motivo)
+    {
+        await using var db = InMemoryDbHelper.Create();
+        await EscenarioEntrax.SembrarAltaAsync(db, pais: paisDelAspirante);
+        var pagos = paisesEncendidos is null ? TarjetaDelAlta.Apagada() : PagosDelAltaFijos.ConEntrax(paisesEncendidos);
+        var cliente = new Mock<IEntraxClient>(MockBehavior.Strict);
+        var checkout = new EntraxSignupCheckout(db, cliente.Object, EscenarioEntrax.Opciones(),
+            Microsoft.Extensions.Logging.Abstractions.NullLogger<EntraxSignupCheckout>.Instance, pagosDelAlta: pagos);
+
+        var r = await Handler(db, EscenarioEntrax.Usuarios(EscenarioEntrax.UsuarioInactivo()), checkout)
+            .Handle(new CompleteSignupCommand(EscenarioEntrax.OrderId, Pide()), default);
+
+        r.ErrorCode.Should().Be(EntraxSignupErrors.NotAvailable, motivo);
+        (await db.EntraxPayments.CountAsync()).Should().Be(0);
         (await db.Orders.SingleAsync()).Status.Should().Be(OrderStatus.Pending);
     }
 

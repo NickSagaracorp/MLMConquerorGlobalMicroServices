@@ -29,7 +29,7 @@ public class EntraxRegistroTests
     [Fact]
     public void Sin_el_fake_el_cliente_es_el_real_y_el_fake_no_existe()
     {
-        using var sp = Contenedor(new EntraxOptions { Enabled = true, KeyId = "k", Secret = "s" });
+        using var sp = Contenedor(new EntraxOptions { KeyId = "k", Secret = "s" });
 
         sp.GetRequiredService<IEntraxClient>().Should().BeOfType<EntraxClient>();
         sp.GetService<FakeEntraxClient>().Should().BeNull();
@@ -38,7 +38,7 @@ public class EntraxRegistroTests
     [Fact]
     public void Las_opciones_se_registran_tal_cual()
     {
-        var o = new EntraxOptions { Enabled = true };
+        var o = new EntraxOptions { KeyId = "k", Secret = "s" };
         using var sp = Contenedor(o);
 
         sp.GetRequiredService<EntraxOptions>().Should().BeSameAs(o);
@@ -56,10 +56,19 @@ public class EntraxRegistroTests
     }
 
     [Fact]
-    public void Encendido_sin_credenciales_fuera_de_Development_tampoco_se_registra()
+    public void Credenciales_a_medias_fuera_de_Development_tampoco_se_registra()
     {
-        var act = () => new ServiceCollection().AddEntrax(new EntraxOptions { Enabled = true }, isDevelopment: false);
+        var act = () => new ServiceCollection().AddEntrax(new EntraxOptions { KeyId = "k" }, isDevelopment: false);
 
         act.Should().Throw<InvalidOperationException>();
+    }
+
+    [Fact]
+    public void Sin_credenciales_fuera_de_Development_se_registra_y_no_queda_listo()
+    {
+        var o = new EntraxOptions();
+        using var sp = Contenedor(o);
+
+        sp.GetRequiredService<EntraxOptions>().Listo.Should().BeFalse();
     }
 }
