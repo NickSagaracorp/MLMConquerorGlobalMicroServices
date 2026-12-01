@@ -41,9 +41,9 @@ public static class RootAmbassadorSeeder
         if (string.IsNullOrWhiteSpace(configuredEmail) || configuredEmail.StartsWith("REPLACE_WITH_"))
             configuredEmail = null;
 
-        // yopmail.com: buzon desechable y de lectura publica, para poder recoger los codigos
-        // de verificacion al probar el 2FA en desarrollo sin depender de un correo real.
-        var email     = configuredEmail ?? "root@yopmail.com";
+        // test.sagaramediagroup.com: dominio de pruebas propio; en desarrollo los codigos de
+        // verificacion se leen en MailHog, sin buzones publicos como yopmail.
+        var email     = configuredEmail ?? "root@test.sagaramediagroup.com";
         var firstName = cfg["FirstName"] ?? "Corporate";
         var lastName  = cfg["LastName"]  ?? "Root";
         // La contrasena llega del secreto signupapi (RootAmbassador__Password); vacia es lo mismo

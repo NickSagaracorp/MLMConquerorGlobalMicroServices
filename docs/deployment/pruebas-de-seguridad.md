@@ -426,11 +426,12 @@ explicación.
 
 ### Antes de encender el correo
 
-Hay **11 cuentas con rol SuperAdmin y correo `@yopmail.com`**, que es un buzón
-público sin autenticación: cualquiera que conozca la dirección lee la bandeja.
-Mientras el transporte esté en `Null` es inofensivo. **En cuanto SES entregue de
-verdad, cada una de esas cuentas es tomable** por quien adivine la dirección: pide
-recuperación de contraseña, abre yopmail y entra.
+Las cuentas de prueba usaban `@yopmail.com`, un buzón público sin autenticación. El
+1-dic-2026 se pasaron todas a `@test.sagaramediagroup.com` (dominio propio; en desarrollo los
+correos se leen en MailHog), con respaldo en la tabla local `CorreosTestRespaldo20261201`. Ya no
+son tomables leyendo un buzón ajeno, pero siguen siendo cuentas de prueba con rol SuperAdmin:
+**antes de producción se purgan o se degradan**, y ningún correo del dominio de pruebas debe
+llegar a la base de producción.
 
 ```sql
 SELECT u.Email, u.CreationDate FROM AspNetUsers u
@@ -494,7 +495,7 @@ step-up vigente y sin usar, responden `403 STEP_UP_REQUIRED` y no tocan nada. La
 - **No desplegar el BizCenter con el Plan E a producción antes de que SES (y Twilio, para quien
   use SMS) entregue de verdad.** Mientras los transportes sean los nulos, los códigos no van a
   ningún sitio y los miembros cuyo canal es correo o SMS no pueden cambiar su wallet de cobro. Se
-  suma al requisito ya existente de purgar las cuentas SuperAdmin con buzón de yopmail.
+  suma al requisito ya existente de purgar las cuentas SuperAdmin de prueba.
 - `Cache:Mode=Required` con Redis en cada host que use `[RequiresStepUp]`; sin Redis el uso
   único solo vale dentro de un proceso.
 - Todos los contenedores en la **misma zona horaria** y con los **relojes sincronizados por NTP**:
