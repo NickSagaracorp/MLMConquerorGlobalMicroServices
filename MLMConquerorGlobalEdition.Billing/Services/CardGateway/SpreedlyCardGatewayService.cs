@@ -1,4 +1,5 @@
 using Microsoft.EntityFrameworkCore;
+using MLMConquerorGlobalEdition.Domain.Entities.Billing;
 using MLMConquerorGlobalEdition.Domain.Enums;
 using MLMConquerorGlobalEdition.Repository.Context;
 using MLMConquerorGlobalEdition.SharedKernel;
@@ -16,11 +17,11 @@ namespace MLMConquerorGlobalEdition.Billing.Services.CardGateway;
 ///   - We do NOT use Spreedly's own routing/adaptive-acceptance features.
 ///   - The seven per-processor stub classes are replaced by this single proxy.
 ///
-/// Configuration in ApiCredential:
-///   - "Spreedly" row: ApiKeyEncrypted = Spreedly environment key (the API auth credential).
-///   - One row per CardProcessor (e.g. "NmiSpreedly", "CheckoutEUR", …):
-///       SpreedlyGatewayTokenEncrypted = the Spreedly downstream-gateway-token assigned when
-///       that processor was provisioned inside the Spreedly dashboard.
+/// Configuration in ApiCredential: el mapeo de columnas vive en un solo sitio,
+/// <see cref="CredencialesSpreedly"/> (Domain), y se lee de ahi:
+///   - Fila "Spreedly": Environment key, Access secret y SCA provider key (3DS Global).
+///   - Una fila por CardProcessor (e.g. "NmiSpreedly", "CheckoutEUR", …): el gateway token que
+///     Spreedly asigna al dar de alta ese procesador. Se cargan desde Billing -> Credentials.
 ///
 /// Real HTTP wiring to Spreedly's purchase endpoint is a functional STUB until credentials
 /// land. The stub logs the full intended request shape for debuggability.
@@ -32,7 +33,7 @@ public class SpreedlyCardGatewayService : ICardGatewayService
     // We expose a sentinel value; callers should use ICardGatewayResolver.Resolve.
     public CardProcessor Processor => CardProcessor.NmiSpreedly; // nominal; resolver ignores it
 
-    private const string SpreedlyServiceKey = "Spreedly";
+    private const string SpreedlyServiceKey = CredencialesSpreedly.ServiceKey;
 
     private readonly AppDbContext _db;
     private readonly ILogger<SpreedlyCardGatewayService> _logger;
@@ -80,10 +81,10 @@ public class SpreedlyCardGatewayService : ICardGatewayService
                 "SPREEDLY_CREDENTIAL_MISSING",
                 "ApiCredential 'Spreedly' is missing or inactive. Configure it via the admin Credentials page.");
 
-        if (string.IsNullOrWhiteSpace(spreedlyCred.ApiKeyEncrypted))
+        if (string.IsNullOrWhiteSpace(CredencialesSpreedly.EnvironmentKeyCifrada(spreedlyCred)))
             return Result<GatewayChargeResult>.Failure(
                 "SPREEDLY_CREDENTIAL_INCOMPLETE",
-                "ApiCredential 'Spreedly'.ApiKeyEncrypted is not set.");
+                $"ApiCredential 'Spreedly' has no {CredencialesSpreedly.RotuloEnvironmentKey} ({CredencialesSpreedly.ColumnaEnvironmentKey}).");
 
         // 3. Resolve downstream-gateway-token for the chosen processor
         var processorKey = processor.ToString(); // e.g. "NmiSpreedly", "CheckoutEUR"
@@ -97,7 +98,8 @@ public class SpreedlyCardGatewayService : ICardGatewayService
                 $"ApiCredential '{processorKey}' not found. " +
                 $"Provision the processor in Spreedly and store the resulting gateway token via the admin Credentials page.");
 
-        if (string.IsNullOrWhiteSpace(processorCred.SpreedlyGatewayTokenEncrypted))
+        var gatewayTokenCifrado = CredencialesSpreedly.GatewayTokenCifrado(processorCred);
+        if (string.IsNullOrWhiteSpace(gatewayTokenCifrado))
             return Result<GatewayChargeResult>.Failure(
                 "SPREEDLY_DOWNSTREAM_TOKEN_NOT_SET",
                 $"ApiCredential '{processorKey}'.SpreedlyGatewayTokenEncrypted is not set. " +
@@ -114,7 +116,7 @@ public class SpreedlyCardGatewayService : ICardGatewayService
             req.Amount,
             req.Currency,
             req.SpreedlyPaymentMethodToken,
-            processorCred.SpreedlyGatewayTokenEncrypted![..Math.Min(8, processorCred.SpreedlyGatewayTokenEncrypted.Length)] + "…",
+            gatewayTokenCifrado[..Math.Min(8, gatewayTokenCifrado.Length)] + "…",
             req.IsRecurring,
             req.NetworkTransactionId ?? "(none)");
 
@@ -155,7 +157,7 @@ public class SpreedlyCardGatewayService : ICardGatewayService
             .AsNoTracking()
             .FirstOrDefaultAsync(c => c.ServiceKey == SpreedlyServiceKey && !c.IsDeleted, ct);
 
-        if (spreedlyCred is null || !spreedlyCred.IsActive || string.IsNullOrWhiteSpace(spreedlyCred.ApiKeyEncrypted))
+        if (spreedlyCred is null || !spreedlyCred.IsActive || string.IsNullOrWhiteSpace(CredencialesSpreedly.EnvironmentKeyCifrada(spreedlyCred)))
             return Result<bool>.Failure(
                 "SPREEDLY_CREDENTIAL_MISSING",
                 "ApiCredential 'Spreedly' is missing, inactive, or has no ApiKeyEncrypted.");
@@ -166,7 +168,7 @@ public class SpreedlyCardGatewayService : ICardGatewayService
             .AsNoTracking()
             .FirstOrDefaultAsync(c => c.ServiceKey == processorKey && !c.IsDeleted, ct);
 
-        if (processorCred is null || string.IsNullOrWhiteSpace(processorCred.SpreedlyGatewayTokenEncrypted))
+        if (processorCred is null || string.IsNullOrWhiteSpace(CredencialesSpreedly.GatewayTokenCifrado(processorCred)))
             return Result<bool>.Failure(
                 "SPREEDLY_DOWNSTREAM_TOKEN_NOT_SET",
                 $"ApiCredential '{processorKey}'.SpreedlyGatewayTokenEncrypted is not set.");

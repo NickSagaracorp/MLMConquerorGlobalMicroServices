@@ -427,7 +427,8 @@ public class AdminBillingGatewayController : ControllerBase
             entity.PortalUrl,
             entity.PortalUsernameEncrypted is not null,
             entity.PortalPasswordEncrypted is not null,
-            entity.AdditionalSecretEncrypted is not null)));
+            entity.AdditionalSecretEncrypted is not null,
+            entity.SpreedlyGatewayTokenEncrypted is not null)));
     }
 
     /// <summary>
@@ -453,7 +454,8 @@ public class AdminBillingGatewayController : ControllerBase
                      (nameof(request.MerchantId),       request.MerchantId),
                      (nameof(request.AdditionalSecret), request.AdditionalSecret),
                      (nameof(request.PortalUsername),   request.PortalUsername),
-                     (nameof(request.PortalPassword),   request.PortalPassword)
+                     (nameof(request.PortalPassword),   request.PortalPassword),
+                     (nameof(request.SpreedlyGatewayToken), request.SpreedlyGatewayToken)
                  })
         {
             if (value is not null && value.StartsWith("ENC:", StringComparison.Ordinal))
@@ -461,6 +463,13 @@ public class AdminBillingGatewayController : ControllerBase
                     $"{name} must be sent in plain text over TLS; the server encrypts it. " +
                     "Remove the 'ENC:' prefix - it is applied during storage, not by the caller."));
         }
+
+        // El gateway token de Spreedly solo tiene sentido en la fila de un procesador que cobra por
+        // Spreedly (ver CredencialesSpreedly). En cualquier otra fila quedaria guardado sin que nadie
+        // lo lea, y el admin creeria que lo configuro.
+        if (!string.IsNullOrWhiteSpace(request.SpreedlyGatewayToken) && !CredencialesSpreedly.VaPorSpreedly(serviceKey))
+            return BadRequest(ApiResponse<object>.Fail("SPREEDLY_GATEWAY_TOKEN_NOT_APPLICABLE",
+                $"'{serviceKey}' is not a processor routed through Spreedly; it does not take a Spreedly gateway token."));
 
         // Cifra solo lo que vino. Null o vacio significa "no cambiar este secreto".
         string? Protect(string? plaintext) =>
@@ -498,6 +507,7 @@ public class AdminBillingGatewayController : ControllerBase
             entity.PortalUrl                 = request.PortalUrl;
             entity.PortalUsernameEncrypted   = Protect(request.PortalUsername);
             entity.PortalPasswordEncrypted   = Protect(request.PortalPassword);
+            entity.SpreedlyGatewayTokenEncrypted = Protect(request.SpreedlyGatewayToken);
 
             _db.ApiCredentials.Add(entity);
         }
@@ -518,6 +528,7 @@ public class AdminBillingGatewayController : ControllerBase
             if (Protect(request.AdditionalSecret) is { } additional) entity.AdditionalSecretEncrypted = additional;
             if (Protect(request.PortalUsername)   is { } portalUser) entity.PortalUsernameEncrypted   = portalUser;
             if (Protect(request.PortalPassword)   is { } portalPass) entity.PortalPasswordEncrypted   = portalPass;
+            if (Protect(request.SpreedlyGatewayToken) is { } gwToken) entity.SpreedlyGatewayTokenEncrypted = gwToken;
 
             entity.PortalUrl = request.PortalUrl ?? entity.PortalUrl;
         }
@@ -741,7 +752,9 @@ public class AdminBillingGatewayController : ControllerBase
         // usuario y contraseña sólo se reportan como "cargado / no cargado".
         string? PortalUrl = null,
         bool HasPortalUsername = false, bool HasPortalPassword = false,
-        bool HasAdditionalSecret = false);
+        bool HasAdditionalSecret = false,
+        // Solo en filas de procesadores que cobran por Spreedly; el valor nunca sale del servidor.
+        bool HasSpreedlyGatewayToken = false);
 
     /// <summary>
     /// Secretos EN CLARO sobre TLS: el servidor los cifra antes de guardarlos. Los nombres
@@ -753,7 +766,9 @@ public class AdminBillingGatewayController : ControllerBase
         string? ApiKey, string? SecretKey, string? MerchantId,
         string? AdditionalSecret = null,
         string? PortalUrl = null,
-        string? PortalUsername = null, string? PortalPassword = null);
+        string? PortalUsername = null, string? PortalPassword = null,
+        // Gateway token que Spreedly asigna al procesador (filas de CredencialesSpreedly.ProcesadoresPorSpreedly).
+        string? SpreedlyGatewayToken = null);
 
     public record RoutingCounterDto(
         string RouteBucketKey, CardProcessor CardProcessor, string ProcessorName, long AttemptCount);
